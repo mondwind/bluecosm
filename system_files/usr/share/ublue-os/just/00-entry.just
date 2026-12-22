@@ -4,3 +4,4 @@ _default:
     @ujust --list --list-heading $'Available commands:\n' --list-prefix $' - '
 
 import "/usr/share/ublue-os/just/system.just"
+import "/usr/share/ublue-os/just/rust.just"
