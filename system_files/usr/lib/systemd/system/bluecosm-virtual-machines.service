@@ -1,0 +1,12 @@
+[Unit]
+Description=Prepare accounts and folders for virtual machines
+Before=virtqemud.service virtnetworkd.service virtstoraged.service virtnodedevd.service
+Before=virtnwfilterd.service virtsecretd.service virtinterfaced.service
+
+# An installed system keeps its own /etc/passwd, so an update of the image doesn't bring
+# the qemu account. systemd only adds missing accounts by itself at a first start.
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=systemd-sysusers
+ExecStart=systemd-tmpfiles --create bluecosm-virtual-machines.conf

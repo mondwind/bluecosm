@@ -3,17 +3,27 @@ set -ouex pipefail
 
 cp -av /ctx/system_files/. /
 cp -av /ctx/app/. /
+cp -av /ctx/brew/. /
 
 ### Packages
 # just: runs the ujust commands
 # jq: edits the signature policy below
-dnf5 install -y just jq
+# git: Homebrew needs it
+dnf5 install -y just jq git
 
 # uupd: updates the system and Flatpaks in the background. It is not in Fedora,
 # so its repository is enabled for this one package only.
 dnf5 -y copr enable ublue-os/packages
 dnf5 -y copr disable ublue-os/packages
 dnf5 install -y --enablerepo=copr:copr.fedorainfracloud.org:ublue-os:packages uupd
+
+/ctx/virtual-machines.sh
+
+### Homebrew
+# Unpacks itself at the first start. uupd does the updates, so Homebrew's own timers
+# stay off. The preset would switch them on at the first start of a new installation.
+rm /usr/lib/systemd/system-preset/01-homebrew.preset
+systemctl enable brew-setup.service
 
 ### Signatures
 # Accept Bluecosm and its base image only when they are signed with the right key.

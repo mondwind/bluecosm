@@ -349,8 +349,8 @@ needs its helper and polkit rules, which only exist on an installed Bluecosm. Th
 is enough to work on how it looks.
 
 The OS image doesn't build the app. It copies the one GitHub published from `main`,
-so a change to the app reaches the image after it is merged and the image is built
-again: every Monday, or by running **Build container image** by hand.
+so a change to the app reaches the image once it is merged: GitHub publishes the app
+and then builds the image again by itself.
 
 ## 9. Obsidian and the vault
 

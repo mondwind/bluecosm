@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The optional apps, all from Flathub. None of them is part of the system image.
+//! The optional apps, from Flathub and Homebrew. None of them is part of the system image.
 
 use crate::system::{Error, run};
 use libflatpak::gio::Cancellable;
@@ -7,38 +7,56 @@ use libflatpak::prelude::*;
 use libflatpak::{Installation, RefKind};
 use std::path::Path;
 
+const BREW: &str = "/home/linuxbrew/.linuxbrew/bin/brew";
+/// Homebrew keeps a folder here for each app it installed
+const CASKS: &str = "/home/linuxbrew/.linuxbrew/Caskroom";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    /// The app's id
+    Flathub(&'static str),
+    /// The cask's name
+    Homebrew(&'static str),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct App {
     pub name: &'static str,
     pub description: &'static str,
-    id: &'static str,
+    source: Source,
     /// Where the image itself would have this app. It isn't offered a second time then.
     system_copy: Option<&'static str>,
 }
 
-const APPS: [App; 4] = [
+const APPS: [App; 5] = [
     App {
         name: "Steam",
         description: "Games from Valve's store",
-        id: "com.valvesoftware.Steam",
+        source: Source::Flathub("com.valvesoftware.Steam"),
         system_copy: None,
     },
     App {
         name: "Firefox",
         description: "Mozilla's web browser",
-        id: "org.mozilla.firefox",
+        source: Source::Flathub("org.mozilla.firefox"),
         system_copy: Some("/usr/bin/firefox"),
     },
     App {
         name: "Brave",
         description: "Web browser that blocks ads and trackers",
-        id: "com.brave.Browser",
+        source: Source::Flathub("com.brave.Browser"),
         system_copy: None,
     },
     App {
         name: "Vivaldi",
         description: "Web browser with many ways to arrange tabs",
-        id: "com.vivaldi.Vivaldi",
+        source: Source::Flathub("com.vivaldi.Vivaldi"),
+        system_copy: None,
+    },
+    App {
+        name: "Zed",
+        description: "Fast code editor",
+        source: Source::Homebrew("zed"),
         system_copy: None,
     },
 ];
@@ -69,9 +87,15 @@ impl Scope {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Flatpak(Scope),
+    Homebrew,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entry {
     pub app: App,
-    pub installed: Option<Scope>,
+    pub installed: Option<Place>,
 }
 
 pub async fn list() -> Result<Vec<Entry>, Error> {
@@ -95,24 +119,45 @@ fn entries(installed: &[(String, Scope)], exists: impl Fn(&str) -> bool) -> Vec<
     APPS.into_iter()
         .map(|app| Entry {
             app,
-            installed: installed
-                .iter()
-                .find(|(id, _)| id == app.id)
-                .map(|(_, scope)| *scope),
+            installed: match app.source {
+                Source::Flathub(app_id) => installed
+                    .iter()
+                    .find(|(id, _)| id == app_id)
+                    .map(|(_, scope)| Place::Flatpak(*scope)),
+                Source::Homebrew(cask) => {
+                    exists(&format!("{CASKS}/{cask}")).then_some(Place::Homebrew)
+                }
+            },
         })
-        .filter(|entry| entry.installed.is_some() || !entry.app.system_copy.is_some_and(&exists))
+        .filter(|Entry { app, installed }| {
+            // Homebrew unpacks itself at the first start, and may not be there yet
+            let available = match app.source {
+                Source::Flathub(_) => true,
+                Source::Homebrew(_) => exists(BREW),
+            };
+            installed.is_some() || (available && !app.system_copy.is_some_and(&exists))
+        })
         .collect()
 }
 
 pub async fn install(app: App) -> Result<(), Error> {
-    run("flatpak", &["install", "--system", "-y", "flathub", app.id]).await?;
-    Ok(())
+    match app.source {
+        Source::Flathub(id) => run("flatpak", &["install", "--system", "-y", "flathub", id]).await,
+        Source::Homebrew(cask) => run(BREW, &["install", "--cask", cask]).await,
+    }
+    .map(drop)
 }
 
 /// Keeps the app's own files and settings
-pub async fn remove(app: App, scope: Scope) -> Result<(), Error> {
-    run("flatpak", &["uninstall", scope.option(), "-y", app.id]).await?;
-    Ok(())
+pub async fn remove(app: App, place: Place) -> Result<(), Error> {
+    match (app.source, place) {
+        (Source::Homebrew(cask), _) => run(BREW, &["uninstall", "--cask", cask]).await,
+        (Source::Flathub(id), Place::Flatpak(scope)) => {
+            run("flatpak", &["uninstall", scope.option(), "-y", id]).await
+        }
+        (Source::Flathub(_), Place::Homebrew) => return Ok(()),
+    }
+    .map(drop)
 }
 
 /// Runs calls to Flatpak's library, which wait for the disk, away from the window
@@ -134,10 +179,10 @@ mod tests {
     #[test]
     fn finds_installed_apps() {
         let installed = [("com.brave.Browser".to_owned(), Scope::User)];
-        let entries = entries(&installed, |_| false);
+        let entries = entries(&installed, |path| path == BREW);
         assert_eq!(entries.len(), APPS.len());
         for entry in entries {
-            let expected = (entry.app.name == "Brave").then_some(Scope::User);
+            let expected = (entry.app.name == "Brave").then_some(Place::Flatpak(Scope::User));
             assert_eq!(entry.installed, expected);
         }
     }
@@ -150,5 +195,17 @@ mod tests {
         // Still listed when the Flatpak is there too, so that it can be removed
         let both = [("org.mozilla.firefox".to_owned(), Scope::System)];
         assert!(names(entries(&both, has_firefox)).contains(&"Firefox"));
+    }
+
+    #[test]
+    fn needs_homebrew_for_its_apps() {
+        let zed = |exists: fn(&str) -> bool| {
+            let mut entries = entries(&[], exists).into_iter();
+            entries.find(|entry| entry.app.name == "Zed")
+        };
+        assert_eq!(zed(|_| false), None);
+        assert_eq!(zed(|path| path == BREW).unwrap().installed, None);
+        let installed = zed(|path| path == BREW || path.ends_with("/Caskroom/zed"));
+        assert_eq!(installed.unwrap().installed, Some(Place::Homebrew));
     }
 }

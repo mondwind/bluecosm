@@ -47,6 +47,46 @@ fi
 test -s /usr/share/polkit-1/actions/io.github.mondwind.Bluecosm.policy
 test -s /usr/share/applications/io.github.mondwind.Bluecosm.desktop
 
+### Homebrew
+systemctl is-enabled brew-setup.service
+for timer in brew-update.timer brew-upgrade.timer; do
+    [[ "$(systemctl is-enabled "${timer}" || true)" == disabled ]]
+done
+# Unpack it with the same commands as brew-setup.service, which run uutils here
+mkdir /tmp/brew
+tar --zstd -xf /usr/share/homebrew.tar.zst -C /tmp/brew
+cp -R -n /tmp/brew/home/linuxbrew/.linuxbrew /tmp/brew/copy
+[[ -L /tmp/brew/copy/bin/brew && -x /tmp/brew/copy/bin/brew ]]
+rm -r /tmp/brew
+command -v git
+
+### Virtual machines
+virsh --version
+virt-install --version
+qemu-system-x86_64 --version
+test -s /usr/share/applications/virt-manager.desktop
+# Everything is off, and stays off at the first start of a new installation, which
+# goes by the preset in the last column
+units=$(systemctl list-unit-files --no-legend 'virt*d.service' 'virt*d*.socket' 'libvirt*')
+echo "${units}"
+grep '^virtqemud.service' <<< "${units}"
+if awk '$2 == "enabled" || $3 == "enabled"' <<< "${units}" | grep .; then
+    echo "Virtual machine services are switched on"
+    exit 1
+fi
+# The units that the app's switch turns on
+for name in qemu network storage nodedev nwfilter secret interface; do
+    grep "^virt${name}d.service" <<< "${units}"
+    grep "^virt${name}d.socket" <<< "${units}"
+done
+# Accounts and folders that an installed system gets at its next start
+folders=/usr/lib/tmpfiles.d/bluecosm-virtual-machines.conf
+grep '^d /var/lib/libvirt/images ' "${folders}"
+grep '^d /var/lib/libvirt/qemu .* qemu qemu ' "${folders}"
+systemd-tmpfiles --create --dry-run "${folders}"
+systemd-sysusers --dry-run
+grep '192.168.150.1' /etc/libvirt/qemu/networks/autostart/default.xml
+
 ### Rust tools
 # No GNU coreutils left: each of its commands leads to uutils
 rpm -qa 'coreutils*' | xargs rpm -ql | grep -E '^/usr/s?bin/' | grep -v '/coreutils$' | while read -r file; do

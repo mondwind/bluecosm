@@ -23,6 +23,12 @@ on:
       - '.github/workflows/build-disk.yml'
       - 'app/**'
       - '.github/workflows/build-app.yml'
+  # A new version of the app was published, and the image takes the app from there
+  workflow_run:
+    workflows: [Build app]
+    types: [completed]
+    branches:
+      - main
   workflow_dispatch:
 
 env:
@@ -35,6 +41,9 @@ concurrency:
 jobs:
   build_push:
     name: Build and push image
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-26.04
 
     permissions:
