@@ -1,0 +1,2 @@
+#!/usr/bin/env bash
+exec /usr/bin/just --justfile /usr/share/ublue-os/just/00-entry.just --working-directory "${PWD}" "${@}"

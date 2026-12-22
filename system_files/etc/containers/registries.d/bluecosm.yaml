@@ -1,0 +1,3 @@
+docker:
+  ghcr.io/mondwind/bluecosm:
+    use-sigstore-attachments: true

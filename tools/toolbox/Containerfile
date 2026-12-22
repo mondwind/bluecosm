@@ -1,0 +1,46 @@
+# Bluecosm development toolbox (Fedora 45).
+#
+#   podman build -t localhost/bluecosm-toolbox:45 tools/toolbox
+#   toolbox create --image localhost/bluecosm-toolbox:45 bluecosm
+#   toolbox enter bluecosm
+#
+# This is the workshop, not the product: the OS image is built from the
+# Containerfile at the top of the repo. See docs/dev-environment.md.
+
+FROM registry.fedoraproject.org/fedora-toolbox:45
+
+LABEL com.github.containers.toolbox="true" \
+      name="bluecosm-toolbox" \
+      summary="Work on the Bluecosm image and its COSMIC apps on Fedora 45"
+
+# Same version as the build workflow. Fedora doesn't package cosign.
+ARG COSIGN_VERSION=3.1.5
+
+RUN dnf -y install \
+        # image work: recipes, script checks, looking at registries
+        just ShellCheck shfmt yamllint skopeo \
+        # reaching the host's podman (see the wrapper below)
+        flatpak-spawn \
+        # compilers and build tools
+        gcc gcc-c++ clang mold cmake make pkgconf-pkg-config \
+        # libcosmic: keyboard, Wayland, fonts
+        libxkbcommon-devel wayland-devel expat-devel \
+        fontconfig-devel freetype-devel \
+        # Vulkan for libcosmic's wgpu renderer; the drivers must live in the container
+        vulkan-loader mesa-vulkan-drivers vulkan-tools \
+        # Rust itself is installed per user with rustup
+        rustup \
+        # everyday tools
+        git gh ripgrep jq python3 xdg-utils \
+        "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-${COSIGN_VERSION}-1.x86_64.rpm" \
+    && dnf clean all
+
+# `podman` in the toolbox runs the host's podman, so both share one set of images.
+RUN printf '%s\n' '#!/bin/sh' 'exec flatpak-spawn --host podman "$@"' \
+        > /usr/local/bin/podman \
+    && chmod 755 /usr/local/bin/podman
+
+# Put rustup's cargo bin on PATH for every shell in the container.
+RUN printf '%s\n' \
+        'case ":$PATH:" in *":$HOME/.cargo/bin:"*) ;; *) export PATH="$HOME/.cargo/bin:$PATH" ;; esac' \
+        > /etc/profile.d/bluecosm-rust.sh

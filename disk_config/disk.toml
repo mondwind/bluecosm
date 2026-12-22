@@ -1,0 +1,9 @@
+[[customizations.filesystem]]
+mountpoint = "/"
+minsize = "20 GiB"
+
+# Login for test VMs only. The installer (iso.toml) asks for a real user.
+[[customizations.user]]
+name = "test"
+password = "test"
+groups = ["wheel"]
