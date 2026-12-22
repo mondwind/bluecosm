@@ -5,6 +5,7 @@ A lean Fedora image with the COSMIC desktop. It is in a testing phase: expect it
 - **Base:** `quay.io/fedora-remix-atomic-desktops-preview/cosmic:45`
 - **Image:** `ghcr.io/mondwind/bluecosm:testing`
 - **Builds:** on each change to `main`, and every Monday
+- **Apps:** Flatpaks from [Flathub](https://flathub.org) and [FlatPark](https://flatpark.org), in COSMIC Store or with `flatpak install`
 - **Commands on the system:** run `ujust`
 - **App:** updates and rollback, in [app/](app/README.md)
 

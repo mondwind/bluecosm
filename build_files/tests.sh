@@ -6,7 +6,23 @@ rpm -q just uupd cosmic-session cosmic-greeter
 systemctl is-enabled uupd.timer
 systemctl is-enabled cosmic-greeter.service
 ujust --list
-test -s /usr/share/flatpak/remotes.d/flathub.flatpakrepo
+# Flatpak takes both app sources from the image
+flatpak_dir=$(mktemp -d)
+sources=$(FLATPAK_SYSTEM_DIR="${flatpak_dir}/flatpak" flatpak remotes --system --columns=name,url)
+grep -P '^flathub\thttps://dl.flathub.org/repo/$' <<< "${sources}"
+grep -P '^flatpark\thttps://dl.flatpark.org/$' <<< "${sources}"
+# FlatPark's file holds only its published keys, the current one and its successor:
+# https://github.com/flatpark/flatpark/blob/main/docs/reference/signing-key-rotation.md
+mapfile -t keys < <(sed -n 's/^GPGKey=//p' /usr/share/flatpak/remotes.d/flatpark.flatpakrepo | base64 -d |
+    GNUPGHOME="${flatpak_dir}" gpg --show-keys --with-colons | awk -F: '$1 == "pub" {pub = 1} $1 == "fpr" && pub {print $10; pub = 0}')
+[[ ${#keys[@]} -gt 0 ]]
+for key in "${keys[@]}"; do
+    case "${key}" in
+        A2A6AE245C8B2FC3A5CCCC5487283E7A6DFC22BC | C7907AB1A4C3CF08614A882FCB843F54736642EF) ;;
+        *) echo "Unknown FlatPark signing key ${key}"; exit 1 ;;
+    esac
+done
+rm -rf "${flatpak_dir}"
 policy=/etc/containers/policy.json
 [[ -f "${policy}" ]] || policy=/usr/share/containers/policy.json
 jq -e '.transports.docker["ghcr.io/mondwind/bluecosm"][0].type == "sigstoreSigned"' "${policy}"
