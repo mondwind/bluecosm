@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The Bluecosm app: system updates, and going back to the previous version.
+//! The Bluecosm app: updates, going back to the previous version, optional apps and cleanup.
 
+mod apps;
+mod cleanup;
 mod system;
 
+use apps::Entry;
+use cleanup::Leftovers;
 use cosmic::app::{Settings, Task};
 use cosmic::iced::{Alignment, Length};
 use cosmic::widget::{self, about::About, button, icon, menu, nav_bar, settings, text};
@@ -30,6 +34,8 @@ impl cosmic::app::CosmicFlags for Flags {
 enum Page {
     Updates,
     Rollback,
+    Apps,
+    Cleanup,
 }
 
 /// What the app is waiting for. Only one of these runs at a time.
@@ -40,12 +46,17 @@ enum Busy {
     Updating,
     RollingBack,
     ChangingSetting,
+    /// Installing or removing the app with this name
+    ChangingApp(&'static str),
+    Cleaning,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Dialog {
     Rollback,
     Restart,
+    RemoveApp(Entry),
+    CleanUp,
 }
 
 #[derive(Debug, Clone)]
@@ -60,6 +71,14 @@ enum Message {
     AutomaticUpdates(bool),
     AutomaticUpdatesAre(bool, Option<Error>),
     Restarted(Result<(), Error>),
+    /// Installs the app, or removes it if it is installed
+    ChangeApp(Entry),
+    /// What went wrong, if anything, and the apps as they are now
+    AppChanged(Option<Error>, Result<Vec<Entry>, Error>),
+    Apps(Result<Vec<Entry>, Error>),
+    CleanUp,
+    CleanedUp(Option<Error>, Result<Leftovers, Error>),
+    Leftovers(Result<Leftovers, Error>),
     Ask(Dialog),
     CloseDialog,
     CloseError,
@@ -73,6 +92,9 @@ struct App {
     about: About,
     status: Status,
     automatic_updates: bool,
+    /// Not read yet when `None`, as with the leftovers
+    apps: Option<Vec<Entry>>,
+    leftovers: Option<Leftovers>,
     busy: Option<Busy>,
     dialog: Option<Dialog>,
     error: Option<String>,
@@ -103,6 +125,14 @@ impl Application for App {
             .text("Rollback")
             .icon(icon::from_name("document-open-recent-symbolic"))
             .data(Page::Rollback);
+        nav.insert()
+            .text("Apps")
+            .icon(icon::from_name("application-x-executable-symbolic"))
+            .data(Page::Apps);
+        nav.insert()
+            .text("Cleanup")
+            .icon(icon::from_name("user-trash-symbolic"))
+            .data(Page::Cleanup);
 
         let about = About::default()
             .name("Bluecosm")
@@ -117,6 +147,8 @@ impl Application for App {
             about,
             status: Status::default(),
             automatic_updates: false,
+            apps: None,
+            leftovers: None,
             busy: Some(Busy::Loading),
             dialog: None,
             error: None,
@@ -154,7 +186,16 @@ impl Application for App {
 
     fn on_nav_select(&mut self, id: nav_bar::Id) -> Task<Message> {
         self.nav.activate(id);
-        self.set_title()
+        // Read again each time, because other programs change these too
+        let read = match self.nav.active_data::<Page>() {
+            Some(Page::Apps) => cosmic::task::future(async { Message::Apps(apps::list().await) }),
+            Some(Page::Cleanup) => {
+                self.leftovers = None;
+                cosmic::task::future(async { Message::Leftovers(cleanup::find().await) })
+            }
+            _ => Task::none(),
+        };
+        Task::batch([self.set_title(), read])
     }
 
     fn context_drawer(&self) -> widget::ContextDrawer<'_, Message> {
@@ -185,6 +226,23 @@ impl Application for App {
                 "Save your work first. All open apps will close.".to_owned(),
                 "Restart",
                 Message::Restart,
+            ),
+            Dialog::RemoveApp(entry) => (
+                "Remove this app?",
+                format!(
+                    "{} goes, but your files and settings for it stay.",
+                    entry.app.name
+                ),
+                "Remove",
+                Message::ChangeApp(entry),
+            ),
+            Dialog::CleanUp => (
+                "Remove what isn't used?",
+                "Everything on this page is removed. Flatpak downloads a part again \
+                 if an app you install later needs it."
+                    .to_owned(),
+                "Remove",
+                Message::CleanUp,
             ),
         };
         Some(
@@ -237,6 +295,41 @@ impl Application for App {
                 return cosmic::task::future(async { Message::Restarted(system::restart().await) });
             }
             Message::Restarted(result) => self.show(result.err()),
+            Message::ChangeApp(Entry { app, installed }) => {
+                self.busy = Some(Busy::ChangingApp(app.name));
+                self.dialog = None;
+                self.error = None;
+                return cosmic::task::future(async move {
+                    let result = match installed {
+                        Some(scope) => apps::remove(app, scope).await,
+                        None => apps::install(app).await,
+                    };
+                    Message::AppChanged(result.err(), apps::list().await)
+                });
+            }
+            Message::AppChanged(error, result) => {
+                self.busy = None;
+                self.apps_read(result);
+                self.show(error);
+            }
+            Message::Apps(result) => self.apps_read(result),
+            Message::CleanUp => {
+                self.dialog = None;
+                self.error = None;
+                if let Some(leftovers) = self.leftovers.clone() {
+                    self.busy = Some(Busy::Cleaning);
+                    return cosmic::task::future(async move {
+                        let result = cleanup::remove(leftovers).await;
+                        Message::CleanedUp(result.err(), cleanup::find().await)
+                    });
+                }
+            }
+            Message::CleanedUp(error, result) => {
+                self.busy = None;
+                self.leftovers_read(result);
+                self.show(error);
+            }
+            Message::Leftovers(result) => self.leftovers_read(result),
             Message::Ask(dialog) => self.dialog = Some(dialog),
             Message::CloseDialog => self.dialog = None,
             Message::CloseError => self.error = None,
@@ -252,6 +345,8 @@ impl Application for App {
     fn view(&self) -> Element<'_, Message> {
         let page = match self.nav.active_data::<Page>() {
             Some(Page::Rollback) => self.rollback_page(),
+            Some(Page::Apps) => self.apps_page(),
+            Some(Page::Cleanup) => self.cleanup_page(),
             _ => self.updates_page(),
         };
         let spacing = theme::spacing();
@@ -263,6 +358,7 @@ impl Application for App {
             )
             .push(page)
             .spacing(spacing.space_m)
+            .width(Length::Fill)
             .max_width(640)
             .apply(widget::container)
             .padding([0, spacing.space_m, spacing.space_m, spacing.space_m])
@@ -298,6 +394,20 @@ impl App {
         self.busy = None;
         match result {
             Ok(status) => self.status = status,
+            Err(error) => self.show(Some(error)),
+        }
+    }
+
+    fn apps_read(&mut self, result: Result<Vec<Entry>, Error>) {
+        match result {
+            Ok(apps) => self.apps = Some(apps),
+            Err(error) => self.show(Some(error)),
+        }
+    }
+
+    fn leftovers_read(&mut self, result: Result<Leftovers, Error>) {
+        match result {
+            Ok(leftovers) => self.leftovers = Some(leftovers),
             Err(error) => self.show(Some(error)),
         }
     }
@@ -482,6 +592,130 @@ impl App {
                     .as_ref()
                     .map(|version| version_section("Running now", version, show_image)),
             )
+            .spacing(spacing.space_l)
+            .into()
+    }
+
+    fn apps_page(&self) -> Element<'_, Message> {
+        let spacing = theme::spacing();
+        let list = self.apps.as_ref().map(|apps| {
+            apps.iter().fold(settings::section(), |list, entry| {
+                list.add(self.app_item(*entry))
+            })
+        });
+        widget::column::with_capacity(2)
+            .push(
+                widget::column::with_capacity(2)
+                    .push(text::title3("Optional apps"))
+                    .push(text::body(if list.is_some() {
+                        "These come from Flathub and update together with the system. \
+                         COSMIC Store has many more."
+                    } else {
+                        "Reading the installed apps"
+                    }))
+                    .spacing(spacing.space_s),
+            )
+            .push_maybe(list)
+            .spacing(spacing.space_l)
+            .into()
+    }
+
+    fn app_item(&self, entry: Entry) -> Element<'_, Message> {
+        let control: Element<'_, Message> = if self.busy == Some(Busy::ChangingApp(entry.app.name))
+        {
+            text::body(if entry.installed.is_some() {
+                "Removing"
+            } else {
+                "Installing"
+            })
+            .into()
+        } else if entry.installed.is_some() {
+            button::standard("Remove...")
+                .on_press_maybe(self.when_idle(Message::Ask(Dialog::RemoveApp(entry))))
+                .into()
+        } else {
+            button::standard("Install")
+                .on_press_maybe(self.when_idle(Message::ChangeApp(entry)))
+                .into()
+        };
+        settings::item::builder(entry.app.name)
+            .description(entry.app.description)
+            .control(control)
+            .into()
+    }
+
+    fn cleanup_page(&self) -> Element<'_, Message> {
+        let spacing = theme::spacing();
+        let found = self
+            .leftovers
+            .as_ref()
+            .filter(|leftovers| !leftovers.is_empty());
+        let cleaning = self.busy == Some(Busy::Cleaning);
+        let (title, detail) = match (&self.leftovers, found) {
+            _ if cleaning => ("Removing".to_owned(), "This can take a minute."),
+            (None, _) if self.error.is_none() => (
+                "Looking for things nothing uses".to_owned(),
+                "This can take a moment.",
+            ),
+            (None, _) => ("Nothing to show".to_owned(), ""),
+            (_, None) => (
+                "Nothing to clean up".to_owned(),
+                "Everything Flatpak and podman keep is in use.",
+            ),
+            (_, Some(leftovers)) => (
+                format!("Free up to {}", cleanup::size(leftovers.size())),
+                "No app or container uses these. Your own files are never touched.",
+            ),
+        };
+        let button = found.filter(|_| !cleaning).map(|_| {
+            button::suggested("Remove all...")
+                .on_press_maybe(self.when_idle(Message::Ask(Dialog::CleanUp)))
+        });
+
+        let runtimes = found
+            .filter(|leftovers| !leftovers.runtimes.is_empty())
+            .map(|leftovers| {
+                leftovers.runtimes.iter().fold(
+                    settings::section().title("Parts of Flatpak"),
+                    |list, runtime| {
+                        list.add(
+                            settings::item::builder(runtime.name.as_str())
+                                .description(format!("Version {}", runtime.version))
+                                .control(text::body(cleanup::size(runtime.size))),
+                        )
+                    },
+                )
+            });
+        let images = found
+            .map(|leftovers| leftovers.images)
+            .filter(|images| images.count > 0)
+            .map(|images| {
+                let label = match images.count {
+                    1 => "1 image without a name".to_owned(),
+                    count => format!("{count} images without a name"),
+                };
+                settings::section().title("Containers").add(
+                    settings::item::builder(label)
+                        .description("Left over from building images with podman")
+                        .control(text::body(cleanup::size(images.size))),
+                )
+            });
+
+        widget::column::with_capacity(3)
+            .push(
+                widget::column::with_capacity(4)
+                    .push(text::title3(title))
+                    .push_maybe((!detail.is_empty()).then(|| text::body(detail)))
+                    .push_maybe(
+                        cleaning.then(|| {
+                            widget::progress_bar::indeterminate_linear().width(Length::Fill)
+                        }),
+                    )
+                    .push_maybe(button)
+                    .spacing(spacing.space_s),
+            )
+            .push_maybe(runtimes)
+            .push_maybe(images)
             .spacing(spacing.space_l)
             .into()
     }

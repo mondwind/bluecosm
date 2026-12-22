@@ -5,6 +5,10 @@ on:
     branches:
       - main
     paths-ignore:
+      - '**/*.md'
+      - 'tools/**'
+      - 'disk_config/**'
+      - '.github/workflows/build-disk.yml'
       - 'app/**'
       - '.github/workflows/build-app.yml'
   schedule:

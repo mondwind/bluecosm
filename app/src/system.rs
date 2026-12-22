@@ -228,6 +228,21 @@ pub async fn restart() -> Result<(), Error> {
     }
 }
 
+/// Runs a command as the user and returns what it printed
+pub async fn run(program: &str, args: &[&str]) -> Result<String, Error> {
+    let output = Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await
+        .map_err(|error| Error::Failed(format!("Could not start {program}: {error}")))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(Error::Failed(last_line(&output.stderr)))
+    }
+}
+
 async fn systemctl(args: &[&str]) -> Result<std::process::Output, Error> {
     Command::new("systemctl")
         .args(args)
