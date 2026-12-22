@@ -248,10 +248,11 @@ pub async fn set_virtual_machines(on: bool) -> (Option<bool>, Option<Error>) {
 }
 
 async fn has_running_machines() -> bool {
-    // systemd keeps each running machine in a scope of its own
-    systemctl(&["list-units", "--no-legend", "--plain", "machine-qemu*"])
+    // Reading only, so without a password
+    let list = &["--readonly", "--connect=qemu:///system", "list", "--name"];
+    run("virsh", list)
         .await
-        .is_ok_and(|output| !output.stdout.trim_ascii().is_empty())
+        .is_ok_and(|names| !names.trim().is_empty())
 }
 
 pub async fn restart() -> Result<(), Error> {
