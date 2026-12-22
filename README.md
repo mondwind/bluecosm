@@ -7,7 +7,9 @@ A lean Fedora image with the COSMIC desktop. It is in a testing phase: expect it
 - **Builds:** on each change to `main`, and every Monday
 - **Apps:** Flatpaks from [Flathub](https://flathub.org) and [FlatPark](https://flatpark.org), in COSMIC Store or with `flatpak install`
 - **Commands on the system:** run `ujust`
-- **App:** updates and rollback, in [app/](app/README.md)
+- **Homebrew:** built in, for command-line tools. Try `brew install <tool>`
+- **Virtual machines:** QEMU, libvirt and Virtual Machine Manager, switched off until you turn them on in the Bluecosm app
+- **App:** updates, rollback, optional apps and cleanup, in [app/](app/README.md)
 - **Isle:** an optional island at the top of the screen, from [mondwind/isle](https://github.com/mondwind/isle/tree/cosmic). Run `ujust install-isle`
 
 Working on Bluecosm: see [docs/dev-environment.md](docs/dev-environment.md).

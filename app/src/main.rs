@@ -70,6 +70,8 @@ enum Message {
     Refreshed(Result<Status, Error>),
     AutomaticUpdates(bool),
     AutomaticUpdatesAre(bool, Option<Error>),
+    VirtualMachines(bool),
+    VirtualMachinesAre(Option<bool>, Option<Error>),
     Restarted(Result<(), Error>),
     /// Installs the app, or removes it if it is installed
     ChangeApp(Entry),
@@ -92,6 +94,8 @@ struct App {
     about: About,
     status: Status,
     automatic_updates: bool,
+    /// `None` if the image doesn't have them
+    virtual_machines: Option<bool>,
     /// Not read yet when `None`, as with the leftovers
     apps: Option<Vec<Entry>>,
     leftovers: Option<Leftovers>,
@@ -147,6 +151,7 @@ impl Application for App {
             about,
             status: Status::default(),
             automatic_updates: false,
+            virtual_machines: None,
             apps: None,
             leftovers: None,
             busy: Some(Busy::Loading),
@@ -188,7 +193,12 @@ impl Application for App {
         self.nav.activate(id);
         // Read again each time, because other programs change these too
         let read = match self.nav.active_data::<Page>() {
-            Some(Page::Apps) => cosmic::task::future(async { Message::Apps(apps::list().await) }),
+            Some(Page::Apps) => Task::batch([
+                cosmic::task::future(async { Message::Apps(apps::list().await) }),
+                cosmic::task::future(async {
+                    Message::VirtualMachinesAre(system::virtual_machines().await, None)
+                }),
+            ]),
             Some(Page::Cleanup) => {
                 self.leftovers = None;
                 cosmic::task::future(async { Message::Leftovers(cleanup::find().await) })
@@ -285,6 +295,21 @@ impl Application for App {
             }
             Message::AutomaticUpdatesAre(on, error) => {
                 self.automatic_updates = on;
+                if self.busy == Some(Busy::ChangingSetting) {
+                    self.busy = None;
+                }
+                self.show(error);
+            }
+            Message::VirtualMachines(on) => {
+                self.busy = Some(Busy::ChangingSetting);
+                self.error = None;
+                return cosmic::task::future(async move {
+                    let (is_on, error) = system::set_virtual_machines(on).await;
+                    Message::VirtualMachinesAre(is_on, error)
+                });
+            }
+            Message::VirtualMachinesAre(on, error) => {
+                self.virtual_machines = on;
                 if self.busy == Some(Busy::ChangingSetting) {
                     self.busy = None;
                 }
@@ -475,7 +500,7 @@ impl App {
                 } else if status.booted.is_some() {
                     (
                         "Bluecosm is up to date",
-                        "Update now also updates your Flatpak apps.".to_owned(),
+                        "Update now also updates your apps.".to_owned(),
                         vec![update(false).into(), check.into()],
                     )
                 } else {
@@ -603,19 +628,33 @@ impl App {
                 list.add(self.app_item(*entry))
             })
         });
-        widget::column::with_capacity(2)
+        let virtual_machines =
+            self.virtual_machines.map(|on| {
+                settings::section().title("Virtual machines").add(
+                    settings::item::builder("Run virtual machines")
+                        .description(
+                            "Lets Virtual Machine Manager run other systems in a window. \
+                         Nothing of it runs while this is off.",
+                        )
+                        .control(widget::toggler(on).on_toggle_maybe(
+                            self.busy.is_none().then_some(Message::VirtualMachines),
+                        )),
+                )
+            });
+        widget::column::with_capacity(3)
             .push(
                 widget::column::with_capacity(2)
                     .push(text::title3("Optional apps"))
                     .push(text::body(if list.is_some() {
-                        "These come from Flathub and update together with the system. \
-                         COSMIC Store has many more."
+                        "These come from Flathub and Homebrew, and stay up to date by \
+                         themselves. COSMIC Store has many more."
                     } else {
                         "Reading the installed apps"
                     }))
                     .spacing(spacing.space_s),
             )
             .push_maybe(list)
+            .push_maybe(virtual_machines)
             .spacing(spacing.space_l)
             .into()
     }

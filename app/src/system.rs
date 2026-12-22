@@ -219,6 +219,41 @@ pub async fn set_automatic_updates(on: bool) -> (bool, Option<Error>) {
     (automatic_updates().await, result.err())
 }
 
+/// Whether virtual machines are switched on, or `None` if the image doesn't have them
+pub async fn virtual_machines() -> Option<bool> {
+    let output = systemctl(&["is-enabled", "virtqemud.service"]).await.ok()?;
+    match output.stdout.trim_ascii() {
+        b"enabled" => Some(true),
+        b"" | b"not-found" => None,
+        _ => Some(false),
+    }
+}
+
+/// Returns the setting as it is afterwards, as with the automatic updates
+pub async fn set_virtual_machines(on: bool) -> (Option<bool>, Option<Error>) {
+    // They would keep running, with nothing left to control them
+    let error = if !on && has_running_machines().await {
+        Some(Error::Failed(
+            "Shut down your virtual machines first, then switch this off.".to_owned(),
+        ))
+    } else {
+        let action = if on {
+            "virtual-machines-on"
+        } else {
+            "virtual-machines-off"
+        };
+        helper(action).await.err()
+    };
+    (virtual_machines().await, error)
+}
+
+async fn has_running_machines() -> bool {
+    // systemd keeps each running machine in a scope of its own
+    systemctl(&["list-units", "--no-legend", "--plain", "machine-qemu*"])
+        .await
+        .is_ok_and(|output| !output.stdout.trim_ascii().is_empty())
+}
+
 pub async fn restart() -> Result<(), Error> {
     let output = systemctl(&["reboot"]).await?;
     if output.status.success() {

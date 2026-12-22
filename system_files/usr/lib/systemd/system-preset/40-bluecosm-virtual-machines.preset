@@ -1,0 +1,4 @@
+# Off until switched on in the Bluecosm app
+disable virt*d.service
+disable virt*d*.socket
+disable libvirt*

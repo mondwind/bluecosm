@@ -1,4 +1,4 @@
-# Update the system and Flatpaks now
+# Update the system, Flatpaks and Homebrew now
 update:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -8,6 +8,10 @@ update:
     fi
     sudo bootc upgrade
     flatpak update -y
+    brew=/home/linuxbrew/.linuxbrew/bin/brew
+    if [[ -x "${brew}" ]]; then
+        "${brew}" upgrade
+    fi
     echo "A new system version, if there was one, starts at the next restart."
 
 # Go back to the previous system version at the next restart
