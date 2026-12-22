@@ -39,10 +39,13 @@ jq '
 ' "${policy}" > /tmp/policy.json
 install -m644 /tmp/policy.json "${policy}"
 
-### Apps come from Flathub, not Fedora's own Flatpak repository
+### Apps come from Flathub and FlatPark, not Fedora's own Flatpak repository
+# Flatpak adds the sources in this folder to the system by itself
 install -d /usr/share/flatpak/remotes.d
 curl -fsSL --retry 3 -o /usr/share/flatpak/remotes.d/flathub.flatpakrepo \
     https://dl.flathub.org/repo/flathub.flatpakrepo
+curl -fsSL --retry 3 -o /usr/share/flatpak/remotes.d/flatpark.flatpakrepo \
+    https://dl.flatpark.org/flatpark.flatpakrepo
 if [[ -f /usr/lib/systemd/system/flatpak-add-fedora-repos.service ]]; then
     systemctl disable flatpak-add-fedora-repos.service
     systemctl mask flatpak-add-fedora-repos.service
