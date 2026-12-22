@@ -1,0 +1,7 @@
+# Used only while an ISO is built, to look up the installer's packages. It is
+# never installed. Fedora 45 keeps its repository files in /usr/share/dnf5/repos.d,
+# but bootc-image-builder reads only /etc/yum.repos.d. They are copied here and not
+# in Bluecosm itself, because copies in /etc would override Fedora's own files.
+ARG IMAGE
+FROM ${IMAGE}
+RUN cp -v /usr/share/dnf5/repos.d/*.repo /etc/yum.repos.d/

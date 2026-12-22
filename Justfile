@@ -309,6 +309,17 @@ _build-bib $target_image $tag $type $config: (_rootful_load_image target_image t
     args+="--use-librepo=True "
     args+="--rootfs=btrfs"
 
+    # The installer's packages come from Fedora's repositories; see tools/iso-repos/Containerfile
+    if [[ "${type}" == "iso" ]]; then
+        sudo podman build --build-arg IMAGE="${target_image}:${tag}" -t localhost/iso-repos tools/iso-repos
+        args+=" --build-container localhost/iso-repos"
+    fi
+
+    # A build outlasts sudo's password timeout, and the commands at the end need sudo too
+    sudo -v
+    while sleep 60; do sudo -n -v; done 2>/dev/null &
+    trap "kill $! 2>/dev/null || true" EXIT
+
     BUILDTMP=$(mktemp -p "${PWD}" -d -t _build-bib.XXXXXXXXXX)
 
     sudo podman run \
