@@ -113,3 +113,9 @@ aliases=$(HOME=/etc/skel bash -ic 'alias ls cat; type -t z')
 grep 'eza' <<< "${aliases}"
 grep 'bat' <<< "${aliases}"
 grep 'function' <<< "${aliases}"
+
+### Starship prompt, installed per user by `ujust install-starship`
+bash -n /usr/share/bluecosm/starship/starship.sh
+test -s /usr/share/bluecosm/starship/starship.toml
+ujust --summary | grep -w install-starship
+ujust --summary | grep -w uninstall-starship
