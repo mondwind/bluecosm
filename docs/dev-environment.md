@@ -295,6 +295,15 @@ If something fails:
 
 - **`dbus-launch` or `sudoif failed` during `just build-qcow2`:** you're in the
   toolbox. Run it on the host.
+- **`requested repository not found: for distribution "fedora-remix-45"` during
+  `just build-iso`:** the ISO builder is too new. Versions from 24 November 2026
+  on don't recognize our base's name ([bug report](https://github.com/osbuild/image-builder/issues/2866)).
+  `BIB_IMAGE` in `image-template.env` is pinned to an older one; go back to
+  `:latest` once the bug is fixed.
+- **`There are no enabled repositories` during `just build-iso`:** Fedora 45 moved
+  its repository files to `/usr/share/dnf5/repos.d`, and the ISO builder looks
+  only in `/etc/yum.repos.d`. The recipe works around it with a helper image from
+  `tools/iso-repos`. That image never ends up on an installed system.
 - **A D-Bus error from `podman` in the toolbox:** the wrapper
   needs your desktop session. Leave the toolbox and enter it again from a normal
   terminal, not over SSH.
