@@ -1,0 +1,16 @@
+# Builds Isle's island for COSMIC. The result holds only the files to install, laid
+# out as they go into the image.
+FROM registry.fedoraproject.org/fedora:45 AS build
+RUN dnf5 install -y cargo gcc gcc-c++ cmake pkgconf-pkg-config libxkbcommon-devel git-core
+WORKDIR /src
+# To update Isle, put in a newer commit from the fork's cosmic branch
+ARG ISLE_COMMIT=020bd9d642c7478e2aa715fce990091dcd189c6e
+RUN git init -q . && \
+    git fetch -q --depth 1 https://github.com/mondwind/isle "${ISLE_COMMIT}" && \
+    git checkout -q FETCH_HEAD
+RUN DESTDIR=/out scripts/install-cosmic.sh --system && \
+    install -Dm644 -t /out/usr/share/licenses/isle LICENSE && \
+    /out/usr/bin/isle-cosmic --version
+
+FROM scratch
+COPY --from=build /out/ /

@@ -7,6 +7,8 @@ on:
     paths-ignore:
       - 'app/**'
       - '.github/workflows/build-app.yml'
+      - 'isle/**'
+      - '.github/workflows/build-isle.yml'
   schedule:
     - cron: '05 10 * * 1'  # Mondays, 10:05 UTC
   push:
@@ -19,6 +21,8 @@ on:
       - '.github/workflows/build-disk.yml'
       - 'app/**'
       - '.github/workflows/build-app.yml'
+      - 'isle/**'
+      - '.github/workflows/build-isle.yml'
   workflow_dispatch:
 
 env:
