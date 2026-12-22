@@ -4,6 +4,9 @@ on:
   pull_request:
     branches:
       - main
+    paths-ignore:
+      - 'app/**'
+      - '.github/workflows/build-app.yml'
   schedule:
     - cron: '05 10 * * 1'  # Mondays, 10:05 UTC
   push:
@@ -14,6 +17,8 @@ on:
       - 'tools/**'
       - 'disk_config/**'
       - '.github/workflows/build-disk.yml'
+      - 'app/**'
+      - '.github/workflows/build-app.yml'
   workflow_dispatch:
 
 env:

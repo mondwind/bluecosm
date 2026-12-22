@@ -1,0 +1,18 @@
+# Builds the Bluecosm app. The result holds only the files to install, laid out as
+# they go into the image.
+FROM registry.fedoraproject.org/fedora:45 AS build
+RUN dnf5 install -y cargo gcc pkgconf-pkg-config libxkbcommon-devel wayland-devel \
+    git-core desktop-file-utils libxml2
+WORKDIR /src
+COPY . .
+RUN cargo test --release --locked && cargo build --release --locked
+RUN desktop-file-validate data/io.github.mondwind.Bluecosm.desktop && \
+    xmllint --noout --nonet data/io.github.mondwind.Bluecosm.policy
+RUN install -Dm755 target/release/bluecosm /out/usr/bin/bluecosm && \
+    install -Dm755 target/release/bluecosm-helper /out/usr/libexec/bluecosm/bluecosm-helper && \
+    install -Dm644 -t /out/usr/share/applications data/io.github.mondwind.Bluecosm.desktop && \
+    install -Dm644 -t /out/usr/share/polkit-1/actions data/io.github.mondwind.Bluecosm.policy && \
+    install -Dm644 -t /out/usr/share/icons/hicolor/scalable/apps data/io.github.mondwind.Bluecosm.svg
+
+FROM scratch
+COPY --from=build /out/ /

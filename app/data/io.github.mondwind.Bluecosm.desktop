@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Bluecosm
+Comment=Update the system or go back to the previous version
+Exec=bluecosm
+Icon=io.github.mondwind.Bluecosm
+Type=Application
+Terminal=false
+StartupNotify=true
+Categories=COSMIC;System;Settings;
+Keywords=update;upgrade;rollback;system;version;

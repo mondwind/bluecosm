@@ -331,6 +331,20 @@ rustup default stable                    # a repo's rust-toolchain.toml still wi
 vulkaninfo --summary                     # should list the Intel GPU, not only llvmpipe
 ```
 
+### The Bluecosm app
+
+**toolbox**
+
+```sh
+cd ~/Projects/bluecosm/app
+cargo test
+cargo run --bin bluecosm
+```
+
+In the toolbox the window opens but says "The system status isn't known": the app
+needs its helper and polkit rules, which only exist on an installed Bluecosm. That
+is enough to work on how it looks.
+
 ## 9. Obsidian and the vault
 
 **host**

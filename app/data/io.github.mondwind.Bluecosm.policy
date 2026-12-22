@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- pkexec picks the action by the helper's path and its first argument.
+     Reading needs no password at the PC itself; changing something does. -->
+<policyconfig>
+  <vendor>Bluecosm</vendor>
+  <vendor_url>https://github.com/mondwind/bluecosm</vendor_url>
+  <icon_name>io.github.mondwind.Bluecosm</icon_name>
+
+  <action id="io.github.mondwind.Bluecosm.status">
+    <description>Read the system versions</description>
+    <message>Authentication is required to read the system versions</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/bluecosm/bluecosm-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">status</annotate>
+  </action>
+
+  <action id="io.github.mondwind.Bluecosm.check">
+    <description>Look for a system update</description>
+    <message>Authentication is required to look for a system update</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/bluecosm/bluecosm-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">check</annotate>
+  </action>
+
+  <action id="io.github.mondwind.Bluecosm.rollback">
+    <description>Change which system version starts next</description>
+    <message>Authentication is required to change which system version starts next</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/bluecosm/bluecosm-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">rollback</annotate>
+  </action>
+
+  <action id="io.github.mondwind.Bluecosm.updates-on">
+    <description>Turn automatic updates on</description>
+    <message>Authentication is required to turn automatic updates on</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/bluecosm/bluecosm-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">updates-on</annotate>
+  </action>
+
+  <action id="io.github.mondwind.Bluecosm.updates-off">
+    <description>Turn automatic updates off</description>
+    <message>Authentication is required to turn automatic updates off</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/bluecosm/bluecosm-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">updates-off</annotate>
+  </action>
+</policyconfig>
