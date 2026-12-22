@@ -1,0 +1,93 @@
+# Bluecosm's Starship prompt, installed by `ujust install-starship`.
+# It is made for moving between the host and containers: inside a container the
+# prompt starts with a coloured badge holding its name, on the host there is none.
+# It needs no special font, and takes its colours from your terminal's theme.
+# Every option: https://starship.rs/config/
+
+"$schema" = "https://starship.rs/config-schema.json"
+
+format = """
+${env_var.BLUECOSM_TOOLBOX}${env_var.BLUECOSM_DISTROBOX}${env_var.BLUECOSM_CONTAINER}${env_var.BLUECOSM_BOX_OS}\
+$username$hostname$directory$git_branch$git_commit$git_state$git_status\
+$kubernetes$rust$python$nodejs$golang$cmd_duration
+$jobs$character"""
+
+# The badges. starship.sh sets these variables when a terminal starts.
+[env_var.BLUECOSM_TOOLBOX]
+format = "[ ⬢ $env_value ]($style) "
+style = "bold fg:black bg:purple"
+
+[env_var.BLUECOSM_DISTROBOX]
+format = "[ ⬢ $env_value ]($style) "
+style = "bold fg:black bg:cyan"
+
+# Any other container, such as `podman run`
+[env_var.BLUECOSM_CONTAINER]
+format = "[ ⬢ $env_value ]($style) "
+style = "bold fg:black bg:yellow"
+
+# The container's distribution and version, so you know which packages you get
+[env_var.BLUECOSM_BOX_OS]
+format = "[$env_value]($style) "
+style = "dimmed"
+
+[username]
+format = "[$user]($style) "
+
+[hostname]
+format = "[@$hostname]($style) "
+
+[directory]
+style = "bold blue"
+truncation_length = 4
+truncation_symbol = "…/"
+read_only = " ro"
+
+# A container sees the host's files under /run/host
+[directory.substitutions]
+"/run/host" = "host:"
+
+[git_branch]
+format = "[$symbol$branch]($style) "
+symbol = ""
+style = "purple"
+
+[git_status]
+style = "yellow"
+
+# Shown when a kubeconfig is set, or in a folder of Kubernetes files
+[kubernetes]
+disabled = false
+format = "[k8s $context(/$namespace)]($style) "
+style = "cyan"
+detect_env_vars = ["KUBECONFIG"]
+detect_files = ["Chart.yaml", "kustomization.yaml", "skaffold.yaml"]
+detect_folders = ["k8s", "kubernetes"]
+
+[rust]
+format = "[rs $version]($style) "
+style = "dimmed red"
+
+[python]
+format = '[py $version( \($virtualenv\))]($style) '
+style = "dimmed yellow"
+
+[nodejs]
+format = "[node $version]($style) "
+style = "dimmed green"
+
+[golang]
+format = "[go $version]($style) "
+style = "dimmed cyan"
+
+[cmd_duration]
+format = "[$duration]($style)"
+style = "dimmed"
+
+[jobs]
+symbol = "&"
+format = "[$symbol$number]($style) "
+
+[character]
+success_symbol = "[❯](bold green)"
+error_symbol = "[❯](bold red)"
