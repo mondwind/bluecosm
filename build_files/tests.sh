@@ -10,3 +10,6 @@ test -s /usr/share/flatpak/remotes.d/flathub.flatpakrepo
 policy=/etc/containers/policy.json
 [[ -f "${policy}" ]] || policy=/usr/share/containers/policy.json
 jq -e '.transports.docker["ghcr.io/mondwind/bluecosm"][0].type == "sigstoreSigned"' "${policy}"
+# bootc switch --enforce-container-sigpolicy needs a default that is not "accept anything"
+jq -e '.default[0].type == "reject"' "${policy}"
+jq -e '.transports.docker[""][0].type == "insecureAcceptAnything"' "${policy}"

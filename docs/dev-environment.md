@@ -30,14 +30,15 @@ needs mounting.
 | Editing, git, script checks, Rust | toolbox | All the tools are there. |
 | `just build` (the OS image) | toolbox | `podman` in the toolbox is a small wrapper that runs the host's podman. |
 | `just build-qcow2`, `just build-iso` | **host** | They need `sudo podman`, and `sudo` in a toolbox is not root on the host. |
-| `just run-vm-qcow2` | **host** | It uses the host's KVM and opens your browser. |
+| Test VMs (Virtual Machine Manager) | **host** | They use the host's KVM. |
 
 ## 1. Host packages
 
 **host**
 
 ```sh
-sudo dnf install -y toolbox podman git gh just jq flatpak
+sudo dnf install -y toolbox podman git gh just jq flatpak \
+  virt-manager virt-install libvirt-daemon-kvm passt
 flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 ls -l /dev/kvm      # must exist to run VMs; if not, turn on virtualization in the BIOS
 df -h ~ /var        # images are large, and a test VM's disk can grow to 64 GB
@@ -106,14 +107,25 @@ base image), or run `sudo dnf upgrade` inside the toolbox in between.
 ## 4. GitHub
 
 The toolbox shares your home folder and the host's keyring, so one login covers
-both. If you already did this for Arachne, only run the first line.
+both. If you're already logged in from Arachne, skip `gh auth login`.
 
 **toolbox**
 
 ```sh
 gh auth status
 gh auth login          # only if the line above says you're not logged in
+gh auth refresh -h github.com -s workflow   # lets you push changes to the build workflows
 gh auth setup-git      # lets git push over HTTPS with the same login
+```
+
+Tell git who you are. The repo is public, so this uses GitHub's private
+"noreply" address instead of your real email:
+
+**toolbox**
+
+```sh
+git config --global user.name "$(gh api user --jq .login)"
+git config --global user.email "$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')"
 ```
 
 If the toolbox still can't see the host's login, use the `gh` wrapper from step
@@ -183,33 +195,114 @@ git commit -m "Start Bluecosm"
 git push -u origin main
 ```
 
-When the build is done, open the `bluecosm` package from the repo's page. If it
-is marked private, make it public in its settings, or your PC can't download it
+Follow the build on the repo's **Actions** page. When it is done, the image is at
+`ghcr.io/mondwind/bluecosm:testing`. The package should be public, like the repo.
+If it isn't, make it public in its settings, or a VM or PC can't download it
 without a login.
 
 ## 7. Try it in a VM
+
+Everything in this step runs on the **host**. If your prompt starts with `⬢`,
+you're still in the toolbox: type `exit` first.
+
+Turn the image from step 6 into a VM disk. This asks for your password:
 
 **host**
 
 ```sh
 cd ~/Projects/bluecosm
-just build-qcow2       # turns the image from step 6 into a VM disk; asks for your password
-just run-vm-qcow2      # starts the VM and opens it in your browser
+just build-qcow2
+```
+
+Set up the VM once, then open it in Virtual Machine Manager:
+
+**host**
+
+```sh
+virt-install --connect qemu:///session --name bluecosm \
+  --memory 8192 --vcpus 4 --cpu host-passthrough \
+  --osinfo detect=on,require=off --boot uefi --import \
+  --disk ~/Projects/bluecosm/output/qcow2/disk.qcow2,bus=virtio \
+  --network passt,model=virtio --graphics spice --video virtio --noautoconsole
+virt-manager --connect qemu:///session --show-domain-console bluecosm
 ```
 
 Log in as `test` with the password `test`. That user exists only in the VM disk.
+You can ignore the warning about osinfo detection.
 
-After changing the image, use `just rebuild-qcow2`. It runs `just build` first.
-Without it, the VM starts from the old disk in `output/`.
+To copy text out of the VM, open its text console in a host terminal. Press Enter
+to get the login prompt, and Ctrl+] to leave:
 
-To test the installer, use `just build-iso` and `just run-vm-iso`. The installed
-system then follows the published image on GitHub, not your local build.
+**host**
+
+```sh
+virsh --connect qemu:///session console bluecosm
+```
+
+To change the VM's settings, remove it and run `virt-install` again. The disk
+stays. Run these one at a time; `destroy` only switches the VM off:
+
+**host**
+
+```sh
+virsh --connect qemu:///session destroy bluecosm
+virsh --connect qemu:///session undefine bluecosm --nvram
+```
+
+### After changing the image
+
+Shut the VM down first, because the rebuild replaces its disk and everything on
+it. `rebuild-qcow2` runs `just build` for you:
+
+**host**
+
+```sh
+cd ~/Projects/bluecosm
+just rebuild-qcow2
+virsh --connect qemu:///session start bluecosm
+```
+
+### Testing updates and rollback
+
+A VM made this way remembers where its image came from: `localhost`, meaning
+your own podman. Inside the VM nothing answers there, so `sudo bootc upgrade`
+fails with `443 connection refused`, and automatic updates fail too. Point the VM
+at the published image once:
+
+**inside the VM**
+
+```sh
+sudo bootc switch --enforce-container-sigpolicy ghcr.io/mondwind/bluecosm:testing
+systemctl reboot
+```
+
+From then on `sudo bootc upgrade` and `ujust update` work. To test going back,
+run `ujust rollback` and restart. The version you return to is the local one, so
+you need the switch again after that. Each `just rebuild-qcow2` also resets it.
+
+A system installed from the ISO follows the published image from the start and
+doesn't need this.
+
+### Other ways to run it
+
+- `just run-vm-qcow2` runs the same disk without Virtual Machine Manager. The
+  terminal shows only a text console; the desktop is in your browser at the
+  `localhost` address it prints. Never run both VMs at once, because they share
+  one disk.
+- `just build-iso` and `just run-vm-iso` test the installer.
 
 If something fails:
 
-- **`podman: command not found` or a D-Bus error in the toolbox:** the wrapper
+- **`dbus-launch` or `sudoif failed` during `just build-qcow2`:** you're in the
+  toolbox. Run it on the host.
+- **A D-Bus error from `podman` in the toolbox:** the wrapper
   needs your desktop session. Leave the toolbox and enter it again from a normal
   terminal, not over SSH.
+- **No network in the VM:** check that it was created with `--network passt`. The
+  older `--network user` mode didn't work here. Test with
+  `curl -I https://1.1.1.1`.
+- **"Disk is already in use by other guests":** a VM with that disk still exists.
+  Remove it with the two commands above.
 - **`/dev/kvm` errors:** see the check in step 1.
 - **Disk full:** `podman image prune` clears old builds. The VM steps keep a
   second copy for root, which `sudo podman image prune` clears.
@@ -317,7 +410,8 @@ on the host. Toolbox, podman and `just` should already be there. Check with
 toolbox enter bluecosm                        # get in
 just check && just lint                       # toolbox: quick checks
 just build                                    # toolbox: build the OS image
-just rebuild-qcow2 && just run-vm-qcow2       # host: rebuild and start the VM
+just rebuild-qcow2                            # host: rebuild the VM disk (VM shut down)
+virt-manager --connect qemu:///session --show-domain-console bluecosm   # host: open the VM
 claude --add-dir ~/Vaults/Bluecosm            # toolbox: Claude with code + notes
 claude remote-control                         # toolbox: drive it from claude.ai
 podman build --pull -t localhost/bluecosm-toolbox:45 tools/toolbox   # host: rebuild the toolbox
