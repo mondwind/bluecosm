@@ -53,4 +53,7 @@ if [[ -f /usr/lib/systemd/system/rpm-ostreed-automatic.timer ]]; then
 fi
 systemctl enable uupd.timer
 
+# After all other packages
+/ctx/rust.sh
+
 /ctx/tests.sh

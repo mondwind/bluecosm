@@ -13,3 +13,26 @@ jq -e '.transports.docker["ghcr.io/mondwind/bluecosm"][0].type == "sigstoreSigne
 # bootc switch --enforce-container-sigpolicy needs a default that is not "accept anything"
 jq -e '.default[0].type == "reject"' "${policy}"
 jq -e '.transports.docker[""][0].type == "insecureAcceptAnything"' "${policy}"
+
+### Rust tools
+# No GNU coreutils left: each of its commands leads to uutils
+rpm -qa 'coreutils*' | xargs rpm -ql | grep -E '^/usr/s?bin/' | grep -v '/coreutils$' | while read -r file; do
+    [[ "$(readlink "${file}")" == "/usr/bin/uu_${file##*/}" ]] || { echo "${file} is not uutils"; exit 1; }
+done
+[[ ! -e /usr/bin/coreutils ]]
+cp --version | grep uutils
+[[ "$(printf 'b\na\n' | sort | head -n1)" == a ]]
+[[ "$(stdbuf -oL echo works)" == works ]]
+[[ "$(date -u -d @0 +%Y-%m-%d)" == 1970-01-01 ]]
+
+# sudo-rs says "sudo-rs" in its version and must be setuid root
+sudo --version | grep sudo-rs
+[[ "$(stat -c '%a %U' /usr/bin/sudo)" == "4755 root" ]]
+[[ "$(stat -c '%a %U' /usr/bin/su)" == "4755 root" ]]
+visudo -c
+test -x /usr/bin/run0
+# Only a warning, because PAM can behave differently in a build container
+[[ "$(sudo -n id -u)" == 0 ]] || echo "WARNING: sudo didn't run in the build container"
+
+command -v eza bat rg fd zoxide
+HOME=/tmp bash -ic 'alias ls cat && type z' | grep -E 'eza|bat|function'
