@@ -4,7 +4,7 @@ FROM registry.fedoraproject.org/fedora:45 AS build
 RUN dnf5 install -y cargo gcc gcc-c++ cmake pkgconf-pkg-config libxkbcommon-devel git-core
 WORKDIR /src
 # To update Isle, put in a newer commit from the fork's cosmic branch
-ARG ISLE_COMMIT=020bd9d642c7478e2aa715fce990091dcd189c6e
+ARG ISLE_COMMIT=b07ae32c8da8f02bf0b9fc551aa478ebd829bbab
 RUN git init -q . && \
     git fetch -q --depth 1 https://github.com/mondwind/isle "${ISLE_COMMIT}" && \
     git checkout -q FETCH_HEAD
