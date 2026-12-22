@@ -2,6 +2,7 @@
 # they go into the image.
 FROM registry.fedoraproject.org/fedora:45 AS build
 RUN dnf5 install -y cargo gcc pkgconf-pkg-config libxkbcommon-devel wayland-devel \
+    flatpak-devel \
     git-core desktop-file-utils libxml2
 WORKDIR /src
 COPY . .

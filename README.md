@@ -6,7 +6,7 @@ A lean Fedora image with the COSMIC desktop. It is in a testing phase: expect it
 - **Image:** `ghcr.io/mondwind/bluecosm:testing`
 - **Builds:** on each change to `main`, and every Monday
 - **Commands on the system:** run `ujust`
-- **App:** updates and rollback, in [app/](app/README.md)
+- **App:** updates, rollback, optional apps and cleanup, in [app/](app/README.md)
 
 Working on Bluecosm: see [docs/dev-environment.md](docs/dev-environment.md).
 

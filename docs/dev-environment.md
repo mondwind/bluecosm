@@ -341,6 +341,9 @@ cargo test
 cargo run --bin bluecosm
 ```
 
+If the build says it can't find `flatpak`, rebuild the toolbox as in step 3: the app
+needs a library that older toolboxes don't have.
+
 In the toolbox the window opens but says "The system status isn't known": the app
 needs its helper and polkit rules, which only exist on an installed Bluecosm. That
 is enough to work on how it looks.

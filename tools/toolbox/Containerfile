@@ -26,6 +26,8 @@ RUN dnf -y install \
         # libcosmic: keyboard, Wayland, fonts
         libxkbcommon-devel wayland-devel expat-devel \
         fontconfig-devel freetype-devel \
+        # the Bluecosm app: installed apps and unused runtimes
+        flatpak-devel \
         # Vulkan for libcosmic's wgpu renderer; the drivers must live in the container
         vulkan-loader mesa-vulkan-drivers vulkan-tools \
         # Rust itself is installed per user with rustup
