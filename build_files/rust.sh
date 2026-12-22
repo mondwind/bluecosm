@@ -22,8 +22,9 @@ if [[ ${#gnu[@]} -eq 0 || ${#missing[@]} -gt 0 ]]; then
     exit 1
 fi
 # By their uu_ names, because ln and rm are among the commands being replaced
+# Relative links, because bootc's lint takes absolute ones as leading out of the image
 for file in "${gnu[@]}"; do
-    /usr/bin/uu_ln -sf "/usr/bin/uu_${file##*/}" "${file}"
+    /usr/bin/uu_ln -sf "uu_${file##*/}" "${file}"
 done
 /usr/bin/uu_rm -rf /usr/bin/coreutils /usr/libexec/coreutils
 

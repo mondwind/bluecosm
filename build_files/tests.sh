@@ -17,7 +17,7 @@ jq -e '.transports.docker[""][0].type == "insecureAcceptAnything"' "${policy}"
 ### Rust tools
 # No GNU coreutils left: each of its commands leads to uutils
 rpm -qa 'coreutils*' | xargs rpm -ql | grep -E '^/usr/s?bin/' | grep -v '/coreutils$' | while read -r file; do
-    [[ "$(readlink "${file}")" == "/usr/bin/uu_${file##*/}" ]] || { echo "${file} is not uutils"; exit 1; }
+    [[ "$(readlink "${file}")" == "uu_${file##*/}" && -x "${file}" ]] || { echo "${file} is not uutils"; exit 1; }
 done
 [[ ! -e /usr/bin/coreutils ]]
 cp --version | grep uutils
