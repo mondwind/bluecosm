@@ -315,6 +315,11 @@ _build-bib $target_image $tag $type $config: (_rootful_load_image target_image t
         args+=" --build-container localhost/iso-repos"
     fi
 
+    # A build outlasts sudo's password timeout, and the commands at the end need sudo too
+    sudo -v
+    while sleep 60; do sudo -n -v; done 2>/dev/null &
+    trap "kill $! 2>/dev/null || true" EXIT
+
     BUILDTMP=$(mktemp -p "${PWD}" -d -t _build-bib.XXXXXXXXXX)
 
     sudo podman run \
