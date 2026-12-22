@@ -29,7 +29,8 @@ concurrency:
 jobs:
   build:
     name: Build disk images
-    runs-on: ubuntu-26.04
+    # Not 26.04: the builder's sandbox (bwrap) isn't allowed to mount there
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: read
