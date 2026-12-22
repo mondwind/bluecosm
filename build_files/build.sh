@@ -2,6 +2,7 @@
 set -ouex pipefail
 
 cp -av /ctx/system_files/. /
+cp -av /ctx/app/. /
 
 ### Packages
 # just: runs the ujust commands

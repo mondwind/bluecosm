@@ -6,6 +6,8 @@ FROM scratch AS ctx
 COPY build_files /
 COPY system_files /system_files
 COPY cosign.pub /cosign.pub
+# The Bluecosm app, built from app/ by its own workflow
+COPY --from=ghcr.io/mondwind/bluecosm-app:latest / /app
 
 FROM ${BASE_IMAGE}
 
