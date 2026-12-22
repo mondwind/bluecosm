@@ -35,4 +35,8 @@ test -x /usr/bin/run0
 [[ "$(sudo -n id -u)" == 0 ]] || echo "WARNING: sudo didn't run in the build container"
 
 command -v eza bat rg fd zoxide
-HOME=/tmp bash -ic 'alias ls cat && type z' | grep -E 'eza|bat|function'
+# As a new user's terminal starts: ~/.bashrc loads /etc/bashrc, which loads profile.d
+aliases=$(HOME=/etc/skel bash -ic 'alias ls cat; type -t z')
+grep 'eza' <<< "${aliases}"
+grep 'bat' <<< "${aliases}"
+grep 'function' <<< "${aliases}"
