@@ -345,6 +345,10 @@ In the toolbox the window opens but says "The system status isn't known": the ap
 needs its helper and polkit rules, which only exist on an installed Bluecosm. That
 is enough to work on how it looks.
 
+The OS image doesn't build the app. It copies the one GitHub published from `main`,
+so a change to the app reaches the image after it is merged and the image is built
+again: every Monday, or by running **Build container image** by hand.
+
 ## 9. Obsidian and the vault
 
 **host**

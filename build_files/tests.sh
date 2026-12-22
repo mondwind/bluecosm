@@ -14,6 +14,23 @@ jq -e '.transports.docker["ghcr.io/mondwind/bluecosm"][0].type == "sigstoreSigne
 jq -e '.default[0].type == "reject"' "${policy}"
 jq -e '.transports.docker[""][0].type == "insecureAcceptAnything"' "${policy}"
 
+### Bluecosm app
+command -v pkexec
+app=(/usr/bin/bluecosm /usr/libexec/bluecosm/bluecosm-helper)
+for file in "${app[@]}"; do
+    [[ "$(stat -c '%a %U' "${file}")" == "755 root" ]]
+    # Every library it needs is in the image
+    libraries=$(ldd "${file}")
+    [[ "${libraries}" != *"not found"* ]] || { echo "${libraries}"; exit 1; }
+done
+# The helper runs as root, so anything but its fixed words must fail
+if "${app[1]}" something-else; then
+    echo "bluecosm-helper accepted an unknown action"
+    exit 1
+fi
+test -s /usr/share/polkit-1/actions/io.github.mondwind.Bluecosm.policy
+test -s /usr/share/applications/io.github.mondwind.Bluecosm.desktop
+
 ### Rust tools
 # No GNU coreutils left: each of its commands leads to uutils
 rpm -qa 'coreutils*' | xargs rpm -ql | grep -E '^/usr/s?bin/' | grep -v '/coreutils$' | while read -r file; do
