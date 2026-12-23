@@ -87,7 +87,7 @@ impl Colors {
             let size = match words.chars().count() {
                 _ if is_letter => SMALL,
                 0..=5 => 10.5,
-                _ => 8.5,
+                _ => 8.0,
             };
             container(self.words(words, size, ink))
                 .center_x(Length::FillPortion((share * 10.0) as u16))
@@ -127,15 +127,16 @@ impl Colors {
         let mut fourth = vec![plain("Shift", 2.3)];
         fourth.extend(letters(3, 10));
         fourth.push(plain("Shift", 2.7));
+        // "Compose" has to fit on any of these
         let bottom = vec![
-            special(Key::LeftCtrl, "Ctrl", 1.4),
-            special(Key::LeftSuper, "Super", 1.5),
-            special(Key::LeftAlt, "Alt", 1.4),
-            plain("", 5.1),
-            special(Key::RightAlt, "Alt", 1.4),
-            special(Key::RightSuper, "Super", 1.5),
-            special(Key::Menu, "Menu", 1.5),
-            special(Key::RightCtrl, "Ctrl", 1.4),
+            special(Key::LeftCtrl, "Ctrl", 1.6),
+            special(Key::LeftSuper, "Super", 1.6),
+            special(Key::LeftAlt, "Alt", 1.6),
+            plain("", 4.0),
+            special(Key::RightAlt, "Alt", 1.6),
+            special(Key::RightSuper, "Super", 1.6),
+            special(Key::Menu, "Menu", 1.6),
+            special(Key::RightCtrl, "Ctrl", 1.6),
         ];
         let lines = [top, second, third, fourth, bottom].map(line);
         let ink = if board.is_warning {
