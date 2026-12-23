@@ -1,4 +1,4 @@
-//! Volume and output device, through COSMIC's own sound service.
+//! Volume, output device and microphone, through COSMIC's own sound service.
 
 use std::{collections::BTreeMap, time::Duration};
 
@@ -18,21 +18,29 @@ pub enum Update {
 pub enum Command {
     Volume(u32),
     Mute(u32, bool),
-    Output(u32),
+    Choose(u32),
 }
 
 #[derive(Debug, Default)]
 pub struct Sound {
-    outputs: BTreeMap<u32, Output>,
-    current: Option<u32>,
+    devices: BTreeMap<u32, Device>,
+    output: Option<u32>,
+    input: Option<u32>,
     commands: Option<UnboundedSender<Command>>,
 }
 
 #[derive(Debug, Default)]
-struct Output {
-    name: Option<String>,
+struct Device {
+    /// Whether it plays or records, and its name. Apps have a volume too, but never get this.
+    known: Option<(Direction, String)>,
     volume: u32,
     muted: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Direction {
+    Output,
+    Input,
 }
 
 impl Sound {
@@ -45,71 +53,95 @@ impl Sound {
                 };
             }
             Update::Disconnected => *self = Self::default(),
-            Update::Event(Event::Node(id, node)) if node.is_sink => {
+            Update::Event(Event::Node(id, node)) => {
+                let direction = if node.is_sink {
+                    Direction::Output
+                } else {
+                    Direction::Input
+                };
                 let name = [node.description, node.device_profile_description, node.name]
                     .into_iter()
                     .find(|name| !name.is_empty());
-                self.outputs.entry(id).or_default().name = name;
+                self.devices.entry(id).or_default().known = name.map(|name| (direction, name));
             }
-            // Volumes also arrive for microphones and apps. Those never get a name here.
             Update::Event(Event::NodeVolume(id, volume, _)) => {
-                self.outputs.entry(id).or_default().volume = volume;
+                self.devices.entry(id).or_default().volume = volume;
             }
             Update::Event(Event::NodeMute(id, muted)) => {
-                self.outputs.entry(id).or_default().muted = muted;
+                self.devices.entry(id).or_default().muted = muted;
             }
-            Update::Event(Event::DefaultSink(id)) => self.current = Some(id),
+            Update::Event(Event::DefaultSink(id)) => self.output = Some(id),
+            Update::Event(Event::DefaultSource(id)) => self.input = Some(id),
             Update::Event(Event::RemoveNode(id)) => {
-                self.outputs.remove(&id);
+                self.devices.remove(&id);
             }
             Update::Event(_) => {}
         }
     }
 
-    fn output(&self) -> Option<(u32, &Output)> {
-        let id = self.current?;
-        self.outputs
+    fn chosen(&self, direction: Direction) -> Option<u32> {
+        match direction {
+            Direction::Output => self.output,
+            Direction::Input => self.input,
+        }
+    }
+
+    fn device(&self, direction: Direction) -> Option<(u32, &Device)> {
+        let id = self.chosen(direction)?;
+        self.devices
             .get(&id)
-            .filter(|output| output.name.is_some())
-            .map(|output| (id, output))
+            .filter(|device| device.known.is_some())
+            .map(|device| (id, device))
     }
 
-    /// The volume in percent, and whether the sound is off.
-    pub fn volume(&self) -> Option<(u32, bool)> {
-        self.output()
-            .map(|(_, output)| (output.volume, output.muted))
+    /// The volume in percent.
+    pub fn volume(&self) -> Option<u32> {
+        self.device(Direction::Output)
+            .map(|(_, output)| output.volume)
     }
 
-    /// Every output: its number, its name and whether it is the one in use.
-    pub fn outputs(&self) -> impl Iterator<Item = (u32, &str, bool)> {
-        self.outputs.iter().filter_map(|(id, output)| {
-            Some((*id, output.name.as_deref()?, self.current == Some(*id)))
+    /// Whether the output or the microphone is muted. None if there isn't one.
+    pub fn muted(&self, direction: Direction) -> Option<bool> {
+        self.device(direction).map(|(_, device)| device.muted)
+    }
+
+    /// Every output or microphone: its number, its name and whether it is the one in use.
+    pub fn devices(&self, direction: Direction) -> impl Iterator<Item = (u32, &str, bool)> {
+        let chosen = self.chosen(direction);
+        self.devices.iter().filter_map(move |(id, device)| {
+            let (known, name) = device.known.as_ref()?;
+            (*known == direction).then_some((*id, name.as_str(), chosen == Some(*id)))
         })
     }
 
     pub fn set_volume(&mut self, volume: u32) {
-        let Some((id, muted)) = self.output().map(|(id, output)| (id, output.muted)) else {
+        let Some((id, output)) = self.device(Direction::Output) else {
             return;
         };
+        let muted = output.muted;
         // Show it at once, so the slider doesn't lag behind the pointer
-        self.outputs.entry(id).or_default().volume = volume;
+        self.devices.entry(id).or_default().volume = volume;
         self.send(Command::Volume(volume));
         if muted && volume > 0 {
-            self.toggle_mute();
+            self.toggle_mute(Direction::Output);
         }
     }
 
-    pub fn toggle_mute(&mut self) {
-        let Some((id, muted)) = self.output().map(|(id, output)| (id, output.muted)) else {
+    pub fn toggle_mute(&mut self, direction: Direction) {
+        let Some((id, device)) = self.device(direction) else {
             return;
         };
-        self.outputs.entry(id).or_default().muted = !muted;
-        self.send(Command::Mute(id, !muted));
+        let muted = !device.muted;
+        self.devices.entry(id).or_default().muted = muted;
+        self.send(Command::Mute(id, muted));
     }
 
-    pub fn choose(&mut self, id: u32) {
-        self.current = Some(id);
-        self.send(Command::Output(id));
+    pub fn choose(&mut self, direction: Direction, id: u32) {
+        match direction {
+            Direction::Output => self.output = Some(id),
+            Direction::Input => self.input = Some(id),
+        }
+        self.send(Command::Choose(id));
     }
 
     fn send(&self, command: Command) {
@@ -153,7 +185,7 @@ async fn session(
                     match command {
                         Command::Volume(volume) => { client.conn.set_sink_volume(volume).await??; }
                         Command::Mute(id, mute) => { client.conn.set_node_mute(id, mute).await??; }
-                        Command::Output(id) => client.conn.set_default(id, true).await??,
+                        Command::Choose(id) => client.conn.set_default(id, true).await??,
                     }
                 }
             }
@@ -193,21 +225,28 @@ mod tests {
     }
 
     #[test]
-    fn lists_outputs_and_not_microphones() {
+    fn keeps_outputs_and_microphones_apart() {
         let mut sound = Sound::default();
         for event in [
             Event::NodeVolume(1, 40, None),
             Event::Node(1, node("Speakers", true)),
             Event::Node(2, node("Microphone", false)),
             Event::NodeVolume(2, 90, None),
+            Event::NodeMute(2, true),
             Event::Node(3, node("Monitor", true)),
+            Event::NodeVolume(4, 70, None),
             Event::DefaultSink(1),
+            Event::DefaultSource(2),
         ] {
             sound.apply(Update::Event(event));
         }
-        assert_eq!(sound.volume(), Some((40, false)));
-        let outputs: Vec<_> = sound.outputs().collect();
+        assert_eq!(sound.volume(), Some(40));
+        assert_eq!(sound.muted(Direction::Output), Some(false));
+        assert_eq!(sound.muted(Direction::Input), Some(true));
+        let outputs: Vec<_> = sound.devices(Direction::Output).collect();
         assert_eq!(outputs, [(1, "Speakers", true), (3, "Monitor", false)]);
+        let inputs: Vec<_> = sound.devices(Direction::Input).collect();
+        assert_eq!(inputs, [(2, "Microphone", true)]);
         sound.apply(Update::Event(Event::RemoveNode(1)));
         assert_eq!(sound.volume(), None);
     }

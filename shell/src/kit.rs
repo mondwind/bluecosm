@@ -5,8 +5,10 @@
 use iced::{
     Alignment, Background, Border, Color, Element, Font, Length, Shadow, Theme, Vector, border,
     color, font,
-    widget::{button, column, container, row, slider, space, svg, text, toggler},
+    widget::{button, column, container, mouse_area, row, scrollable, space, svg, text},
 };
+
+use crate::dots::Dots;
 
 /// Fedora's interface font, a version of Inter
 pub const FONT: Font = Font::with_name("Adwaita Sans");
@@ -18,9 +20,11 @@ const MEDIUM: Font = Font {
 const BODY: f32 = 14.0;
 const SMALL: f32 = 12.0;
 const ICON: f32 = 18.0;
-const RADIUS: f32 = 8.0;
+const RADIUS: f32 = 10.0;
 /// Space from the edge of the surface to the words and lines in it
 const INSET: f32 = 12.0;
+/// The round spot behind the icon of a tile
+const SPOT: f32 = 34.0;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Colors {
@@ -29,9 +33,12 @@ pub struct Colors {
     quiet: Color,
     line: Color,
     hover: Color,
+    /// Behind the icon of something that is off
     off: Color,
+    dots: Color,
     accent: Color,
-    knob: Color,
+    /// Icons on the accent colour
+    on_accent: Color,
     shadow: Color,
 }
 
@@ -41,9 +48,10 @@ const LIGHT: Colors = Colors {
     quiet: color!(0x75726b),
     line: color!(0xe7e6e2),
     hover: color!(0xf1f0ec),
-    off: color!(0xd6d4cf),
+    off: color!(0xeceae5),
+    dots: color!(0xa9a69e),
     accent: color!(0x2f6fde),
-    knob: color!(0xffffff),
+    on_accent: color!(0xffffff),
     shadow: color!(0x000000, 0.16),
 };
 
@@ -53,9 +61,10 @@ const DARK: Colors = Colors {
     quiet: color!(0xa5a197),
     line: color!(0x3a3936),
     hover: color!(0x32312e),
-    off: color!(0x504e4a),
+    off: color!(0x3a3936),
+    dots: color!(0x8b887f),
     accent: color!(0x5b92f0),
-    knob: color!(0xffffff),
+    on_accent: color!(0xffffff),
     shadow: color!(0x000000, 0.4),
 };
 
@@ -80,6 +89,7 @@ macro_rules! icons {
 }
 
 icons! {
+    Airplane = "plane",
     Battery = "battery-medium",
     BatteryCharging = "battery-charging",
     Bluetooth = "bluetooth",
@@ -89,9 +99,14 @@ icons! {
     ChevronRight = "chevron-right",
     Dark = "moon",
     DoNotDisturb = "bell-off",
+    Keyboard = "keyboard",
     Lock = "lock",
+    Microphone = "mic",
+    MicrophoneOff = "mic-off",
     Muted = "volume-x",
     Power = "power",
+    PowerMode = "gauge",
+    Screenshot = "camera",
     Settings = "settings",
     Volume = "volume-2",
     Wifi = "wifi",
@@ -158,6 +173,14 @@ impl Colors {
             })
     }
 
+    /// Lets content that is taller than the screen scroll. There is no bar for it.
+    pub fn scroll<'a, M: 'a>(self, content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+        let bar = scrollable::Scrollbar::hidden();
+        scrollable(content)
+            .direction(scrollable::Direction::Vertical(bar))
+            .into()
+    }
+
     fn press<'a, M: Clone + 'a>(
         self,
         content: impl Into<Element<'a, M>>,
@@ -181,52 +204,93 @@ impl Colors {
         self.press(self.icon(icon), message).padding(7).into()
     }
 
-    /// A row with a switch. Pressing anywhere on the row flips it.
-    pub fn switch_row<'a, M: Clone + 'a>(
+    /// A setting that a click switches on or off. If it has a menu, the arrow opens it,
+    /// and so does a right click.
+    pub fn tile<'a, M: Clone + 'a>(
         self,
         icon: Icon,
         name: &'a str,
-        detail: Option<String>,
+        detail: Option<&str>,
         on: bool,
-        message: M,
+        switch: M,
+        menu: Option<(bool, M)>,
     ) -> Element<'a, M> {
-        let flip = message.clone();
-        let switch =
-            toggler(on)
-                .size(20)
-                .on_toggle(move |_| flip.clone())
-                .style(move |_: &Theme, _| toggler::Style {
-                    background: (if on { self.accent } else { self.off }).into(),
-                    background_border_width: 0.0,
-                    background_border_color: Color::TRANSPARENT,
-                    foreground: self.knob.into(),
-                    foreground_border_width: 0.0,
-                    foreground_border_color: Color::TRANSPARENT,
-                    text_color: None,
-                    border_radius: None,
-                    padding_ratio: 0.12,
-                });
+        let (tint, spot) = if on {
+            (self.on_accent, self.accent)
+        } else {
+            (self.text, self.off)
+        };
+        let spot = container(self.tinted(icon, tint))
+            .center(SPOT)
+            .style(move |_: &Theme| {
+                container::Style::default()
+                    .background(spot)
+                    .border(border::rounded(SPOT / 2.0))
+            });
         let words = column![self.body(name)]
-            .push(detail.map(|detail| self.small(detail)))
+            .push(detail.map(|detail| self.small(shorten(detail))))
             .spacing(1);
-        let content = row![
-            self.icon(icon),
-            container(words).width(Length::Fill).clip(true),
-            switch
-        ]
-        .spacing(INSET)
-        .align_y(Alignment::Center);
-        self.press(container(content).center_y(36), message)
-            .padding([4.0, INSET])
-            .width(Length::Fill)
+        let content = row![spot, container(words).width(Length::Fill).clip(true)]
+            .spacing(10)
+            .align_y(Alignment::Center);
+        let tile = self
+            .press(content, switch)
+            .padding([5.0, INSET - 5.0])
+            .width(Length::Fill);
+        let Some((open, menu)) = menu else {
+            return tile.into();
+        };
+        let arrow = if open {
+            Icon::ChevronDown
+        } else {
+            Icon::ChevronRight
+        };
+        let arrow = self
+            .press(self.tinted(arrow, self.quiet), menu.clone())
+            .padding([13, 5]);
+        mouse_area(row![tile, arrow].align_y(Alignment::Center))
+            .on_right_press(menu)
             .into()
     }
 
-    /// A row in a list where one entry is chosen
+    /// Tiles in two columns. The menu that is open goes under its own row.
+    pub fn grid<'a, M: 'a>(
+        self,
+        tiles: Vec<(Element<'a, M>, Option<Element<'a, M>>)>,
+    ) -> Element<'a, M> {
+        let mut rows = column![];
+        let mut tiles = tiles.into_iter();
+        let mut first = true;
+        while let Some((left, left_menu)) = tiles.next() {
+            let (right, right_menu) = tiles
+                .next()
+                .unwrap_or_else(|| (space().width(Length::Fill).into(), None));
+            let line = container(space().width(1).height(24))
+                .style(move |_: &Theme| container::Style::default().background(self.line));
+            let pair = row![
+                container(left).width(Length::Fill),
+                line,
+                container(right).width(Length::Fill)
+            ]
+            .spacing(4)
+            // Lines the arrows up with those of the sliders
+            .padding(iced::padding::right(6))
+            .align_y(Alignment::Center);
+            rows = rows.push((!first).then(|| self.separator())).push(pair);
+            if let Some(menu) = left_menu.or(right_menu) {
+                rows = rows.push(self.separator()).push(menu);
+            }
+            first = false;
+        }
+        rows.into()
+    }
+
+    /// A row in a menu. The chosen one has a check mark.
     pub fn choice<'a, M: Clone + 'a>(
         self,
         name: &'a str,
         chosen: bool,
+        note: Option<Icon>,
         message: M,
     ) -> Element<'a, M> {
         let mark = if chosen {
@@ -238,6 +302,7 @@ impl Colors {
             mark,
             container(self.body(name)).width(Length::Fill).clip(true)
         ]
+        .push(note.map(|icon| self.tinted(icon, self.quiet)))
         .spacing(INSET)
         .align_y(Alignment::Center);
         self.press(content, message)
@@ -246,33 +311,38 @@ impl Colors {
             .into()
     }
 
-    pub fn slider<'a, M: Clone + 'a>(
+    /// The last row in a menu, for what doesn't fit in it
+    pub fn more<'a, M: Clone + 'a>(self, words: &'a str, message: M) -> Element<'a, M> {
+        let content = row![space().width(ICON), self.small(words)].spacing(INSET);
+        self.press(content, message)
+            .padding([7.0, INSET])
+            .width(Length::Fill)
+            .into()
+    }
+
+    /// A line of words in a menu that has nothing to choose
+    pub fn note<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
+        container(row![space().width(ICON), self.small(words)].spacing(INSET))
+            .padding([7.0, INSET])
+            .into()
+    }
+
+    pub fn slider<'a, M: 'a>(
         self,
         value: u32,
+        max: u32,
+        active: bool,
         on_change: impl Fn(u32) -> M + 'a,
-    ) -> slider::Slider<'a, u32, M> {
-        slider(0..=100, value.min(100), on_change)
-            .height(20)
-            .style(move |_: &Theme, _| slider::Style {
-                rail: slider::Rail {
-                    backgrounds: (self.accent.into(), self.off.into()),
-                    width: 4.0,
-                    border: border::rounded(2.0),
-                },
-                handle: slider::Handle {
-                    shape: slider::HandleShape::Circle { radius: 8.0 },
-                    background: self.knob.into(),
-                    border_width: 1.0,
-                    border_color: self.off,
-                },
-            })
+    ) -> Element<'a, M> {
+        let bar = if active { self.accent } else { self.dots };
+        Dots::new(value, max, bar, self.dots, on_change).into()
     }
 
     /// A slider between its icon button and an optional button at the end
     pub fn slider_row<'a, M: Clone + 'a>(
         self,
         start: Element<'a, M>,
-        slider: slider::Slider<'a, u32, M>,
+        slider: Element<'a, M>,
         end: Option<Element<'a, M>>,
     ) -> Element<'a, M> {
         let end = end.unwrap_or_else(|| space().width(ICON + 14.0).into());
@@ -282,5 +352,27 @@ impl Colors {
             .padding([2.0, INSET - 7.0])
             .align_y(Alignment::Center)
             .into()
+    }
+}
+
+/// Names of networks and devices can be long, and a tile is small.
+fn shorten(words: &str) -> String {
+    const MOST: usize = 15;
+    if words.chars().count() <= MOST {
+        return words.to_owned();
+    }
+    let start: String = words.chars().take(MOST - 1).collect();
+    format!("{}…", start.trim_end())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortens_long_names() {
+        assert_eq!(shorten("Fjord"), "Fjord");
+        assert_eq!(shorten("Modern Mobile Mouse"), "Modern Mobile…");
+        assert_eq!(shorten("Gästezimmer Süd"), "Gästezimmer Süd");
     }
 }
