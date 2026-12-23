@@ -3,8 +3,9 @@
 
 use std::collections::HashMap;
 
-use futures::future::join_all;
-use zbus::{Connection, OwnedObjectPath, OwnedVariant, Proxy, Variant};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Proxy};
+
+use crate::wifi::{self, Network, Wifi};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct System {
@@ -14,34 +15,6 @@ pub struct System {
     /// Screen brightness in percent
     pub brightness: Option<u32>,
     pub keyboard: Option<KeyboardLight>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Wifi {
-    pub on: bool,
-    /// The name of the network in use, once it is connected
-    pub connected: Option<String>,
-    /// Networks in range, strongest first. Empty when they weren't asked for.
-    pub networks: Vec<Network>,
-    device: OwnedObjectPath,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Network {
-    pub name: String,
-    pub secured: bool,
-    pub connected: bool,
-    strength: u8,
-    access_point: OwnedObjectPath,
-    /// The saved connection for it, if this computer has used it before
-    saved: Option<OwnedObjectPath>,
-}
-
-impl Network {
-    /// A new network with a password can't be joined with one click.
-    pub fn needs_password(&self) -> bool {
-        self.secured && self.saved.is_none()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -110,22 +83,22 @@ pub enum Change {
     KeyboardLight(u32),
 }
 
-const NETWORK: &str = "org.freedesktop.NetworkManager";
-const NETWORK_PATH: &str = "/org/freedesktop/NetworkManager";
-const NETWORK_DEVICE: &str = "org.freedesktop.NetworkManager.Device";
-const NETWORK_WIFI: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const BLUEZ: &str = "org.bluez";
 const UPOWER: &str = "org.freedesktop.UPower";
 const POWER_MODES: &str = "org.freedesktop.UPower.PowerProfiles";
 const DAEMON: &str = "com.system76.CosmicSettingsDaemon";
 const DAEMON_PATH: &str = "/com/system76/CosmicSettingsDaemon";
-const WIFI_DEVICE: u32 = 2;
 
 impl System {
     /// Whether every radio is off. None if there is no Wi-Fi, so nothing worth switching.
     pub fn airplane(&self) -> Option<bool> {
-        let bluetooth_off = self.bluetooth.as_ref().is_none_or(|radio| !radio.on);
+        let bluetooth_off = self.bluetooth_is_off();
         self.wifi.as_ref().map(|wifi| !wifi.on && bluetooth_off)
+    }
+
+    /// Also true if there is no Bluetooth
+    pub fn bluetooth_is_off(&self) -> bool {
+        self.bluetooth.as_ref().is_none_or(|radio| !radio.on)
     }
 
     /// Shows a change before the services have made it, so the menu answers at once.
@@ -166,12 +139,13 @@ impl System {
     }
 }
 
-pub async fn read(with_networks: bool) -> System {
+/// Reads everything. Wi-Fi can be about another adapter than the first, and with its networks.
+pub async fn read(adapter: Option<String>, with_networks: bool) -> System {
     let (system, session) = tokio::join!(Connection::system(), Connection::session());
     let mut state = System::default();
     if let Ok(bus) = &system {
         let (wifi, bluetooth, power, keyboard) = tokio::join!(
-            read_wifi(bus, with_networks),
+            wifi::read(bus, adapter.as_deref(), with_networks),
             read_bluetooth(bus),
             read_power(bus),
             read_keyboard(bus),
@@ -205,13 +179,13 @@ async fn try_change(change: &Change) -> zbus::Result<()> {
     }
     let bus = Connection::system().await?;
     match change {
-        Change::Wifi(on) => set_wifi(&bus, *on).await?,
+        Change::Wifi(on) => wifi::switch(&bus, *on).await?,
         Change::Bluetooth(on) => set_bluetooth(&bus, *on).await?,
         Change::Airplane(on) => {
             // One radio that fails shouldn't leave the others as they were
             let (wifi, mobile, bluetooth) = tokio::join!(
-                set_wifi(&bus, !on),
-                set_mobile(&bus, !on),
+                wifi::switch(&bus, !on),
+                wifi::switch_mobile(&bus, !on),
                 set_bluetooth(&bus, !on)
             );
             wifi.and(mobile).and(bluetooth)?;
@@ -245,20 +219,6 @@ async fn try_change(change: &Change) -> zbus::Result<()> {
     Ok(())
 }
 
-async fn network_manager(bus: &Connection) -> zbus::Result<Proxy<'static>> {
-    Proxy::new(bus, NETWORK, NETWORK_PATH, NETWORK).await
-}
-
-async fn set_wifi(bus: &Connection, on: bool) -> zbus::Result<()> {
-    let network = network_manager(bus).await?;
-    Ok(network.set_property("WirelessEnabled", on).await?)
-}
-
-async fn set_mobile(bus: &Connection, on: bool) -> zbus::Result<()> {
-    let network = network_manager(bus).await?;
-    Ok(network.set_property("WwanEnabled", on).await?)
-}
-
 async fn set_bluetooth(bus: &Connection, on: bool) -> zbus::Result<()> {
     let Ok(Some(bluetooth)) = read_bluetooth(bus).await else {
         return Ok(());
@@ -268,156 +228,16 @@ async fn set_bluetooth(bus: &Connection, on: bool) -> zbus::Result<()> {
 }
 
 async fn join_or_leave(bus: &Connection, network: &Network) -> zbus::Result<()> {
-    let Some(wifi) = read_wifi(bus, false).await? else {
+    let Some(wifi) = wifi::read(bus, None, false).await? else {
         return Ok(());
     };
-    let device = wifi.device;
-    let manager = network_manager(bus).await?;
     if network.connected {
-        Proxy::new(bus, NETWORK, device, NETWORK_DEVICE)
-            .await?
-            .call_method("Disconnect", &())
-            .await?;
-    } else if let Some(saved) = &network.saved {
-        manager
-            .call_method(
-                "ActivateConnection",
-                &(saved, device, &network.access_point),
-            )
-            .await?;
-    } else {
-        // NetworkManager fills in the rest from the access point
-        let settings: HashMap<&str, HashMap<&str, Variant>> = HashMap::new();
-        manager
-            .call_method(
-                "AddAndActivateConnection",
-                &(settings, device, &network.access_point),
-            )
-            .await?;
+        return wifi::leave(bus, &wifi).await;
+    }
+    if !wifi::join(bus, &wifi, network, None).await? {
+        eprintln!("{} can't be joined", network.name);
     }
     Ok(())
-}
-
-async fn read_wifi(bus: &Connection, with_networks: bool) -> zbus::Result<Option<Wifi>> {
-    let manager = network_manager(bus).await?;
-    let devices: Vec<OwnedObjectPath> = manager.call("GetDevices", &()).await?;
-    for path in devices {
-        let device = Proxy::new(bus, NETWORK, path.clone(), NETWORK_DEVICE).await?;
-        if device.get_property::<u32>("DeviceType").await? != WIFI_DEVICE {
-            continue;
-        }
-        let connected = read_connected(bus, &device).await.ok().flatten();
-        let networks = if with_networks {
-            read_networks(bus, &device).await.unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        return Ok(Some(Wifi {
-            on: manager.get_property("WirelessEnabled").await?,
-            connected,
-            networks,
-            device: path,
-        }));
-    }
-    Ok(None)
-}
-
-/// The name of the network this device is connected to. None while it is still connecting.
-async fn read_connected(bus: &Connection, device: &Proxy<'_>) -> zbus::Result<Option<String>> {
-    const CONNECTED: u32 = 2;
-    let active: OwnedObjectPath = device.get_property("ActiveConnection").await?;
-    if active.as_str() == "/" {
-        return Ok(None);
-    }
-    let interface = "org.freedesktop.NetworkManager.Connection.Active";
-    let connection = Proxy::new(bus, NETWORK, active, interface).await?;
-    if connection.get_property::<u32>("State").await? != CONNECTED {
-        return Ok(None);
-    }
-    let wifi = Proxy::new(bus, NETWORK, device.path().to_owned(), NETWORK_WIFI).await?;
-    let in_use: OwnedObjectPath = wifi.get_property("ActiveAccessPoint").await?;
-    let interface = "org.freedesktop.NetworkManager.AccessPoint";
-    let point = Proxy::new(bus, NETWORK, in_use, interface).await?;
-    match point.get_property::<Vec<u8>>("Ssid").await {
-        Ok(name) if !name.is_empty() => Ok(Some(String::from_utf8_lossy(&name).into_owned())),
-        // Its saved connection has a name too, which is nearly always the same
-        _ => Ok(Some(connection.get_property("Id").await?)),
-    }
-}
-
-async fn read_networks(bus: &Connection, device: &Proxy<'_>) -> zbus::Result<Vec<Network>> {
-    let wifi = Proxy::new(bus, NETWORK, device.path().to_owned(), NETWORK_WIFI).await?;
-    // It refuses when it has only just looked, and then the list is fresh anyway
-    let options: HashMap<&str, Variant> = HashMap::new();
-    let _ = wifi.call_method("RequestScan", &(options,)).await;
-
-    let access_points: Vec<OwnedObjectPath> = wifi.get_property("AccessPoints").await?;
-    let in_use: OwnedObjectPath = wifi.get_property("ActiveAccessPoint").await?;
-    let connections: Vec<OwnedObjectPath> = device.get_property("AvailableConnections").await?;
-    let saved: HashMap<Vec<u8>, OwnedObjectPath> = join_all(
-        connections
-            .into_iter()
-            .map(|path| async { Some((saved_name(bus, &path).await?, path)) }),
-    )
-    .await
-    .into_iter()
-    .flatten()
-    .collect();
-    let found = join_all(
-        access_points
-            .into_iter()
-            .map(|path| read_access_point(bus, path, &in_use, &saved)),
-    )
-    .await;
-    Ok(one_per_name(found.into_iter().flatten().collect()))
-}
-
-/// The network name in a saved connection
-async fn saved_name(bus: &Connection, path: &OwnedObjectPath) -> Option<Vec<u8>> {
-    type Settings = HashMap<String, HashMap<String, OwnedVariant>>;
-    let interface = "org.freedesktop.NetworkManager.Settings.Connection";
-    let connection = Proxy::new(bus, NETWORK, path, interface).await.ok()?;
-    let mut settings: Settings = connection.call("GetSettings", &()).await.ok()?;
-    let name = settings.get_mut("802-11-wireless")?.remove("ssid")?;
-    name.try_into().ok()
-}
-
-async fn read_access_point(
-    bus: &Connection,
-    path: OwnedObjectPath,
-    in_use: &OwnedObjectPath,
-    saved: &HashMap<Vec<u8>, OwnedObjectPath>,
-) -> Option<Network> {
-    const PRIVACY: u32 = 1;
-    let interface = "org.freedesktop.NetworkManager.AccessPoint";
-    let point = Proxy::new(bus, NETWORK, path.clone(), interface)
-        .await
-        .ok()?;
-    let name: Vec<u8> = point.get_property("Ssid").await.ok()?;
-    let flags: u32 = point.get_property("Flags").await.ok()?;
-    let wpa: u32 = point.get_property("WpaFlags").await.ok()?;
-    let rsn: u32 = point.get_property("RsnFlags").await.ok()?;
-    Some(Network {
-        saved: saved.get(&name).cloned(),
-        name: String::from_utf8_lossy(&name).into_owned(),
-        secured: flags & PRIVACY != 0 || wpa != 0 || rsn != 0,
-        connected: path == *in_use,
-        strength: point.get_property("Strength").await.ok()?,
-        access_point: path,
-    })
-}
-
-/// A network often has several access points. Keeps the one in use, or else the strongest.
-fn one_per_name(mut found: Vec<Network>) -> Vec<Network> {
-    found.sort_by_key(|network| std::cmp::Reverse((network.connected, network.strength)));
-    let mut networks: Vec<Network> = Vec::new();
-    for network in found {
-        // Hidden networks have no name
-        if !network.name.is_empty() && networks.iter().all(|known| known.name != network.name) {
-            networks.push(network);
-        }
-    }
-    networks
 }
 
 async fn read_bluetooth(bus: &Connection) -> zbus::Result<Option<Bluetooth>> {
@@ -515,29 +335,6 @@ mod tests {
         assert_eq!(from_percent(50, 400), 200);
         assert_eq!(from_percent(0, 400), 1);
         assert_eq!(from_percent(300, 400), 400);
-    }
-
-    #[test]
-    fn lists_each_network_once() {
-        let network = |name: &str, strength, connected| Network {
-            name: name.into(),
-            secured: true,
-            connected,
-            strength,
-            access_point: OwnedObjectPath::try_from("/").unwrap(),
-            saved: None,
-        };
-        let networks = one_per_name(vec![
-            network("Home", 90, false),
-            network("Cafe", 70, false),
-            network("", 95, false),
-            network("Home", 40, true),
-            network("Cafe", 80, false),
-        ]);
-        assert_eq!(
-            networks,
-            [network("Home", 40, true), network("Cafe", 80, false)]
-        );
     }
 
     #[test]

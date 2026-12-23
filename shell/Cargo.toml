@@ -3,17 +3,24 @@ name = "bluecosm-shell"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
-description = "Bluecosm's own desktop interface, starting with quick settings"
+description = "Bluecosm's own desktop interface, starting with its settings"
 repository = "https://github.com/mondwind/bluecosm"
 
 [[bin]]
 name = "bluecosm-quick-settings"
-path = "src/main.rs"
+path = "src/quick_settings/main.rs"
+
+[[bin]]
+name = "bluecosm-settings"
+path = "src/settings/main.rs"
 
 [dependencies]
 futures = "0.3"
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "svg", "wayland", "advanced"] }
 iced_exwlshell = { version = "0.21", default-features = false, features = ["macros"] }
+qrcode = { version = "0.14", default-features = false }
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["net", "process", "sync", "time", "macros"] }
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
 

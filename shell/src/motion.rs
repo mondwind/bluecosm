@@ -54,6 +54,63 @@ impl Motion {
     }
 }
 
+/// One thing at a time that shows more than the others, such as the row under the pointer or the
+/// list that is open. The one before it glides back meanwhile.
+#[derive(Debug, Clone)]
+pub struct Shown<T> {
+    now: Option<(T, Motion)>,
+    before: Option<(T, Motion)>,
+    length: u64,
+}
+
+impl<T: PartialEq> Shown<T> {
+    pub fn new(milliseconds: u64) -> Self {
+        Self {
+            now: None,
+            before: None,
+            length: milliseconds,
+        }
+    }
+
+    pub fn show(&mut self, thing: Option<T>, now: Instant) {
+        if thing.as_ref() == self.current() {
+            return;
+        }
+        // It may come back while it is still on its way out
+        let (thing, start) = match (thing, self.before.take()) {
+            (Some(thing), Some((before, motion))) if thing == before => {
+                (Some(thing), motion.at(now))
+            }
+            (thing, _) => (thing, 0.0),
+        };
+        self.before = self.now.take().map(|(thing, mut motion)| {
+            motion.go(0.0, now);
+            (thing, motion)
+        });
+        self.now = thing.map(|thing| {
+            let mut motion = Motion::new(start, self.length);
+            motion.restart(start, 1.0, now);
+            (thing, motion)
+        });
+    }
+
+    pub fn current(&self) -> Option<&T> {
+        self.now.as_ref().map(|(thing, _)| thing)
+    }
+
+    /// How much something shows, from 0 to 1
+    pub fn at(&self, thing: &T, now: Instant) -> f32 {
+        let both = self.now.iter().chain(&self.before);
+        let mut found = both.filter(|(shown, _)| shown == thing);
+        found.next().map_or(0.0, |(_, motion)| motion.at(now))
+    }
+
+    pub fn is_moving(&self, now: Instant) -> bool {
+        let mut both = self.now.iter().chain(&self.before);
+        both.any(|(_, motion)| motion.is_moving(now))
+    }
+}
+
 pub fn mix(from: f32, to: f32, progress: f32) -> f32 {
     from + (to - from) * progress
 }
@@ -283,5 +340,22 @@ mod tests {
         motion.go(0.0, half);
         assert_eq!(motion.at(half), there);
         assert_eq!(motion.at(half + Duration::from_millis(100)), 0.0);
+    }
+
+    #[test]
+    fn shows_one_thing_and_lets_the_last_one_go() {
+        let start = Instant::now();
+        let later = |milliseconds| start + Duration::from_millis(milliseconds);
+        let mut shown = Shown::new(100);
+        shown.show(Some("a"), start);
+        assert_eq!(shown.at(&"a", later(100)), 1.0);
+        shown.show(Some("b"), later(100));
+        let half = shown.at(&"a", later(120));
+        assert!(half > 0.0 && half < 1.0);
+        shown.show(Some("a"), later(120));
+        assert_eq!(shown.at(&"a", later(120)), half, "it turns around");
+        assert_eq!(shown.at(&"a", later(220)), 1.0);
+        assert_eq!(shown.at(&"b", later(220)), 0.0);
+        assert!(!shown.is_moving(later(220)));
     }
 }

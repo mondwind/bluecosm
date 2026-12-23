@@ -3,41 +3,125 @@
 
 use std::{env, fs, io, path::PathBuf};
 
-pub const DARK_MODE: Setting = Setting("com.system76.CosmicTheme.Mode", "is_dark", true);
-pub const DO_NOT_DISTURB: Setting =
-    Setting("com.system76.CosmicNotifications", "do_not_disturb", false);
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-/// An on/off setting: the program it belongs to, its name and COSMIC's default.
+pub const DARK_MODE: Setting<bool> = Setting::new("com.system76.CosmicTheme.Mode", "is_dark", true);
+pub const DO_NOT_DISTURB: Setting<bool> =
+    Setting::new("com.system76.CosmicNotifications", "do_not_disturb", false);
+
+const COMPOSITOR: &str = "com.system76.CosmicComp";
+pub const SHAKE_TO_FIND: Setting<bool> = Setting::new(COMPOSITOR, "cursor_shake_to_find", true);
+/// In pixels. None is the size that the system starts with.
+pub const POINTER_SIZE: Setting<Option<u32>> = Setting::new(COMPOSITOR, "cursor_size", None);
+pub const MAGNIFIER: Setting<Magnifier> = Setting::new(
+    COMPOSITOR,
+    "accessibility_zoom",
+    Magnifier {
+        start_on_login: false,
+        show_overlay: true,
+        increment: 50,
+        view_moves: ViewMoves::Continuously,
+        enable_mouse_zoom_shortcuts: true,
+    },
+);
+pub const MONO_SOUND: Setting<bool> =
+    Setting::new("com.system76.CosmicSettingsDaemon", "mono_sound", false);
+
+const SCREEN_KEYBOARD: &str = "com.system76.CosmicOSK";
+pub const SCREEN_KEYBOARD_ALWAYS: Setting<bool> =
+    Setting::for_this_computer(SCREEN_KEYBOARD, "always_shown", false);
+pub const SCREEN_KEYBOARD_GAMEPAD: Setting<bool> =
+    Setting::for_this_computer(SCREEN_KEYBOARD, "gamepad_shortcut", false);
+pub const SCREEN_KEYBOARD_TEXT: Setting<bool> =
+    Setting::for_this_computer(SCREEN_KEYBOARD, "ime_activation", false);
+
+/// COSMIC's magnifier. The names are those in its file.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Magnifier {
+    pub start_on_login: bool,
+    pub show_overlay: bool,
+    /// How much each step zooms, in percent
+    pub increment: u32,
+    pub view_moves: ViewMoves,
+    pub enable_mouse_zoom_shortcuts: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum ViewMoves {
+    OnEdge,
+    Centered,
+    Continuously,
+}
+
+/// A setting: the program it belongs to, its name and COSMIC's default.
 #[derive(Debug, Clone, Copy)]
-pub struct Setting(&'static str, &'static str, bool);
+pub struct Setting<T> {
+    program: &'static str,
+    name: &'static str,
+    default: T,
+    /// Whether it is about this computer, so that it stays out of the user's settings
+    local: bool,
+}
 
-impl Setting {
+impl<T> Setting<T> {
+    const fn new(program: &'static str, name: &'static str, default: T) -> Self {
+        Self {
+            program,
+            name,
+            default,
+            local: false,
+        }
+    }
+
+    const fn for_this_computer(program: &'static str, name: &'static str, default: T) -> Self {
+        Self {
+            program,
+            name,
+            default,
+            local: true,
+        }
+    }
+}
+
+impl<T: Copy + Serialize + DeserializeOwned> Setting<T> {
     fn user_file(self) -> PathBuf {
-        self.file_in(user_folder())
+        self.file_in(if self.local {
+            folder("XDG_STATE_HOME", ".local/state")
+        } else {
+            user_folder()
+        })
     }
 
     fn file_in(self, root: PathBuf) -> PathBuf {
-        root.join("cosmic").join(self.0).join("v1").join(self.1)
+        root.join("cosmic")
+            .join(self.program)
+            .join("v1")
+            .join(self.name)
     }
 
-    pub fn read(self) -> bool {
+    pub fn read(self) -> T {
         [self.user_file(), self.file_in("/usr/share".into())]
             .into_iter()
-            .find_map(|file| fs::read_to_string(file).ok()?.trim().parse().ok())
-            .unwrap_or(self.2)
+            .find_map(|file| ron::from_str(&fs::read_to_string(file).ok()?).ok())
+            .unwrap_or(self.default)
     }
 
-    pub fn write(self, on: bool) -> io::Result<()> {
-        write_whole(self.user_file(), &on.to_string())
+    pub fn write(self, value: T) -> io::Result<()> {
+        let words = ron::to_string(&value).map_err(io::Error::other)?;
+        write_whole(self.user_file(), &words)
     }
 }
 
 /// Where programs keep the user's settings
 pub fn user_folder() -> PathBuf {
-    env::var_os("XDG_CONFIG_HOME")
+    folder("XDG_CONFIG_HOME", ".config")
+}
+
+fn folder(variable: &str, usual: &str) -> PathBuf {
+    env::var_os(variable)
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".config"))
+        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(usual))
 }
 
 /// Replaces the file in one step, so a program that is watching never reads half of it.
@@ -64,5 +148,20 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "true");
         assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn speaks_the_language_of_cosmics_files() {
+        assert_eq!(ron::to_string(&Some(48)).unwrap(), "Some(48)");
+        let file = "(\n    start_on_login: true,\n    show_overlay: false,\n    increment: 25,\n    \
+                    view_moves: OnEdge,\n    enable_mouse_zoom_shortcuts: true,\n)";
+        let magnifier: Magnifier = ron::from_str(file).unwrap();
+        assert_eq!(
+            (magnifier.increment, magnifier.view_moves),
+            (25, ViewMoves::OnEdge)
+        );
+        let written = ron::to_string(&magnifier).unwrap();
+        assert_eq!(ron::from_str::<Magnifier>(&written).unwrap(), magnifier);
+        assert!(written.starts_with("(start_on_login:true,"));
     }
 }

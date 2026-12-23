@@ -26,7 +26,7 @@ const BODY: f32 = 13.0;
 const SMALL: f32 = 12.0;
 const TINY: f32 = 11.5;
 const ICON: f32 = 18.0;
-const RADIUS: f32 = 8.0;
+pub(crate) const RADIUS: f32 = 8.0;
 /// From the edge of the surface to its lines and icons
 const INSET: f32 = 16.0;
 
@@ -40,21 +40,26 @@ const CELL_NAME: f32 = 96.0;
 
 /// Rows of a list, and the column in them for the check mark
 const ROW: f32 = 34.0;
-const CHECK: f32 = 16.0;
+pub(crate) const CHECK: f32 = 16.0;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Colors {
-    surface: Color,
-    text: Color,
-    quiet: Color,
-    line: Color,
-    hover: Color,
+    pub(crate) surface: Color,
+    pub(crate) text: Color,
+    pub(crate) quiet: Color,
+    pub(crate) line: Color,
+    pub(crate) hover: Color,
     /// Behind the icon of a setting that is on
-    tint: Color,
+    pub(crate) tint: Color,
     /// Behind the minus that takes a setting away
-    off: Color,
-    dots: Color,
-    accent: Color,
+    pub(crate) off: Color,
+    pub(crate) dots: Color,
+    pub(crate) accent: Color,
+    /// Behind the knob of a switch that is on
+    pub(crate) track: Color,
+    /// For what takes something away, and behind it
+    pub(crate) danger: Color,
+    pub(crate) danger_tint: Color,
     shadow: Color,
 }
 
@@ -68,6 +73,9 @@ const LIGHT: Colors = Colors {
     off: color!(0xeceae5),
     dots: color!(0x8f8c84),
     accent: color!(0x2a66cf),
+    track: color!(0xb4c8e9),
+    danger: color!(0xad2f27),
+    danger_tint: color!(0xf3e6e2),
     shadow: color!(0x000000, 0.16),
 };
 
@@ -81,6 +89,9 @@ const DARK: Colors = Colors {
     off: color!(0x3a3936),
     dots: color!(0x8b887f),
     accent: color!(0x5b92f0),
+    track: color!(0x394b69),
+    danger: color!(0xf08078),
+    danger_tint: color!(0x473431),
     shadow: color!(0x000000, 0.4),
 };
 
@@ -91,11 +102,11 @@ pub fn colors(dark: bool) -> Colors {
 macro_rules! icons {
     ($($name:ident = $file:literal),* $(,)?) => {
         /// Icons from Lucide, see icons/LICENSE
-        #[derive(Debug, Clone, Copy)]
+        #[derive(Debug, Clone, Copy, PartialEq)]
         pub enum Icon { $($name),* }
 
         impl Icon {
-            fn bytes(self) -> &'static [u8] {
+            pub(crate) fn bytes(self) -> &'static [u8] {
                 match self {
                     $(Self::$name => include_bytes!(concat!("../icons/", $file, ".svg"))),*
                 }
@@ -105,38 +116,63 @@ macro_rules! icons {
 }
 
 icons! {
+    Accessibility = "accessibility",
     Airplane = "plane",
+    Apps = "layout-grid",
+    Back = "arrow-left",
+    Battery = "battery-medium",
+    Bell = "bell",
     Bluetooth = "bluetooth",
     Brightness = "sun",
     Check = "check",
     ChevronDown = "chevron-down",
     ChevronRight = "chevron-right",
+    Clock = "clock",
+    Close = "x",
+    Code = "qr-code",
     Dark = "moon",
+    Desktop = "layout-dashboard",
+    Display = "monitor",
     DoNotDisturb = "bell-off",
+    Elsewhere = "external-link",
+    Eye = "eye",
+    EyeOff = "eye-off",
+    Globe = "globe",
+    Info = "info",
     Keyboard = "keyboard",
     Lock = "lock",
     Minus = "minus",
     Microphone = "mic",
     MicrophoneOff = "mic-off",
+    Mouse = "mouse",
     Muted = "volume-x",
+    Palette = "palette",
+    Picture = "image",
+    Pointer = "mouse-pointer-2",
     Power = "power",
     PowerMode = "gauge",
     Screenshot = "camera",
+    Search = "search",
     Settings = "settings",
+    User = "user",
     Volume = "volume-2",
     Wifi = "wifi",
 }
 
 impl Colors {
+    pub fn text(self) -> Color {
+        self.text
+    }
+
     pub fn icon<'a, M: 'a>(self, icon: Icon) -> Element<'a, M> {
         self.tinted(icon, self.text)
     }
 
-    fn tinted<'a, M: 'a>(self, icon: Icon, tint: Color) -> Element<'a, M> {
+    pub(crate) fn tinted<'a, M: 'a>(self, icon: Icon, tint: Color) -> Element<'a, M> {
         self.sized(icon, tint, ICON)
     }
 
-    fn sized<'a, M: 'a>(self, icon: Icon, tint: Color, size: f32) -> Element<'a, M> {
+    pub(crate) fn sized<'a, M: 'a>(self, icon: Icon, tint: Color, size: f32) -> Element<'a, M> {
         svg(svg::Handle::from_memory(icon.bytes()))
             .width(size)
             .height(size)
@@ -144,7 +180,7 @@ impl Colors {
             .into()
     }
 
-    fn words<'a, M: 'a>(
+    pub(crate) fn words<'a, M: 'a>(
         self,
         words: impl text::IntoFragment<'a>,
         size: f32,
@@ -196,7 +232,7 @@ impl Colors {
             .into()
     }
 
-    fn press<'a, M: Clone + 'a>(
+    pub(crate) fn press<'a, M: Clone + 'a>(
         self,
         content: impl Into<Element<'a, M>>,
         message: M,
@@ -280,7 +316,12 @@ impl Colors {
             .into()
     }
 
-    fn mark<'a, M: 'a>(self, on: bool, width: impl Into<Length>, height: f32) -> Element<'a, M> {
+    pub(crate) fn mark<'a, M: 'a>(
+        self,
+        on: bool,
+        width: impl Into<Length>,
+        height: f32,
+    ) -> Element<'a, M> {
         Mark {
             width: width.into(),
             height,
@@ -360,7 +401,7 @@ impl Colors {
     }
 
     /// A quiet arrow, turned by this angle
-    fn arrow<'a, M: 'a>(self, icon: Icon, size: f32, turn: f32) -> Element<'a, M> {
+    pub(crate) fn arrow<'a, M: 'a>(self, icon: Icon, size: f32, turn: f32) -> Element<'a, M> {
         svg(svg::Handle::from_memory(icon.bytes()))
             .width(size)
             .height(size)
@@ -606,7 +647,7 @@ pub enum End<'a> {
 }
 
 /// How wide the words are on screen
-fn width(words: &str, size: f32) -> f32 {
+pub(crate) fn width(words: &str, size: f32) -> f32 {
     type Paragraph = <iced::Renderer as advanced_text::Renderer>::Paragraph;
     Paragraph::with_text(advanced_text::Text {
         content: words,
@@ -623,7 +664,7 @@ fn width(words: &str, size: f32) -> f32 {
 }
 
 /// Shortens words that are wider than there is room for.
-fn fit(words: &str, size: f32, room: f32) -> String {
+pub(crate) fn fit(words: &str, size: f32, room: f32) -> String {
     let mut words = words.to_owned();
     if width(&words, size) <= room {
         return words;

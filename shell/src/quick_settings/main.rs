@@ -2,20 +2,23 @@
 //!
 //! Running it opens the menu. Running it again, pressing Escape or clicking elsewhere closes it.
 
-mod config;
-mod dots;
-mod kit;
 mod layout;
-mod motion;
-mod sound;
-mod symbol;
-mod system;
 
 use std::{
-    env, fs, io,
-    os::unix::net as unix,
-    path::PathBuf,
+    env, io,
+    process::{Child, Command},
     time::{Duration, Instant},
+};
+
+use bluecosm_shell::{
+    config::{DARK_MODE, DO_NOT_DISTURB, Setting},
+    kit::{self, Colors, Corner, End, Icon, SymbolEvents, colors},
+    motion::Motion,
+    single,
+    sound::{self, Direction, Sound},
+    symbol::Symbol,
+    system::{self, Change, System},
+    wifi::Wifi,
 };
 
 use iced::{
@@ -29,17 +32,11 @@ use iced_exwlshell::{
     to_layer_message,
 };
 
-use config::{DARK_MODE, DO_NOT_DISTURB, Setting};
-use kit::{Colors, Corner, End, Icon, SymbolEvents, colors};
 use layout::{Cell, Hidden};
-use motion::Motion;
-use sound::{Direction, Sound};
-use symbol::Symbol;
-use system::{Change, System};
 
 const NAME: &str = "bluecosm-quick-settings";
 const WIDTH: f32 = 360.0;
-/// Lists show this many networks or devices. COSMIC Settings has the rest.
+/// Lists show this many networks or devices. The settings have the rest.
 const MOST: usize = 6;
 
 struct Menu {
@@ -100,11 +97,12 @@ enum Message {
     DarkMode,
     DoNotDisturb,
     Open(&'static [&'static str]),
+    /// Opens Bluecosm's own settings with these arguments
+    Settings(Vec<String>),
 }
 
 fn main() -> Result<(), iced_exwlshell::Error> {
-    // A menu that is already open closes as soon as someone connects to it
-    if unix::UnixStream::connect(socket()).is_ok() {
+    if single::close_running(NAME) {
         return Ok(());
     }
     application(Menu::new, || NAME.to_owned(), Menu::update, Menu::view)
@@ -170,7 +168,7 @@ impl Menu {
     fn read_system(&self, with_networks: bool) -> Task<Message> {
         let changes = self.changes;
         let with_networks = with_networks || self.open == Some(List::Wifi);
-        Task::perform(system::read(with_networks), move |system| {
+        Task::perform(system::read(None, with_networks), move |system| {
             Message::System(changes, system)
         })
     }
@@ -241,11 +239,14 @@ impl Menu {
             Message::DarkMode => flip(DARK_MODE, &mut self.dark),
             Message::DoNotDisturb => flip(DO_NOT_DISTURB, &mut self.do_not_disturb),
             Message::Open(command) => {
-                if let Err(why) = std::process::Command::new(command[0])
-                    .args(&command[1..])
-                    .spawn()
-                {
+                if let Err(why) = Command::new(command[0]).args(&command[1..]).spawn() {
                     eprintln!("{} didn't start: {why}", command[0]);
+                }
+                return iced::exit();
+            }
+            Message::Settings(arguments) => {
+                if let Err(why) = open_settings(&arguments) {
+                    eprintln!("The settings didn't open: {why}");
                 }
                 return iced::exit();
             }
@@ -335,7 +336,7 @@ impl Menu {
         row![
             kit.symbol(&self.symbol, self.now, state, events),
             space().width(Length::Fill),
-            kit.icon_button(Icon::Settings, Message::Open(&["cosmic-settings"])),
+            kit.icon_button(Icon::Settings, Message::Settings(Vec::new())),
             kit.icon_button(Icon::Lock, Message::Open(&["loginctl", "lock-session"])),
             kit.icon_button(Icon::Power, Message::Open(&["cosmic-osd", "shutdown"])),
         ]
@@ -455,7 +456,7 @@ impl Menu {
         cell: Cell,
     ) -> (Element<'_, Message>, Option<Element<'_, Message>>) {
         let (icon, on, switch) = self.state(cell);
-        let connected = |wifi: &system::Wifi| wifi.connected.clone().filter(|_| wifi.on);
+        let connected = |wifi: &Wifi| wifi.connected.clone().filter(|_| wifi.on);
         let network = (cell == Cell::Wifi)
             .then(|| self.system.wifi.as_ref().and_then(connected))
             .flatten();
@@ -514,21 +515,29 @@ impl Menu {
     }
 }
 
-fn networks(kit: Colors, wifi: &system::Wifi, progress: f32) -> Element<'_, Message> {
-    const SETTINGS: Message = Message::Open(&["cosmic-settings", "wireless"]);
+fn networks(kit: Colors, wifi: &Wifi, progress: f32) -> Element<'_, Message> {
+    let settings = |network: Option<&str>| {
+        let arguments = ["wifi"].into_iter().chain(network);
+        Message::Settings(arguments.map(str::to_owned).collect())
+    };
+    let mut networks = wifi
+        .networks
+        .iter()
+        .filter(|network| network.is_in_range())
+        .peekable();
     let rows = if !wifi.on {
         let turn_on = Message::Change(Change::Wifi(true));
         vec![kit.choice("Turn on Wi-Fi", false, End::Empty, turn_on)]
-    } else if wifi.networks.is_empty() {
+    } else if networks.peek().is_none() {
         vec![kit.note("Looking for networks")]
     } else {
-        let networks = wifi.networks.iter().take(MOST).map(|network| {
+        let networks = networks.take(MOST).map(|network| {
             let join = Message::Change(Change::Network(network.clone()));
             let (end, message) = if network.connected {
                 (End::Action("Disconnect"), join)
             } else if network.needs_password() {
-                // COSMIC Settings asks for the password
-                (End::Locked, SETTINGS)
+                // The settings ask for the password
+                (End::Locked, settings(Some(&network.name)))
             } else {
                 (End::Empty, join)
             };
@@ -536,7 +545,7 @@ fn networks(kit: Colors, wifi: &system::Wifi, progress: f32) -> Element<'_, Mess
         });
         networks.collect()
     };
-    kit.list(rows, "Wi-Fi settings", SETTINGS, progress)
+    kit.list(rows, "Wi-Fi settings", settings(None), progress)
 }
 
 fn bluetooth_devices(
@@ -574,30 +583,31 @@ fn mode_name(mode: &str) -> &str {
     }
 }
 
-fn flip(setting: Setting, on: &mut bool) {
+fn flip(setting: Setting<bool>, on: &mut bool) {
     match setting.write(!*on) {
         Ok(()) => *on = !*on,
         Err(why) => eprintln!("{setting:?} wasn't saved: {why}"),
     }
 }
 
-fn socket() -> PathBuf {
-    PathBuf::from(env::var_os("XDG_RUNTIME_DIR").unwrap_or_else(|| "/tmp".into()))
-        .join(format!("{NAME}.sock"))
+/// Opens Bluecosm's settings, or those of COSMIC where Bluecosm's aren't installed.
+fn open_settings(arguments: &[String]) -> io::Result<Child> {
+    const SETTINGS: &str = "bluecosm-settings";
+    // Next to this program first, so that a version that isn't installed opens its own
+    let beside = env::current_exe()?.with_file_name(SETTINGS);
+    let start = |program: &std::path::Path| Command::new(program).args(arguments).spawn();
+    start(&beside)
+        .or_else(|_| start(SETTINGS.as_ref()))
+        .or_else(|_| {
+            let page = arguments.first().map(|_| "wireless");
+            Command::new("cosmic-settings").args(page).spawn()
+        })
 }
 
 /// Closes the menu when it is started a second time.
 fn close_requests() -> impl futures::Stream<Item = Message> {
-    async fn wait() -> io::Result<()> {
-        // Nobody answered at startup, so a file that is still there is left over from a crash
-        match fs::remove_file(socket()) {
-            Err(why) if why.kind() != io::ErrorKind::NotFound => return Err(why),
-            _ => {}
-        }
-        tokio::net::UnixListener::bind(socket())?.accept().await?;
-        Ok(())
-    }
-    futures::StreamExt::filter_map(futures::stream::once(wait()), async |result| match result {
+    let asked = futures::stream::once(single::asked_to_close(NAME));
+    futures::StreamExt::filter_map(asked, async |asked| match asked {
         Ok(()) => Some(Message::Close),
         Err(why) => {
             eprintln!("Starting this again won't close the menu: {why}");
