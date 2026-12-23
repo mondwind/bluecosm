@@ -1,4 +1,4 @@
-//! Wi-Fi, Bluetooth, power and brightness, over D-Bus. A service that is missing, or a device
+//! Wi-Fi, Bluetooth, power mode and brightness, over D-Bus. A service that is missing, or a device
 //! this computer doesn't have, leaves its part empty.
 
 use std::collections::HashMap;
@@ -11,7 +11,6 @@ pub struct System {
     pub wifi: Option<Wifi>,
     pub bluetooth: Option<Bluetooth>,
     pub power: Option<Power>,
-    pub battery: Option<Battery>,
     /// Screen brightness in percent
     pub brightness: Option<u32>,
     pub keyboard: Option<KeyboardLight>,
@@ -20,9 +19,9 @@ pub struct System {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wifi {
     pub on: bool,
-    /// The name of the connection in use
+    /// The name of the network in use, once it is connected
     pub connected: Option<String>,
-    /// Networks in range, strongest first. Only read while they are on screen.
+    /// Networks in range, strongest first. Empty when they weren't asked for.
     pub networks: Vec<Network>,
     device: OwnedObjectPath,
 }
@@ -67,17 +66,34 @@ pub struct Power {
     pub modes: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Battery {
-    pub percent: u32,
-    pub charging: bool,
-}
-
 /// Keyboards have only a few steps of light, so this counts steps.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct KeyboardLight {
     pub level: u32,
     pub max: u32,
+}
+
+impl KeyboardLight {
+    /// A few levels to choose from, with their names. Never more than the keyboard has.
+    pub fn choices(self) -> Vec<(&'static str, u32)> {
+        let names: &[_] = match self.max {
+            0 | 1 => &["Off", "On"],
+            2 => &["Off", "Low", "High"],
+            _ => &["Off", "Low", "Medium", "High"],
+        };
+        let steps = names.len() as u32 - 1;
+        let level = |step| (self.max * step + steps / 2) / steps;
+        names.iter().copied().zip((0..).map(level)).collect()
+    }
+
+    /// The level of the choice that is nearest to the light now
+    pub fn nearest(self) -> u32 {
+        let choices = self.choices().into_iter().map(|(_, level)| level);
+        // Any light at all is on
+        let lit = choices.filter(|level| (*level > 0) == (self.level > 0));
+        lit.min_by_key(|level| level.abs_diff(self.level))
+            .unwrap_or(0)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -104,8 +120,6 @@ const POWER_MODES: &str = "org.freedesktop.UPower.PowerProfiles";
 const DAEMON: &str = "com.system76.CosmicSettingsDaemon";
 const DAEMON_PATH: &str = "/com/system76/CosmicSettingsDaemon";
 const WIFI_DEVICE: u32 = 2;
-/// UPower's numbers for charging, full and waiting to charge: all mean plugged in
-const PLUGGED_IN: [u32; 3] = [1, 4, 5];
 
 impl System {
     /// Whether every radio is off. None if there is no Wi-Fi, so nothing worth switching.
@@ -156,17 +170,15 @@ pub async fn read(with_networks: bool) -> System {
     let (system, session) = tokio::join!(Connection::system(), Connection::session());
     let mut state = System::default();
     if let Ok(bus) = &system {
-        let (wifi, bluetooth, power, battery, keyboard) = tokio::join!(
+        let (wifi, bluetooth, power, keyboard) = tokio::join!(
             read_wifi(bus, with_networks),
             read_bluetooth(bus),
             read_power(bus),
-            read_battery(bus),
             read_keyboard(bus),
         );
         state.wifi = wifi.ok().flatten();
         state.bluetooth = bluetooth.ok().flatten();
         state.power = power.ok();
-        state.battery = battery.ok().flatten();
         state.keyboard = keyboard.ok().flatten();
     }
     if let Ok(bus) = &session {
@@ -294,14 +306,7 @@ async fn read_wifi(bus: &Connection, with_networks: bool) -> zbus::Result<Option
         if device.get_property::<u32>("DeviceType").await? != WIFI_DEVICE {
             continue;
         }
-        let active: OwnedObjectPath = device.get_property("ActiveConnection").await?;
-        let connected = if active.as_str() == "/" {
-            None
-        } else {
-            let interface = "org.freedesktop.NetworkManager.Connection.Active";
-            let connection = Proxy::new(bus, NETWORK, active, interface).await?;
-            connection.get_property("Id").await.ok()
-        };
+        let connected = read_connected(bus, &device).await.ok().flatten();
         let networks = if with_networks {
             read_networks(bus, &device).await.unwrap_or_default()
         } else {
@@ -315,6 +320,29 @@ async fn read_wifi(bus: &Connection, with_networks: bool) -> zbus::Result<Option
         }));
     }
     Ok(None)
+}
+
+/// The name of the network this device is connected to. None while it is still connecting.
+async fn read_connected(bus: &Connection, device: &Proxy<'_>) -> zbus::Result<Option<String>> {
+    const CONNECTED: u32 = 2;
+    let active: OwnedObjectPath = device.get_property("ActiveConnection").await?;
+    if active.as_str() == "/" {
+        return Ok(None);
+    }
+    let interface = "org.freedesktop.NetworkManager.Connection.Active";
+    let connection = Proxy::new(bus, NETWORK, active, interface).await?;
+    if connection.get_property::<u32>("State").await? != CONNECTED {
+        return Ok(None);
+    }
+    let wifi = Proxy::new(bus, NETWORK, device.path().to_owned(), NETWORK_WIFI).await?;
+    let in_use: OwnedObjectPath = wifi.get_property("ActiveAccessPoint").await?;
+    let interface = "org.freedesktop.NetworkManager.AccessPoint";
+    let point = Proxy::new(bus, NETWORK, in_use, interface).await?;
+    match point.get_property::<Vec<u8>>("Ssid").await {
+        Ok(name) if !name.is_empty() => Ok(Some(String::from_utf8_lossy(&name).into_owned())),
+        // Its saved connection has a name too, which is nearly always the same
+        _ => Ok(Some(connection.get_property("Id").await?)),
+    }
 }
 
 async fn read_networks(bus: &Connection, device: &Proxy<'_>) -> zbus::Result<Vec<Network>> {
@@ -444,25 +472,6 @@ async fn read_power(bus: &Connection) -> zbus::Result<Power> {
     })
 }
 
-async fn read_battery(bus: &Connection) -> zbus::Result<Option<Battery>> {
-    let device = Proxy::new(
-        bus,
-        UPOWER,
-        "/org/freedesktop/UPower/devices/DisplayDevice",
-        "org.freedesktop.UPower.Device",
-    )
-    .await?;
-    if !device.get_property::<bool>("IsPresent").await? {
-        return Ok(None);
-    }
-    let percent: f64 = device.get_property("Percentage").await?;
-    let state: u32 = device.get_property("State").await?;
-    Ok(Some(Battery {
-        percent: percent.round() as u32,
-        charging: PLUGGED_IN.contains(&state),
-    }))
-}
-
 async fn keyboard_light(bus: &Connection) -> zbus::Result<Proxy<'static>> {
     let path = "/org/freedesktop/UPower/KbdBacklight";
     Proxy::new(bus, UPOWER, path, "org.freedesktop.UPower.KbdBacklight").await
@@ -529,5 +538,21 @@ mod tests {
             networks,
             [network("Home", 40, true), network("Cafe", 80, false)]
         );
+    }
+
+    #[test]
+    fn keyboard_light_in_a_few_steps() {
+        let light = |level, max| KeyboardLight { level, max };
+        let levels = |max| -> Vec<u32> {
+            let choices = light(0, max).choices().into_iter();
+            choices.map(|(_, level)| level).collect()
+        };
+        assert_eq!(levels(1), [0, 1]);
+        assert_eq!(levels(2), [0, 1, 2]);
+        assert_eq!(levels(3), [0, 1, 2, 3]);
+        assert_eq!(levels(100), [0, 33, 67, 100]);
+        assert_eq!(light(60, 100).nearest(), 67);
+        assert_eq!(light(1, 100).nearest(), 33);
+        assert_eq!(light(0, 100).nearest(), 0);
     }
 }

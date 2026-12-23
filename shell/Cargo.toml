@@ -14,7 +14,7 @@ path = "src/main.rs"
 futures = "0.3"
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "svg", "wayland", "advanced"] }
 iced_exwlshell = { version = "0.21", default-features = false, features = ["macros"] }
-tokio = { version = "1", features = ["io-util", "net", "process", "sync", "time", "macros"] }
+tokio = { version = "1", features = ["net", "process", "sync", "time", "macros"] }
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
 
 # COSMIC's sound service. It holds no interface code.
