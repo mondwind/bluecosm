@@ -218,6 +218,10 @@ impl<M> Widget<M, Theme, Renderer> for Slide<'_, M> {
         } else {
             mouse::Cursor::Unavailable
         };
+        // A stack stops listening once something before it has taken a click. A field in it would then
+        // keep the cursor when another field is clicked, so what is in here isn't told.
+        let mut messages = Vec::new();
+        let mut inside = Shell::new(&mut messages);
         if let Some(content) = layout.children().next() {
             self.content.as_widget_mut().update(
                 &mut tree.children[0],
@@ -226,10 +230,11 @@ impl<M> Widget<M, Theme, Renderer> for Slide<'_, M> {
                 cursor,
                 renderer,
                 clipboard,
-                shell,
+                &mut inside,
                 viewport,
             );
         }
+        shell.merge(inside, |message| message);
     }
 
     fn draw(

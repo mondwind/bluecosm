@@ -1,11 +1,12 @@
 //! Bluecosm's settings: one window with a quiet sidebar. Pages that it doesn't have yet open in
 //! COSMIC Settings.
 //!
-//! It can start on a page: `bluecosm-settings wifi`, `bluetooth` or `accessibility`. With the name of a
-//! network after `wifi`, it asks for that network's password.
+//! It can start on a page: `bluecosm-settings wifi`, `bluetooth`, `network` or `accessibility`. With
+//! the name of a network after `wifi`, it asks for that network's password.
 
 mod accessibility;
 mod bluetooth;
+mod network;
 mod wifi;
 
 use std::{
@@ -21,7 +22,7 @@ use bluecosm_shell::{
     reveal::reveal,
     single,
     symbol::Symbol,
-    system::{self, Change, System},
+    system::{self, Change, Details, System},
 };
 use iced::{
     Color, Element, Length, Size, Subscription, Task, Theme, keyboard, mouse, padding,
@@ -45,6 +46,7 @@ pub enum Page {
     Bluetooth,
     /// One of several Bluetooth adapters
     BluetoothAdapter,
+    Network,
     Accessibility,
     Magnifier,
     ScreenKeyboard,
@@ -56,6 +58,7 @@ impl Page {
             Self::Wifi => "Wi-Fi",
             // An adapter has a name of its own, which the page shows instead
             Self::Bluetooth | Self::BluetoothAdapter => "Bluetooth",
+            Self::Network => "Network",
             Self::Accessibility => "Accessibility",
             Self::Magnifier => "Magnifier",
             Self::ScreenKeyboard => "On-screen keyboard",
@@ -67,7 +70,7 @@ impl Page {
         match self {
             Self::Magnifier | Self::ScreenKeyboard => Some(Self::Accessibility),
             Self::BluetoothAdapter => Some(Self::Bluetooth),
-            Self::Wifi | Self::Bluetooth | Self::Accessibility => None,
+            Self::Wifi | Self::Bluetooth | Self::Network | Self::Accessibility => None,
         }
     }
 
@@ -122,8 +125,8 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::Globe,
             "Network",
-            Place::Cosmic("network"),
-            "wired vpn ethernet proxy",
+            Place::Here(Page::Network),
+            "wired vpn ethernet cable internet address wireguard openvpn",
         ),
     ],
     &[
@@ -236,10 +239,11 @@ pub enum Message {
     Refresh,
     /// Something is done, so what was read before is out of date
     Changed,
-    System(u64, System),
+    System(u64, Box<System>),
     Change(Change),
     Wifi(wifi::Message),
     Bluetooth(bluetooth::Message),
+    Network(network::Message),
     Accessibility(accessibility::Message),
     NextField,
     Escape,
@@ -261,6 +265,12 @@ impl From<wifi::Message> for Message {
 impl From<bluetooth::Message> for Message {
     fn from(message: bluetooth::Message) -> Self {
         Self::Bluetooth(message)
+    }
+}
+
+impl From<network::Message> for Message {
+    fn from(message: network::Message) -> Self {
+        Self::Network(message)
     }
 }
 
@@ -288,6 +298,7 @@ struct Window {
     changes: u64,
     wifi: wifi::State,
     bluetooth: bluetooth::State,
+    network: network::State,
     accessibility: accessibility::State,
 }
 
@@ -343,6 +354,7 @@ impl Window {
         let mut arguments = env::args().skip(1);
         let page = match arguments.next().as_deref() {
             Some("bluetooth") => Page::Bluetooth,
+            Some("network") => Page::Network,
             Some("accessibility") => Page::Accessibility,
             _ => Page::Wifi,
         };
@@ -361,6 +373,7 @@ impl Window {
             changes: 0,
             wifi: wifi::State::new(arguments.next()),
             bluetooth: bluetooth::State::new(),
+            network: network::State::new(),
             accessibility: accessibility::State::read(),
         };
         let read = window.read_system();
@@ -372,7 +385,8 @@ impl Window {
         let moving = self.symbol.is_moving(self.now)
             || self.names.is_moving(self.now)
             || self.wifi.is_moving(self.now)
-            || self.bluetooth.is_moving(self.now);
+            || self.bluetooth.is_moving(self.now)
+            || self.network.is_moving(self.now);
         let frames = if moving {
             window::frames().map(|_| Message::Frame)
         } else {
@@ -406,8 +420,14 @@ impl Window {
 
     fn read_system(&self) -> Task<Message> {
         let changes = self.changes;
-        let read = system::read(self.wifi.adapter(), self.page == Page::Wifi);
-        Task::perform(read, move |system| Message::System(changes, system))
+        let details = Details {
+            adapter: self.wifi.adapter(),
+            networks: self.page == Page::Wifi,
+            connections: self.page == Page::Network,
+        };
+        Task::perform(system::read(details), move |system| {
+            Message::System(changes, Box::new(system))
+        })
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -425,7 +445,8 @@ impl Window {
                         Task::none()
                     };
                     self.page = page;
-                    self.wifi.reset(self.now);
+                    self.wifi.leave(self.now);
+                    self.network.leave(self.now);
                     return Task::batch([left, self.read_system()]);
                 }
             }
@@ -448,14 +469,16 @@ impl Window {
             }
             Message::System(changes, mut system) if changes == self.changes => {
                 let wifi = system.wifi.take();
-                self.system = system;
+                self.system = *system;
                 self.wifi.refresh(wifi, self.now);
                 let bluetooth = self.system.bluetooth.clone();
                 let ask = self.bluetooth.refresh(bluetooth, self.now);
                 if self.page == Page::BluetoothAdapter && self.bluetooth.adapter().is_none() {
                     self.page = Page::Bluetooth;
                 }
-                return ask;
+                let connections = self.system.connections.take();
+                let connect = self.network.refresh(connections, self.now);
+                return Task::batch([ask, connect]);
             }
             Message::Changed => {
                 self.changes += 1;
@@ -465,8 +488,11 @@ impl Window {
                 let fields = [
                     self.wifi.focus_new_field(),
                     self.bluetooth.focus_new_field(),
+                    self.network.focus_new_field(),
                 ];
-                let opening = self.wifi.is_opening(before) || self.bluetooth.is_opening(before);
+                let opening = self.wifi.is_opening(before)
+                    || self.bluetooth.is_opening(before)
+                    || self.network.is_opening(before);
                 let reveal = if opening { reveal() } else { Task::none() };
                 return Task::batch(fields).chain(reveal);
             }
@@ -478,11 +504,13 @@ impl Window {
             }
             Message::Wifi(message) => return self.wifi.update(message, self.now),
             Message::Bluetooth(message) => return self.bluetooth.update(message, self.now),
+            Message::Network(message) => return self.network.update(message, self.now),
             Message::Accessibility(message) => self.accessibility.update(message),
             Message::NextField => return operation::focus_next(),
             Message::Escape => {
                 self.query.clear();
                 self.wifi.reset(self.now);
+                self.network.reset(self.now);
                 return self.bluetooth.reset(self.now);
             }
             Message::Move => return window::latest().and_then(window::drag),
@@ -611,6 +639,7 @@ impl Window {
                 Page::Wifi => self.wifi.view(kit, &self.system, self.now),
                 Page::Bluetooth => self.bluetooth.view(kit, self.now),
                 Page::BluetoothAdapter => self.bluetooth.view_adapter(kit, self.now),
+                Page::Network => self.network.view(kit, self.now),
                 Page::Accessibility => self.accessibility.view(kit),
                 Page::Magnifier => self.accessibility.magnifier(kit),
                 Page::ScreenKeyboard => self.accessibility.screen_keyboard(kit),
@@ -637,6 +666,12 @@ impl Window {
                     let devices = self.bluetooth.names().map(str::to_owned);
                     let all = std::iter::once("Bluetooth on or off".to_owned()).chain(devices);
                     names.extend(all.map(|name| (name, Page::Bluetooth)));
+                }
+                Place::Here(Page::Network) => {
+                    let settings = ["Add profile", "Add VPN"].map(str::to_owned);
+                    let connections = self.network.names().map(str::to_owned);
+                    let all = settings.into_iter().chain(connections);
+                    names.extend(all.map(|name| (name, Page::Network)));
                 }
                 Place::Here(Page::Accessibility) => {
                     let settings = accessibility::SETTINGS.iter();

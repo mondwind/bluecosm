@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use bluecosm_shell::{
+    attempt::{Attempts, News, follow},
     bluetooth::{self, Adapter, Bluetooth, Device, Event, Question, Request, Trouble},
     kit::Colors,
     motion::Shown,
@@ -34,6 +35,8 @@ pub enum Message {
     Open(Panel),
     Adapter(Path),
     Connect(Path),
+    /// How an attempt to connect goes
+    News(u64, News),
     Disconnect(Path),
     Forget(Path),
     /// What a device was busy with is over, well or not
@@ -87,6 +90,8 @@ pub struct State {
     open: Shown<Panel>,
     pointed: Shown<Path>,
     status_pointed: Shown<()>,
+    attempts: Attempts<Path>,
+    /// What else happens with devices
     busy: Vec<Busy>,
     request: Option<Request>,
     /// Whether that request still waits
@@ -107,6 +112,7 @@ impl State {
             open: Shown::new(260),
             pointed: Shown::new(150),
             status_pointed: Shown::new(180),
+            attempts: Attempts::new(false),
             busy: Vec::new(),
             request: None,
             asking: false,
@@ -119,6 +125,7 @@ impl State {
         self.open.is_moving(now)
             || self.pointed.is_moving(now)
             || self.status_pointed.is_moving(now)
+            || self.attempts.is_moving(now)
     }
 
     fn adapters(&self) -> impl Iterator<Item = &Adapter> {
@@ -167,6 +174,7 @@ impl State {
     /// For when the page closes
     pub fn leave(&mut self, now: Instant) -> Task<crate::Message> {
         let refused = self.reset(now);
+        self.attempts.drop_failures();
         let Some(bus) = self.connection.take() else {
             return refused;
         };
@@ -186,6 +194,11 @@ impl State {
             });
         };
         self.trouble = None;
+        let connected = |path: &Path| {
+            let mut devices = new.devices.iter();
+            devices.any(|device| device.connected && device.path == *path)
+        };
+        self.attempts.settle(connected, now);
         if let Some(old) = old {
             // Rows shouldn't move away from under the pointer
             keep_order(&old.devices, &mut new.devices);
@@ -263,11 +276,26 @@ impl State {
             Message::Connect(path) => {
                 self.open.show(None, now);
                 let refused = self.refuse();
-                let device = path.clone();
-                let connect = self.run(path, "Connecting…", async move |bus| {
-                    bluetooth::connect(&bus, &device).await
+                if self.words_for(&path).is_some() {
+                    return refused;
+                }
+                let attempt = self.attempts.start(path.clone(), now);
+                let bus = self.bus();
+                let news = follow(|_| async move {
+                    let connected = async { bluetooth::connect(&bus.await?, &path).await };
+                    connected.await.map_err(|why| {
+                        eprintln!("A device didn't connect: {why}");
+                        bluetooth::failure(&why)
+                    })
                 });
-                return refused.chain(connect);
+                let news = Task::run(news, move |news| Message::News(attempt, news).into());
+                return refused.chain(news);
+            }
+            Message::News(attempt, news) => {
+                if let Some((path, _)) = self.attempts.hear(attempt, news, now) {
+                    self.close_question(path, now);
+                    return Task::done(crate::Message::Changed);
+                }
             }
             Message::Disconnect(path) => {
                 self.open.show(None, now);
@@ -290,10 +318,7 @@ impl State {
                 for busy in &mut self.busy {
                     busy.ended |= busy.device == path;
                 }
-                if self.open.current() == Some(&Panel::Pair(path)) {
-                    self.asking = false;
-                    self.open.show(None, now);
-                }
+                self.close_question(path, now);
                 return Task::done(crate::Message::Changed);
             }
             Message::Name(name) => self.name = name,
@@ -392,6 +417,8 @@ impl State {
         let Some(request) = &self.request else {
             return Task::none();
         };
+        // What was cancelled here didn't fail
+        self.attempts.drop(&request.device);
         match &request.question {
             Question::Matches(_, reply) | Question::Allows(reply) => reply.give(false),
             Question::Passkey(..) | Question::Pin(_) => {
@@ -406,6 +433,25 @@ impl State {
             }
         }
         Task::none()
+    }
+
+    /// Closes the question of a device, if it is open.
+    fn close_question(&mut self, device: Path, now: Instant) {
+        if self.open.current() == Some(&Panel::Pair(device)) {
+            self.asking = false;
+            self.open.show(None, now);
+        }
+    }
+
+    /// The connection that questions come on, or another one before there is any
+    fn bus(&self) -> impl Future<Output = zbus::Result<Connection>> + Send + use<> {
+        let connection = self.connection.clone();
+        async move {
+            match connection {
+                Some(bus) => Ok(bus),
+                None => Connection::system().await,
+            }
+        }
     }
 
     /// Does something with a device, which says so until it is over.
@@ -426,14 +472,8 @@ impl State {
             words,
             ended: false,
         });
-        let connection = self.connection.clone();
-        let work = async move {
-            let bus = match connection {
-                Some(bus) => bus,
-                None => Connection::system().await?,
-            };
-            work(bus).await
-        };
+        let bus = self.bus();
+        let work = async move { work(bus.await?).await };
         Task::perform(work, move |done| {
             report(done);
             Message::Ended(device.clone()).into()
@@ -487,7 +527,7 @@ impl State {
                         rows: vec![kit.remark(visible_as(on))],
                     },
                     Group {
-                        title: Some("Bluetooth adapters"),
+                        title: Some("Bluetooth adapters".into()),
                         rows: rows.collect(),
                     },
                 ])
@@ -542,14 +582,14 @@ impl State {
             let devices = bluetooth.devices.iter();
             let here = devices.filter(|device| device.adapter == adapter.path);
             let (known, near): (Vec<_>, Vec<_>) = here.partition(|device| device.is_known());
-            let near = near
-                .into_iter()
-                .filter(|device| device.is_recognizable() || self.words_for(device).is_some());
-            let mut add = |title, devices: Vec<&'a Device>| {
+            let near = near.into_iter().filter(|device| {
+                device.is_recognizable() || self.words_for(&device.path).is_some()
+            });
+            let mut add = |title: &'static str, devices: Vec<&'a Device>| {
                 if !devices.is_empty() {
                     let rows = devices.into_iter();
                     groups.push(Group {
-                        title: Some(title),
+                        title: Some(title.into()),
                         rows: rows.flat_map(|device| self.row(kit, device, now)).collect(),
                     });
                 }
@@ -561,13 +601,14 @@ impl State {
     }
 
     /// What is going on with a device
-    fn words_for(&self, device: &Device) -> Option<&'static str> {
-        let busy = self.busy.iter().find(|busy| busy.device == device.path);
+    fn words_for(&self, device: &Path) -> Option<&'static str> {
+        let busy = self.busy.iter().find(|busy| busy.device == *device);
         let asks = || {
             let request = self.request.as_ref().filter(|_| self.asking);
-            request.is_some_and(|request| request.device == device.path)
+            request.is_some_and(|request| request.device == *device)
         };
         busy.map(|busy| busy.words)
+            .or_else(|| self.attempts.words(device))
             .or_else(|| asks().then_some("Connecting…"))
     }
 
@@ -581,7 +622,8 @@ impl State {
         let path = &device.path;
         let open = |panel: fn(Path) -> Panel| self.open.at(&panel(path.clone()), now);
         let connect: crate::Message = Message::Connect(path.clone()).into();
-        let busy = self.words_for(device);
+        let busy = self.words_for(path);
+        let failure = self.attempts.failure(path);
         let status = if let Some(words) = busy {
             Status::Busy(words)
         } else if device.connected {
@@ -597,10 +639,16 @@ impl State {
                 leave: Message::PointAtStatus(false).into(),
                 disconnect: Message::Disconnect(path.clone()).into(),
             }
+        } else if failure.is_some() {
+            Status::Failed {
+                retry: connect.clone(),
+                shake: self.attempts.shake(path, now),
+            }
         } else {
             Status::Joinable(connect.clone())
         };
-        let options = device.is_known().then(|| {
+        // A new device has nothing to choose, but it can have failed
+        let options = (device.is_known() || failure.is_some()).then(|| {
             let toggle = Message::Toggle(Panel::Options(path.clone())).into();
             let from_list = open(Panel::Forget).max(open(Panel::Rename));
             (toggle, open(Panel::Options).max(from_list))
@@ -615,6 +663,7 @@ impl State {
                 press: (!device.connected && busy.is_none()).then_some(connect),
                 point: Message::Point(path.clone(), true).into(),
                 leave: Message::Point(path.clone(), false).into(),
+                line: self.attempts.line(path, now),
             },
             options,
         })];
@@ -630,7 +679,7 @@ impl State {
                 space().into()
             });
         };
-        push(Panel::Options, &|| options_of(kit, device));
+        push(Panel::Options, &|| options_of(kit, device, failure));
         push(Panel::Forget, &|| forget(kit, path));
         push(Panel::Rename, &|| self.rename(kit, path));
         push(Panel::Pair, &|| self.pair(kit, device));
@@ -707,18 +756,22 @@ fn back<'a>(kit: Colors, path: &Path) -> Element<'a, crate::Message> {
     kit.pill("Cancel", Pill::Plain, Some(list.into()))
 }
 
-fn options_of<'a>(kit: Colors, device: &Device) -> Element<'a, crate::Message> {
+fn options_of<'a>(
+    kit: Colors,
+    device: &Device,
+    failure: Option<&'a str>,
+) -> Element<'a, crate::Message> {
     let path = &device.path;
     let disconnect = Message::Disconnect(path.clone()).into();
     let rename = Message::Open(Panel::Rename(path.clone())).into();
     let forget = Message::Open(Panel::Forget(path.clone())).into();
     let options = [
         (device.connected, ("Disconnect", false, disconnect)),
-        (true, ("Rename", false, rename)),
+        (device.is_known(), ("Rename", false, rename)),
         (device.paired, ("Forget", false, forget)),
     ];
     let fitting = options.into_iter().filter(|(fits, _)| *fits);
-    kit.actions(fitting.map(|(_, option)| option))
+    kit.actions(failure, fitting.map(|(_, option)| option))
 }
 
 fn forget<'a>(kit: Colors, path: &Path) -> Element<'a, crate::Message> {

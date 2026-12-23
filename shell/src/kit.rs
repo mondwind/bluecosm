@@ -131,11 +131,13 @@ icons! {
     Clock = "clock",
     Close = "x",
     Code = "qr-code",
+    Copy = "copy",
     Dark = "moon",
     Desktop = "layout-dashboard",
     Display = "monitor",
     DoNotDisturb = "bell-off",
     Elsewhere = "external-link",
+    Ethernet = "ethernet-port",
     Eye = "eye",
     EyeOff = "eye-off",
     Gamepad = "gamepad-2",
@@ -160,8 +162,11 @@ icons! {
     Screenshot = "camera",
     Search = "search",
     Settings = "settings",
+    Shield = "shield",
+    ShieldOn = "shield-check",
     Speaker = "speaker",
     Tablet = "tablet",
+    Unplugged = "unplug",
     User = "user",
     Volume = "volume-2",
     Wifi = "wifi",
@@ -503,6 +508,33 @@ impl Colors {
             .width(Length::Fill)
             .height(ROW)
             .into()
+    }
+
+    /// A VPN that is on, and how far its row has slid open
+    pub fn vpn<'a, M: Clone + 'a>(self, name: &str, off: M, shown: f32) -> Element<'a, M> {
+        let words = format!("{} VPN is on", fit(name, BODY, 150.0));
+        let disconnect = text("Disconnect").size(SMALL).font(FONT);
+        let disconnect = button(container(disconnect).center_y(28))
+            .on_press(off)
+            .padding(0)
+            .style(move |_: &Theme, status| button::Style {
+                text_color: if status == button::Status::Active {
+                    self.quiet
+                } else {
+                    self.danger
+                },
+                ..button::Style::default()
+            });
+        let content = row![
+            self.tinted(Icon::ShieldOn, self.accent),
+            self.words(words, BODY, self.text),
+            space().width(Length::Fill),
+            disconnect
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center);
+        let content = container(content).center_y(36).padding([0.0, INSET]);
+        Slide::new(content, shown, self.surface).into()
     }
 
     /// A row with words and nothing to click

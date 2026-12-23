@@ -122,7 +122,7 @@ impl State {
         });
         kit.groups([
             Group {
-                title: Some("Vision"),
+                title: Some("Vision".into()),
                 rows: vec![
                     kit.inner_page("Magnifier", "", crate::Message::Go(Page::Magnifier)),
                     kit.toggle(
@@ -135,11 +135,11 @@ impl State {
                 ],
             },
             Group {
-                title: Some("Hearing"),
+                title: Some("Hearing".into()),
                 rows: vec![kit.toggle(MONO, None, self.mono, Message::Mono(!self.mono).into())],
             },
             Group {
-                title: Some("Mobility"),
+                title: Some("Mobility".into()),
                 rows: vec![kit.inner_page(
                     "On-screen keyboard",
                     "",
@@ -196,7 +196,7 @@ impl State {
                 ],
             },
             Group {
-                title: Some(VIEW),
+                title: Some(VIEW.into()),
                 rows: views.collect(),
             },
         ])

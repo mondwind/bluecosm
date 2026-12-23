@@ -11,6 +11,8 @@ use iced::{
     border, touch,
 };
 
+use crate::{attempt::Line, motion::mix, switch::between};
+
 const HEIGHT: f32 = 32.0;
 const BAR: f32 = 5.0;
 /// While the pointer is on it
@@ -290,6 +292,63 @@ impl<'a, M: 'a> From<Mark> for Element<'a, M> {
     }
 }
 
+/// The dotted line that fills while something connects
+pub struct Progress {
+    pub line: Line,
+    /// A filled dot, and one that isn't yet
+    pub full: Color,
+    pub empty: Color,
+}
+
+impl Progress {
+    const COUNT: usize = 30;
+    const HEIGHT: f32 = 6.0;
+    const SMALL: f32 = 3.0;
+    const BIG: f32 = 4.5;
+
+    /// How much a dot is filled. The one at the front is on its way.
+    fn dot(filled: f32, index: usize) -> f32 {
+        (filled * Self::COUNT as f32 - index as f32).clamp(0.0, 1.0)
+    }
+}
+
+impl<M> Widget<M, Theme, Renderer> for Progress {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fixed(Self::HEIGHT))
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::atomic(limits, Length::Fill, Self::HEIGHT)
+    }
+
+    fn draw(
+        &self,
+        _: &Tree,
+        renderer: &mut Renderer,
+        _: &Theme,
+        _: &Style,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        let step = bounds.width / Self::COUNT as f32;
+        for index in 0..Self::COUNT {
+            let full = Self::dot(self.line.filled, index);
+            let size = mix(Self::SMALL, Self::BIG, full);
+            let x = (index as f32 + 0.5) * step - size / 2.0;
+            let color = between(self.empty, self.full, full).scale_alpha(self.line.shown);
+            pill(renderer, bounds, x, Size::new(size, size), color);
+        }
+    }
+}
+
+impl<'a, M: 'a> From<Progress> for Element<'a, M> {
+    fn from(progress: Progress) -> Self {
+        Element::new(progress)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,6 +366,17 @@ mod tests {
         assert!(short.iter().all(|x| *x >= 54.0));
         assert_eq!(long, short[..long.len()]);
         assert_eq!(dots(200.0, 200.0).count(), 0);
+    }
+
+    #[test]
+    fn progress_fills_dot_by_dot() {
+        let full = |filled| {
+            (0..30)
+                .filter(|index| Progress::dot(filled, *index) == 1.0)
+                .count()
+        };
+        assert_eq!((full(0.0), full(0.5), full(1.0)), (0, 15, 30));
+        assert_eq!(Progress::dot(0.05, 1), 0.5);
     }
 
     #[test]

@@ -3,16 +3,23 @@
 
 use std::collections::HashMap;
 
+use futures::StreamExt;
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, Proxy};
 
 use crate::{
+    attempt::{News, follow},
     bluetooth::{self, Bluetooth},
+    network::{self, ActiveVpn, Connections},
     wifi::{self, Network, Wifi},
 };
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct System {
     pub wifi: Option<Wifi>,
+    /// Cable and VPN. None if they weren't asked for.
+    pub connections: Option<Connections>,
+    /// The VPNs that are on
+    pub vpns: Vec<ActiveVpn>,
     pub bluetooth: Option<Bluetooth>,
     pub power: Option<Power>,
     /// Screen brightness in percent
@@ -66,6 +73,8 @@ pub enum Change {
     Bluetooth(bool),
     /// One of several
     BluetoothAdapter(OwnedObjectPath, bool),
+    /// Turns off a VPN
+    VpnOff(OwnedObjectPath),
     /// Connects the device, or disconnects it
     Device(bluetooth::Device),
     Airplane(bool),
@@ -112,6 +121,7 @@ impl System {
                     keyboard.level = *level;
                 }
             }
+            Change::VpnOff(off) => self.vpns.retain(|vpn| vpn.active != *off),
             // Connecting can fail, so these show when they have happened
             Change::Network(_) | Change::Device(_) => {}
         }
@@ -130,18 +140,37 @@ impl System {
     }
 }
 
-/// Reads everything. Wi-Fi can be about another adapter than the first, and with its networks.
-pub async fn read(adapter: Option<String>, with_networks: bool) -> System {
+/// What to read beyond how things are, because it takes longer
+#[derive(Debug, Clone, Default)]
+pub struct Details {
+    /// The Wi-Fi adapter it is about, if not the first
+    pub adapter: Option<String>,
+    pub networks: bool,
+    pub connections: bool,
+}
+
+pub async fn read(details: Details) -> System {
     let (system, session) = tokio::join!(Connection::system(), Connection::session());
     let mut state = System::default();
     if let Ok(bus) = &system {
-        let (wifi, bluetooth, power, keyboard) = tokio::join!(
-            wifi::read(bus, adapter.as_deref(), with_networks),
+        let connections = async {
+            if details.connections {
+                network::read(bus).await.map(Some)
+            } else {
+                Ok(None)
+            }
+        };
+        let (wifi, connections, vpns, bluetooth, power, keyboard) = tokio::join!(
+            wifi::read(bus, details.adapter.as_deref(), details.networks),
+            connections,
+            network::read_vpns(bus),
             bluetooth::read(bus),
             read_power(bus),
             read_keyboard(bus),
         );
         state.wifi = wifi.ok().flatten();
+        state.connections = connections.ok().flatten();
+        state.vpns = vpns.unwrap_or_default();
         state.bluetooth = bluetooth.ok();
         state.power = power.ok();
         state.keyboard = keyboard.ok().flatten();
@@ -191,6 +220,7 @@ async fn try_change(change: &Change) -> zbus::Result<()> {
             wifi.and(mobile).and(bluetooth)?;
         }
         Change::Network(network) => join_or_leave(&bus, network).await?,
+        Change::VpnOff(active) => network::turn_off(&bus, active).await?,
         Change::Device(device) => {
             if device.connected {
                 bluetooth::disconnect(&bus, &device.path).await?;
@@ -222,8 +252,9 @@ async fn join_or_leave(bus: &Connection, network: &Network) -> zbus::Result<()> 
     if network.connected {
         return wifi::leave(bus, &wifi).await;
     }
-    if !wifi::join(bus, &wifi, network, None).await? {
-        eprintln!("{} can't be joined", network.name);
+    let join = follow(|steps| async move { wifi::join(bus, &wifi, network, None, &steps).await });
+    if let Some(News::Ended(Err(failure))) = join.collect::<Vec<_>>().await.pop() {
+        eprintln!("{} can't be joined: {}", network.name, failure.why);
     }
     Ok(())
 }

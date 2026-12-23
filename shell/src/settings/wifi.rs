@@ -4,9 +4,10 @@
 use std::time::Instant;
 
 use bluecosm_shell::{
+    attempt::{Attempts, News, follow},
     kit::{Colors, Icon},
     motion::Shown,
-    page::{Group, More, NetworkRow, Pill, RowState, Status},
+    page::{Code, Group, NetworkRow, Pill, RowState, Status},
     system::{Change, System},
     wifi::{self, Network, Secret, Security, Wifi},
 };
@@ -41,7 +42,8 @@ pub enum Message {
     Close,
     Adapter(String),
     Join(String),
-    Joined(u64, bool),
+    /// How an attempt to join goes
+    News(u64, News),
     Leave,
     Forget(String),
     Identity(String),
@@ -69,7 +71,7 @@ pub enum Panel {
 }
 
 /// A network that someone shares
-struct Code {
+struct Shared {
     name: String,
     /// None until it has been read
     words: Option<Result<(String, svg::Handle), ()>>,
@@ -81,13 +83,14 @@ pub struct State {
     open: Shown<Panel>,
     pointed: Shown<String>,
     status_pointed: Shown<()>,
-    /// The network that is being joined
-    joining: Option<String>,
-    /// Counts attempts, so that the end of an old one isn't taken for that of a new one
-    attempts: u64,
+    /// By the names of the networks
+    attempts: Attempts<String>,
+    /// The network that is being joined for the first time. NetworkManager saves it at once, but
+    /// its row stays where it is until that worked.
+    newcomer: Option<String>,
     secret: Secret,
     visible: bool,
-    code: Option<Code>,
+    code: Option<Shared>,
     query: String,
     /// The field to put the cursor in, once it is there
     focus: Option<&'static str>,
@@ -103,8 +106,8 @@ impl State {
             open: Shown::new(260),
             pointed: Shown::new(150),
             status_pointed: Shown::new(180),
-            joining: None,
-            attempts: 0,
+            attempts: Attempts::new(true),
+            newcomer: None,
             secret: Secret::default(),
             visible: false,
             code: None,
@@ -122,9 +125,16 @@ impl State {
         self.open.is_moving(now)
             || self.pointed.is_moving(now)
             || self.status_pointed.is_moving(now)
+            || self.attempts.is_moving(now)
     }
 
-    /// Closes everything, for when the page is left.
+    /// For when the page is left
+    pub fn leave(&mut self, now: Instant) {
+        self.reset(now);
+        self.attempts.drop_failures();
+    }
+
+    /// Closes everything.
     pub fn reset(&mut self, now: Instant) {
         self.open.show(None, now);
         self.pointed.show(None, now);
@@ -145,6 +155,8 @@ impl State {
             // Rows shouldn't move away from under the pointer
             keep_order(&old.networks, &mut wifi.networks);
         }
+        let connected = wifi.connected.as_ref();
+        self.attempts.settle(|name| connected == Some(name), now);
         let found = |wanted: &mut String| wifi.networks.iter().any(|known| known.name == *wanted);
         if let Some(name) = self.wanted.take_if(found) {
             self.ask(name, now);
@@ -168,6 +180,10 @@ impl State {
     fn network(&self, name: &str) -> Option<&Network> {
         let networks = self.wifi.iter().flat_map(|wifi| &wifi.networks);
         networks.into_iter().find(|network| network.name == name)
+    }
+
+    fn is_known(&self, network: &Network) -> bool {
+        network.connected || (network.is_known() && self.newcomer.as_ref() != Some(&network.name))
     }
 
     fn ask(&mut self, name: String, now: Instant) {
@@ -240,16 +256,19 @@ impl State {
                     return self.join(name, Some(secret), now);
                 }
             }
-            Message::Joined(attempt, joined) if attempt == self.attempts => {
-                let refresh = Task::done(crate::Message::Refresh);
-                let Some(name) = self.joining.take().filter(|_| !joined) else {
-                    return refresh;
+            Message::News(attempt, news) => {
+                let Some((name, failure)) = self.attempts.hear(attempt, news, now) else {
+                    return Task::none();
                 };
+                self.newcomer = None;
                 let asks = |network: &Network| network.is_secured() && network.is_in_range();
-                if self.network(&name).is_some_and(asks) {
+                if failure.is_some_and(|failure| failure.password)
+                    && self.network(&name).is_some_and(asks)
+                {
+                    self.attempts.hand_over(&name);
                     self.ask(name, now);
                 }
-                return refresh;
+                return Task::done(crate::Message::Changed);
             }
             Message::Leave => {
                 self.open.show(None, now);
@@ -294,13 +313,13 @@ impl State {
                 self.open.show(None, now);
                 return crate::run(EDITOR, vec![format!("--edit={id}")]);
             }
-            Message::Point(..) | Message::Joined(..) => {}
+            Message::Point(..) => {}
         }
         Task::none()
     }
 
     fn share(&mut self, name: String) -> Task<crate::Message> {
-        self.code = Some(Code {
+        self.code = Some(Shared {
             name: name.clone(),
             words: None,
         });
@@ -316,20 +335,15 @@ impl State {
             return Task::none();
         };
         self.open.show(None, now);
-        self.joining = Some(name);
-        self.attempts += 1;
-        let attempt = self.attempts;
-        let work = async move {
+        // The adapter gives up on another network for this one
+        self.attempts.replace(|_| true);
+        self.newcomer = (!network.is_known()).then(|| name.clone());
+        let attempt = self.attempts.start(name, now);
+        let news = follow(|steps| async move {
             let bus = Connection::system().await?;
-            wifi::join(&bus, &wifi, &network, secret.as_ref()).await
-        };
-        Task::perform(work, move |joined| {
-            let joined = joined.unwrap_or_else(|why| {
-                eprintln!("Joining a network failed: {why}");
-                false
-            });
-            Message::Joined(attempt, joined).into()
-        })
+            wifi::join(&bus, &wifi, &network, secret.as_ref(), &steps).await
+        });
+        Task::run(news, move |news| Message::News(attempt, news).into())
     }
 
     /// Changes something, and then looks at how things are.
@@ -393,11 +407,13 @@ impl State {
                 rows: vec![note],
             });
         } else {
-            let (known, others): (Vec<_>, Vec<_>) =
-                wifi.networks.iter().partition(|network| network.is_known());
+            let (known, others): (Vec<_>, Vec<_>) = wifi
+                .networks
+                .iter()
+                .partition(|network| self.is_known(network));
             if !known.is_empty() {
                 groups.push(Group {
-                    title: Some("Known networks"),
+                    title: Some("Known networks".into()),
                     rows: self.rows(kit, known, now),
                 });
             }
@@ -405,7 +421,7 @@ impl State {
                 let in_range = wifi.networks.iter().filter(|network| network.is_in_range());
                 let many = in_range.count() >= MANY;
                 groups.push(Group {
-                    title: Some("Visible networks"),
+                    title: Some("Visible networks".into()),
                     rows: self.visible(kit, others, many, now),
                 });
             }
@@ -484,7 +500,8 @@ impl State {
         let open = |panel: fn(String) -> Panel| self.open.at(&panel(name.clone()), now);
         let toggle = |panel: fn(String) -> Panel| Message::Toggle(panel(name.clone())).into();
         let join: crate::Message = Message::Join(name.clone()).into();
-        let joining = self.joining.as_ref() == Some(name);
+        let busy = self.attempts.words(name);
+        let failure = self.attempts.failure(name);
         let status = if network.connected {
             Status::Connected {
                 pointed: self.status_pointed.at(&(), now),
@@ -492,17 +509,25 @@ impl State {
                 leave: Message::PointAtStatus(false).into(),
                 disconnect: Message::Leave.into(),
             }
-        } else if joining {
-            Status::Busy("Connecting…")
+        } else if let Some(words) = busy {
+            Status::Busy(words)
+        } else if failure.is_some() {
+            Status::Failed {
+                retry: join.clone(),
+                shake: self.attempts.shake(name, now),
+            }
         } else {
             Status::Joinable(join.clone())
         };
         let sharing = self.open.current() == Some(&Panel::Code(name.clone()));
-        let more = network.is_known().then(|| More {
-            code: toggle(Panel::Code),
-            code_open: sharing,
-            options: toggle(Panel::Options),
-            options_open: open(Panel::Options).max(open(Panel::Forget)),
+        let code = self.is_known(network).then(|| Code {
+            toggle: toggle(Panel::Code),
+            open: sharing,
+        });
+        // A new network has nothing to choose, but it can have failed
+        let options = (self.is_known(network) || failure.is_some()).then(|| {
+            let shown = open(Panel::Options).max(open(Panel::Forget));
+            (toggle(Panel::Options), shown)
         });
         let mut rows = vec![kit.network(NetworkRow {
             name,
@@ -511,11 +536,13 @@ impl State {
             state: RowState {
                 status,
                 pointed: self.pointed.at(name, now),
-                press: (!network.connected && !joining).then_some(join),
+                press: (!network.connected && busy.is_none()).then_some(join),
                 point: Message::Point(name.clone(), true).into(),
                 leave: Message::Point(name.clone(), false).into(),
+                line: self.attempts.line(name, now),
             },
-            more,
+            code,
+            options,
         })];
         // One can still be on its way out while another opens
         let mut push = |panel: fn(String) -> Panel,
@@ -530,7 +557,7 @@ impl State {
             });
         };
         push(Panel::Code, &|| self.code(kit, name));
-        push(Panel::Options, &|| options(kit, network));
+        push(Panel::Options, &|| options_of(kit, network, failure));
         push(Panel::Forget, &|| forget(kit, name));
         push(Panel::Password, &|| self.password(kit, network));
         rows
@@ -584,7 +611,11 @@ impl State {
     }
 }
 
-fn options<'a>(kit: Colors, network: &Network) -> Element<'a, crate::Message> {
+fn options_of<'a>(
+    kit: Colors,
+    network: &Network,
+    failure: Option<&'a str>,
+) -> Element<'a, crate::Message> {
     let leave = network
         .connected
         .then(|| ("Disconnect", false, Message::Leave.into()));
@@ -593,8 +624,10 @@ fn options<'a>(kit: Colors, network: &Network) -> Element<'a, crate::Message> {
         ("Settings", true, edit)
     });
     let forget = Message::Toggle(Panel::Forget(network.name.clone())).into();
-    let forget = Some(("Forget this network", false, forget));
-    kit.actions([leave, edit, forget].into_iter().flatten())
+    let forget = network
+        .is_known()
+        .then_some(("Forget this network", false, forget));
+    kit.actions(failure, [leave, edit, forget].into_iter().flatten())
 }
 
 fn forget<'a>(kit: Colors, name: &str) -> Element<'a, crate::Message> {

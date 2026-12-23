@@ -10,7 +10,8 @@ It is a prototype with two parts so far, and the system image doesn't include it
 One menu in the top right corner. The top row has the menu symbol, settings, lock and power off.
 Below are a grid of settings (Wi-Fi, Bluetooth, keyboard light, microphone, quiet and dark mode) and
 lines for volume, screen brightness and power mode. A setting that is on has a soft blue tint. The
-Wi-Fi setting shows the name of the network you are connected to.
+Wi-Fi setting shows the name of the network you are connected to. A VPN that is on has a row under the
+grid, with a button that disconnects it.
 
 Click a setting to switch it. Click its arrow, or right-click it, for its choices, which slide in
 under its row. The last choice opens the settings page for it.
@@ -29,13 +30,21 @@ One window with every page in a quiet sidebar. So far it has these pages:
 - Wi-Fi: join, disconnect, forget, and share a network with a QR code
 - Bluetooth: pair, connect, rename and forget devices. Others can see the computer only while this
   page is open.
+- Network: cable and VPN connections. "Add VPN" takes an OpenVPN or WireGuard file, through `nmcli`.
+  OpenVPN also needs `NetworkManager-openvpn`.
 - Accessibility: pointer size, shake to find, mono audio, magnifier options and the on-screen keyboard
 
-The sidebar folds to its icons with the menu symbol, and on its own in a small window. The other
-pages open COSMIC Settings until they are designed. "Add network" and a network's "Settings" open
-`nm-connection-editor`, which is in the image.
+While something connects, a dotted line fills along its row. If it doesn't connect, the row offers to
+try again, and its arrow says why.
 
-Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth` or `accessibility` for a page. Quick
+A password for a VPN is asked for each time, unless it is saved with the VPN, and isn't kept.
+
+The sidebar folds to its icons with the menu symbol, and on its own in a small window. The other
+pages open COSMIC Settings until they are designed. "Add network", "Add profile" and the "Settings" of
+a connection open `nm-connection-editor`, which is in the image.
+
+Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network` or `accessibility`
+for a page. Quick
 settings opens it too, if both programs are in the same folder or on the `PATH`.
 
 ## Code
@@ -52,7 +61,10 @@ Both programs share these files:
 - `src/single.rs`: keeps one copy of a program open
 - `src/config.rs`: COSMIC's settings files
 - `src/sound.rs`: COSMIC's sound service
-- `src/wifi.rs`: Wi-Fi through NetworkManager
+- `src/manager.rs`: NetworkManager, and how it tells whether a connection works
+- `src/wifi.rs`: Wi-Fi
+- `src/network.rs`: cable and VPN
+- `src/attempt.rs`: how far connecting is, and why it failed
 - `src/bluetooth.rs`: Bluetooth through BlueZ, and its questions when a device pairs
 - `src/system.rs`: UPower and COSMIC's settings service, over D-Bus
 

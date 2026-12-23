@@ -15,10 +15,11 @@ use bluecosm_shell::{
     config::{DARK_MODE, DO_NOT_DISTURB, Setting},
     kit::{self, Colors, Corner, End, Icon, SymbolEvents, colors},
     motion::Motion,
+    network::ActiveVpn,
     single,
     sound::{self, Direction, Sound},
     symbol::Symbol,
-    system::{self, Change, System},
+    system::{self, Change, Details, System},
     wifi::Wifi,
 };
 
@@ -55,6 +56,8 @@ struct Menu {
     /// The moment that movements are drawn for
     now: Instant,
     system: System,
+    /// The rows of VPNs, which slide in and out
+    vpns: Vec<(ActiveVpn, Motion)>,
     /// Counts changes, so that an answer from before the last one can't undo it on screen
     changes: u64,
 }
@@ -159,6 +162,7 @@ impl Menu {
             options: false,
             now: Instant::now(),
             system: System::default(),
+            vpns: Vec::new(),
             changes: 0,
         };
         let read = menu.read_system(true);
@@ -169,7 +173,11 @@ impl Menu {
     fn read_system(&self, with_networks: bool) -> Task<Message> {
         let changes = self.changes;
         let with_networks = with_networks || self.open == Some(List::Wifi);
-        Task::perform(system::read(None, with_networks), move |system| {
+        let details = Details {
+            networks: with_networks,
+            ..Details::default()
+        };
+        Task::perform(system::read(details), move |system| {
             Message::System(changes, system)
         })
     }
@@ -227,10 +235,12 @@ impl Menu {
                     new.networks = old.networks;
                 }
                 self.system = system;
+                self.show_vpns();
             }
             Message::Change(change) => {
                 self.changes += 1;
                 self.system.expect(&change);
+                self.show_vpns();
                 return Task::perform(system::change(change), |()| Message::Changed);
             }
             Message::Changed => {
@@ -256,6 +266,24 @@ impl Menu {
         Task::none()
     }
 
+    /// Lets rows for new VPNs slide in, and those of others out.
+    fn show_vpns(&mut self) {
+        self.now = Instant::now();
+        let on = &self.system.vpns;
+        self.vpns
+            .retain(|(vpn, shown)| on.contains(vpn) || shown.is_moving(self.now));
+        for (vpn, shown) in &mut self.vpns {
+            shown.go(if on.contains(vpn) { 1.0 } else { 0.0 }, self.now);
+        }
+        for vpn in on {
+            if self.vpns.iter().all(|(known, _)| known != vpn) {
+                let mut shown = Motion::new(0.0, 240);
+                shown.go(1.0, self.now);
+                self.vpns.push((vpn.clone(), shown));
+            }
+        }
+    }
+
     fn edit(&mut self, on: bool) {
         self.now = Instant::now();
         self.symbol.edit(on, self.now);
@@ -266,7 +294,10 @@ impl Menu {
 
     fn is_moving(&self) -> bool {
         // Asks about the moment on screen, so the end of a movement gets drawn too
-        self.symbol.is_moving(self.now) || (self.open.is_some() && self.slide.is_moving(self.now))
+        let mut vpns = self.vpns.iter();
+        self.symbol.is_moving(self.now)
+            || vpns.any(|(_, shown)| shown.is_moving(self.now))
+            || (self.open.is_some() && self.slide.is_moving(self.now))
     }
 
     /// How far this list is open. None if it is closed.
@@ -284,6 +315,16 @@ impl Menu {
         if !shown.is_empty() {
             let cells = shown.into_iter().map(|cell| self.cell(kit, cell));
             groups.push(kit.grid(cells.collect()));
+        }
+        // They belong to the grid, so there is no line between them
+        let vpns = self.vpns.iter().map(|(vpn, shown)| {
+            let off = Message::Change(Change::VpnOff(vpn.active.clone()));
+            kit.vpn(&vpn.name, off, shown.at(self.now))
+        });
+        if let Some(grid) = groups.pop() {
+            groups.push(column![grid].extend(vpns).into());
+        } else if !self.vpns.is_empty() {
+            groups.push(column(vpns).into());
         }
         if self.editing && !hidden.is_empty() {
             let spare = hidden.into_iter().map(|cell| {

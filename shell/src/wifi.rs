@@ -8,23 +8,19 @@ use std::{
 };
 
 use futures::future::join_all;
-use zbus::{Connection, OwnedObjectPath, OwnedVariant, Proxy, Variant};
+use zbus::{Connection, OwnedObjectPath, Proxy, Variant};
 
-const NETWORK: &str = "org.freedesktop.NetworkManager";
-const NETWORK_PATH: &str = "/org/freedesktop/NetworkManager";
-const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
+use crate::{
+    attempt::{Failure, Steps},
+    manager::{
+        ACTIVE, CONNECTED, Changes, DEVICE, NETWORK, Over, SAVED, Settings, delete, manager,
+        saved_connections, words,
+    },
+};
+
 const DEVICE_WIFI: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const ACCESS_POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
-const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
-const SAVED: &str = "org.freedesktop.NetworkManager.Settings.Connection";
-
 const WIFI_DEVICE: u32 = 2;
-/// States of an active connection
-const CONNECTED: u32 = 2;
-const DISCONNECTING: u32 = 3;
-/// The state of a device that waits for a password
-const NEEDS_PASSWORD: u32 = 60;
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wifi {
     pub on: bool,
@@ -121,10 +117,6 @@ impl std::fmt::Debug for Secret {
     }
 }
 
-async fn manager(bus: &Connection) -> zbus::Result<Proxy<'static>> {
-    Proxy::new(bus, NETWORK, NETWORK_PATH, NETWORK).await
-}
-
 pub async fn switch(bus: &Connection, on: bool) -> zbus::Result<()> {
     let network = manager(bus).await?;
     Ok(network.set_property("WirelessEnabled", on).await?)
@@ -141,35 +133,48 @@ pub async fn join(
     wifi: &Wifi,
     network: &Network,
     secret: Option<&Secret>,
-) -> zbus::Result<bool> {
+    steps: &Steps,
+) -> Result<(), Failure> {
     let manager = manager(bus).await?;
-    let nowhere = OwnedObjectPath::try_from("/")?;
+    let changes = Changes::listen(bus).await?;
+    let over = Over::Device(&wifi.device);
+    let nowhere = OwnedObjectPath::default();
     let point = network.access_point.as_ref().unwrap_or(&nowhere);
     if let (Some(saved), None) = (network.saved.first(), secret) {
         let active: OwnedObjectPath = manager
             .call("ActivateConnection", &(&saved.path, &wifi.device, point))
             .await?;
-        return Ok(is_joined(bus, &wifi.device, &active).await);
+        let joined = changes.follow(bus, &active, over, steps).await;
+        return joined.map_err(|failure| about(network, failure));
     }
     // NetworkManager fills in the rest from the access point
     let settings = secret_settings(network.security, secret);
     let (new, active): (OwnedObjectPath, OwnedObjectPath) = manager
         .call("AddAndActivateConnection", &(settings, &wifi.device, point))
         .await?;
-    let joined = is_joined(bus, &wifi.device, &active).await;
+    let joined = changes.follow(bus, &active, over, steps).await;
     // Keep only what works: the new password, or else what was saved before
-    if joined {
+    if joined.is_ok() {
         forget(bus, network).await?;
-    } else {
-        delete(bus, &new).await?;
+    } else if let Err(why) = delete(bus, &new).await {
+        eprintln!("A network that can't be joined is still saved: {why}");
     }
-    Ok(joined)
+    joined.map_err(|failure| about(network, failure))
 }
 
-type Settings<'a> = HashMap<&'a str, HashMap<&'a str, Variant<'a>>>;
+/// An open network has no password that could be wrong.
+fn about(network: &Network, failure: Failure) -> Failure {
+    if failure.password && !network.is_secured() {
+        Failure::new("The network did not answer. It may be too far away.")
+    } else {
+        failure
+    }
+}
 
-fn secret_settings(security: Security, secret: Option<&Secret>) -> Settings<'_> {
-    let mut settings = Settings::new();
+type NewSettings<'a> = HashMap<&'a str, HashMap<&'a str, Variant<'a>>>;
+
+fn secret_settings(security: Security, secret: Option<&Secret>) -> NewSettings<'_> {
+    let mut settings = NewSettings::new();
     let Some(secret) = secret else {
         return settings;
     };
@@ -195,49 +200,6 @@ fn secret_settings(security: Security, secret: Option<&Secret>) -> Settings<'_> 
     settings
 }
 
-/// Waits for a connection to work or fail.
-async fn is_joined(bus: &Connection, device: &OwnedObjectPath, active: &OwnedObjectPath) -> bool {
-    const PAUSE: Duration = Duration::from_millis(250);
-    const LONGEST: Duration = Duration::from_secs(45);
-    /// It asks for the saved password for a moment each time. Longer means that it was wrong.
-    const PATIENCE: Duration = Duration::from_secs(4);
-
-    let start = Instant::now();
-    let mut waiting_since = None;
-    while start.elapsed() < LONGEST {
-        match number(bus, active, ACTIVE, "State").await {
-            Ok(CONNECTED) => return true,
-            Ok(state) if state < DISCONNECTING => {}
-            // It is gone once it has failed
-            _ => return false,
-        }
-        if number(bus, device, DEVICE, "State").await == Ok(NEEDS_PASSWORD) {
-            if waiting_since.get_or_insert_with(Instant::now).elapsed() > PATIENCE {
-                break;
-            }
-        } else {
-            waiting_since = None;
-        }
-        tokio::time::sleep(PAUSE).await;
-    }
-    if let Ok(manager) = manager(bus).await {
-        let _ = manager
-            .call_method("DeactivateConnection", &(active,))
-            .await;
-    }
-    false
-}
-
-async fn number(
-    bus: &Connection,
-    path: &OwnedObjectPath,
-    interface: &str,
-    name: &str,
-) -> zbus::Result<u32> {
-    let proxy = Proxy::new(bus, NETWORK, path, interface).await?;
-    proxy.get_property(name).await
-}
-
 pub async fn leave(bus: &Connection, wifi: &Wifi) -> zbus::Result<()> {
     let device = Proxy::new(bus, NETWORK, &wifi.device, DEVICE).await?;
     device.call_method("Disconnect", &()).await?;
@@ -252,16 +214,9 @@ pub async fn forget(bus: &Connection, network: &Network) -> zbus::Result<()> {
     Ok(())
 }
 
-async fn delete(bus: &Connection, connection: &OwnedObjectPath) -> zbus::Result<()> {
-    let connection = Proxy::new(bus, NETWORK, connection, SAVED).await?;
-    connection.call_method("Delete", &()).await?;
-    Ok(())
-}
-
 /// The saved password of a network, and the identity that goes with it. None if it has none, or
 /// if another program keeps it.
 pub async fn secret(bus: &Connection, network: &Network) -> Option<Secret> {
-    type Settings = HashMap<String, HashMap<String, OwnedVariant>>;
     let saved = network.saved.first()?;
     let (setting, key) = match network.security {
         Security::Open => return None,
@@ -385,10 +340,6 @@ async fn read_networks(
     look_around(&wifi).await;
 
     let access_points: Vec<OwnedObjectPath> = wifi.get_property("AccessPoints").await?;
-    let path = "/org/freedesktop/NetworkManager/Settings";
-    let interface = "org.freedesktop.NetworkManager.Settings";
-    let settings = Proxy::new(bus, NETWORK, path, interface).await?;
-    let connections: Vec<OwnedObjectPath> = settings.call("ListConnections", &()).await?;
 
     let (points, saved) = futures::join!(
         join_all(
@@ -396,16 +347,14 @@ async fn read_networks(
                 .into_iter()
                 .map(|path| read_access_point(bus, path))
         ),
-        join_all(
-            connections
-                .into_iter()
-                .map(|path| read_saved(bus, path, adapter))
-        ),
+        saved_connections(bus),
     );
-    let points = points.into_iter().flatten().collect();
+    let saved = saved?.into_iter();
     Ok(combine(
-        points,
-        saved.into_iter().flatten().collect(),
+        points.into_iter().flatten().collect(),
+        saved
+            .filter_map(|(path, settings)| saved_network(path, settings, adapter))
+            .collect(),
         connected,
     ))
 }
@@ -427,18 +376,12 @@ async fn look_around(wifi: &Proxy<'_>) {
 }
 
 /// A saved connection for this adapter, with the name of its network
-async fn read_saved(
-    bus: &Connection,
+fn saved_network(
     path: OwnedObjectPath,
+    mut settings: Settings,
     adapter: &str,
 ) -> Option<(String, Saved)> {
-    type Settings = HashMap<String, HashMap<String, OwnedVariant>>;
-    let connection = Proxy::new(bus, NETWORK, path.clone(), SAVED).await.ok()?;
-    let mut settings: Settings = connection.call("GetSettings", &()).await.ok()?;
-    let words = |setting: &str, key: &str| {
-        let value = settings.get(setting)?.get(key)?;
-        <&str>::try_from(value).ok().map(str::to_owned)
-    };
+    let words = |setting: &str, key: &str| words(&settings, setting, key);
     // This computer's own hotspot is not a network to join
     if words("802-11-wireless", "mode").is_some_and(|mode| mode != "infrastructure")
         || words("connection", "interface-name").is_some_and(|name| name != adapter)

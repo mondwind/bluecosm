@@ -17,7 +17,7 @@ use futures::{
 use tokio::{process::Command, time::sleep};
 use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Proxy};
 
-use crate::kit::Icon;
+use crate::{attempt::Failure, kit::Icon};
 
 const BLUEZ: &str = "org.bluez";
 const ADAPTER: &str = "org.bluez.Adapter1";
@@ -265,6 +265,31 @@ pub async fn connect(bus: &Connection, device: &OwnedObjectPath) -> zbus::Result
         .boxed()
     })
     .await
+}
+
+/// Says in words why a device didn't connect.
+pub fn failure(why: &zbus::Error) -> Failure {
+    const SILENT: &str = "The device didn’t answer. Check that it is on and nearby.";
+    let zbus::Error::MethodError(name, details, _) = why else {
+        return Failure::new(SILENT);
+    };
+    let name = name.as_str().rsplit('.').next().unwrap_or_default();
+    let details = details.as_deref().unwrap_or_default();
+    Failure::new(match name {
+        "AuthenticationFailed" => "Pairing failed. The code may have been wrong.",
+        "AuthenticationRejected" => "The device refused to pair.",
+        "AuthenticationCanceled" => "Pairing was cancelled.",
+        "AuthenticationTimeout" => "Nobody confirmed the pairing in time.",
+        "NotReady" => "Bluetooth isn’t ready yet. Try again in a moment.",
+        // Such as "br-connection-profile-unavailable", or "Protocol not available"
+        _ if details.contains("profile-unavailable") || details.contains("not available") => {
+            "This computer can’t use this kind of device."
+        }
+        _ if details.contains("key-missing") => {
+            "The device has forgotten this computer. Forget it here too, then pair again."
+        }
+        _ => SILENT,
+    })
 }
 
 /// Asks `BlueZ` itself, since what a proxy remembers can be old.

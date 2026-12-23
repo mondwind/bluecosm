@@ -1,6 +1,8 @@
 //! The parts that pages of the settings window are made of. Everything lines up at the same
 //! place, whether a row has a check mark in front of it or not.
 
+use std::borrow::Cow;
+
 use iced::{
     Alignment, Background, Border, Color, Element, Font, Length, Theme, border, font,
     widget::{
@@ -9,6 +11,8 @@ use iced::{
 };
 
 use crate::{
+    attempt::Line,
+    dots::Progress,
     kit::{CHECK, Colors, FONT, Icon, RADIUS, fit, width},
     motion::Slide,
     reveal::{OPENING, PAGE},
@@ -35,7 +39,7 @@ const STRONG: Font = Font {
 
 /// Rows that belong together, with a title if they need one
 pub struct Group<'a, M> {
-    pub title: Option<&'a str>,
+    pub title: Option<Cow<'a, str>>,
     pub rows: Vec<Element<'a, M>>,
 }
 
@@ -55,8 +59,10 @@ pub struct NetworkRow<'a, M> {
     pub secured: bool,
     pub arcs: usize,
     pub state: RowState<M>,
-    /// Only for networks that this computer knows
-    pub more: Option<More<M>>,
+    /// Shows the code to share it. Only for networks that this computer knows.
+    pub code: Option<Code<M>>,
+    /// Opens what you can do with it, and how far that is open
+    pub options: Option<(M, f32)>,
 }
 
 /// A Bluetooth device, as a page shows it
@@ -65,8 +71,26 @@ pub struct DeviceRow<'a, M> {
     pub note: Option<String>,
     pub icon: Icon,
     pub state: RowState<M>,
-    /// Opens what you can do with it, and how far that is open. Only for known devices.
+    /// Opens what you can do with it, and how far that is open
     pub options: Option<(M, f32)>,
+}
+
+/// A connection over cable or VPN, as a page shows it
+pub struct ConnectionRow<'a, M> {
+    pub name: &'a str,
+    pub icon: Icon,
+    pub address: Option<Address<'a, M>>,
+    pub state: RowState<M>,
+    /// Opens what you can do with it, and how far that is open
+    pub options: (M, f32),
+}
+
+/// An address that a click copies
+pub struct Address<'a, M> {
+    pub words: &'a str,
+    /// How far the word that it is copied has come up, while that shows
+    pub copied: Option<f32>,
+    pub copy: M,
 }
 
 /// What a row for something to connect to has in common with others. The numbers say how much
@@ -78,6 +102,8 @@ pub struct RowState<M> {
     pub press: Option<M>,
     pub point: M,
     pub leave: M,
+    /// The dotted line along the bottom while it connects
+    pub line: Option<Line>,
 }
 
 pub enum Status<M> {
@@ -88,16 +114,20 @@ pub enum Status<M> {
         leave: M,
         disconnect: M,
     },
-    /// Something is under way, such as “Connecting…”
+    /// Something is under way, such as “Connecting…”, or in the way
     Busy(&'static str),
+    /// It didn't connect. Under the pointer it offers to try again.
+    Failed {
+        retry: M,
+        /// How far the word is to the side while it shakes
+        shake: f32,
+    },
     Joinable(M),
 }
 
-pub struct More<M> {
-    pub code: M,
-    pub code_open: bool,
-    pub options: M,
-    pub options_open: f32,
+pub struct Code<M> {
+    pub toggle: M,
+    pub open: bool,
 }
 
 impl<M> RowState<M> {
@@ -676,6 +706,16 @@ impl Colors {
         text(words).size(TEXT).font(STRONG).color(self.text).into()
     }
 
+    /// Something that went wrong, in what is open under a row
+    pub fn complaint<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
+        text(words)
+            .size(MEDIUM)
+            .font(FONT)
+            .line_height(1.5)
+            .color(self.danger)
+            .into()
+    }
+
     /// An explanation, which may take several lines
     pub fn explain<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
         text(words)
@@ -702,9 +742,10 @@ impl Colors {
             .into()
     }
 
-    /// The short list of what you can do with a row, under it
+    /// The short list of what you can do with a row, under it. `why` says why it didn't connect.
     pub fn actions<'a, M: Clone + 'a>(
         self,
+        why: Option<&'a str>,
         actions: impl IntoIterator<Item = (&'a str, bool, M)>,
     ) -> Element<'a, M> {
         let rows = actions.into_iter().map(|(words, elsewhere, message)| {
@@ -720,7 +761,10 @@ impl Colors {
                 .into()
         });
         // The words line up with those above, so the highlight starts before them
-        container(column(rows))
+        let why = why.map(|why| {
+            container(self.explain(why)).padding(iced::padding::top(2).bottom(4).left(EDGE))
+        });
+        container(column![].push(why).extend(rows))
             .padding(iced::padding::bottom(6).left(START - EDGE))
             .into()
     }
@@ -748,29 +792,29 @@ impl Colors {
         )
         .spacing(10)
         .align_y(Alignment::Center);
-        let end: Element<'a, M> = match network.more {
-            Some(more) => {
-                let shows = if state.is_connected() || more.code_open {
+        let code: Element<'a, M> = match network.code {
+            Some(code) => {
+                let shows = if state.is_connected() || code.open {
                     1.0
                 } else {
                     state.pointed
                 };
-                let color = if more.code_open {
+                let color = if code.open {
                     self.accent
                 } else {
                     between(behind, self.quiet, shows)
                 };
-                let code: Element<'a, M> = if shows > 0.0 {
+                if shows > 0.0 {
                     let icon = self.sized(Icon::Code, color, 15.0);
-                    self.small_button(icon, 30.0, false, more.code)
+                    self.small_button(icon, 30.0, false, code.toggle)
                 } else {
                     space().width(30).into()
-                };
-                row![code, self.options_button(more.options, more.options_open)].into()
+                }
             }
-            None => space().width(58).into(),
+            None => space().width(30).into(),
         };
-        self.connectable(state, content, 42.0, end)
+        let end = row![code, self.options_button(network.options)];
+        self.connectable(state, content, 42.0, end.into())
     }
 
     pub fn device<'a, M: Clone + 'a>(self, device: DeviceRow<'a, M>) -> Element<'a, M> {
@@ -782,11 +826,68 @@ impl Colors {
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-        let end = match device.options {
-            Some((message, open)) => self.options_button(message, open),
-            None => space().width(28).into(),
-        };
+        let end = self.options_button(device.options);
         self.connectable(device.state, content, ROW, end)
+    }
+
+    pub fn connection<'a, M: Clone + 'a>(self, connection: ConnectionRow<'a, M>) -> Element<'a, M> {
+        let state = connection.state;
+        let ink = if connection.icon == Icon::Unplugged {
+            self.quiet
+        } else {
+            self.ink(&state)
+        };
+        let height = if connection.address.is_some() {
+            50.0
+        } else {
+            42.0
+        };
+        let address = connection
+            .address
+            .map(|address| self.address(address, state.pointed, self.behind(&state)));
+        let name = self.words(fit(connection.name, TEXT, 250.0), TEXT, self.text);
+        let content = row![
+            self.sized(connection.icon, ink, 16.0),
+            column![name].push(address)
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        let end = self.options_button(Some(connection.options));
+        self.connectable(state, content, height, end)
+    }
+
+    /// An address under a name. Under the pointer it shows that a click copies it.
+    fn address<'a, M: Clone + 'a>(
+        self,
+        address: Address<'a, M>,
+        pointed: f32,
+        behind: Color,
+    ) -> Element<'a, M> {
+        const HEIGHT: f32 = 18.0;
+        let (words, icon, ink, up) = match address.copied {
+            Some(shown) => {
+                let ink = between(behind, self.accent, shown);
+                ("Copied", self.sized(Icon::Check, ink, 12.0), ink, shown)
+            }
+            None => {
+                let ink = between(self.quiet, self.text, pointed);
+                let icon = self.sized(Icon::Copy, between(behind, self.quiet, pointed), 12.0);
+                (address.words, icon, ink, 1.0)
+            }
+        };
+        let content = row![self.words(words, SMALL, ink), icon]
+            .spacing(5)
+            .align_y(Alignment::Center);
+        // The word comes up from a little below
+        let content = container(content)
+            .height(HEIGHT)
+            .align_y(Alignment::Center)
+            .padding(iced::padding::top(6.0 * (1.0 - up)));
+        button(content)
+            .on_press(address.copy)
+            .padding(0)
+            .style(|_: &Theme, _| button::Style::default())
+            .into()
     }
 
     /// The background of a row, for colours that fade into it
@@ -807,7 +908,10 @@ impl Colors {
     }
 
     /// The arrow that opens the list of what you can do
-    fn options_button<'a, M: Clone + 'a>(self, message: M, open: f32) -> Element<'a, M> {
+    fn options_button<'a, M: Clone + 'a>(self, options: Option<(M, f32)>) -> Element<'a, M> {
+        let Some((message, open)) = options else {
+            return space().width(28).into();
+        };
         let arrow = self.arrow(Icon::ChevronDown, 14.0, open * std::f32::consts::PI);
         self.small_button(arrow, 28.0, open > 0.0, message)
     }
@@ -861,6 +965,28 @@ impl Colors {
                     .padding([0, 8])
                     .into(),
             ),
+            Status::Failed { retry, shake } => {
+                let room = width("Didn’t connect", MEDIUM).max(width("Try again", MEDIUM));
+                let word = |words, color, shake: f32| {
+                    container(self.words(words, MEDIUM, color))
+                        .align_right(room + 16.0)
+                        .center_y(28)
+                        .padding(iced::padding::left(8.0 + shake).right(8.0 - shake))
+                };
+                let words = stack![
+                    word(
+                        "Didn’t connect",
+                        self.danger.scale_alpha(1.0 - state.pointed),
+                        shake
+                    ),
+                    word("Try again", self.accent.scale_alpha(state.pointed), 0.0),
+                ];
+                let press = button(words)
+                    .on_press(retry)
+                    .padding(0)
+                    .style(|_: &Theme, _| button::Style::default());
+                Some(press.into())
+            }
             Status::Joinable(join) if state.pointed > 0.0 => {
                 let color = between(behind, self.accent, state.pointed);
                 let press = button(container(self.words("Connect", MEDIUM, color)).center_y(28))
@@ -876,6 +1002,25 @@ impl Colors {
             .push(end)
             .align_y(Alignment::Center)
             .padding(iced::padding::right(6));
+        let line: Element<'a, M> = match state.line {
+            Some(line) => Progress {
+                line,
+                full: if line.failed {
+                    self.danger
+                } else {
+                    self.accent
+                },
+                empty: self.dots,
+            }
+            .into(),
+            None => space().into(),
+        };
+        // It lies over the row, along the words, and takes no room
+        let line = container(line)
+            .width(Length::Fill)
+            .align_bottom(Length::Fill)
+            .padding(iced::padding::bottom(1).left(START + 26.0).right(44));
+        let content = stack![content, line];
         mouse_area(container(content).style(move |_: &Theme| filled(background, RADIUS)))
             .on_enter(state.point)
             .on_exit(state.leave)
@@ -995,14 +1140,14 @@ impl<'a, M: Clone + 'a> Field<'a, M> {
             .secure(!visible)
             .padding(iced::padding::vertical(9).left(10).right(40));
         let eye = self.kit.round_button(icon, 28.0, Tint::Quiet, look);
-        stack![
+        let field = stack![
             input,
             container(eye)
                 .align_right(Length::Fill)
                 .center_y(Length::Fill)
                 .padding(iced::padding::right(4))
-        ]
-        .into()
+        ];
+        Slide::new(field, 1.0, Color::TRANSPARENT).into()
     }
 }
 
