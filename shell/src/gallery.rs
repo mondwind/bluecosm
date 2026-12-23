@@ -508,17 +508,12 @@ impl Colors {
         on_change: impl Fn(u32) -> M + 'a,
     ) -> Element<'a, M> {
         let line = Dots::new(value, most, self.accent, self.dots, self.text, on_change).on_page();
-        row![
-            container(self.words(name, TEXT, self.text)).width(112),
+        let line = row![
             self.words("less", 11.5, self.quiet),
             line,
             self.words("more", 11.5, self.quiet),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center)
-        .height(40)
-        .padding(iced::padding::left(START).right(EDGE))
-        .into()
+        ];
+        self.line_row(None, (name, 112.0), line, 40.0)
     }
 
     /// The day as a line, solid while it is light. Moving along it looks ahead to another time.

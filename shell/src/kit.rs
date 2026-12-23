@@ -73,6 +73,8 @@ pub struct Colors {
     /// The height of rows, in the sidebar and on pages
     pub(crate) side_row: f32,
     pub(crate) row: f32,
+    /// Whether there is so little room that lines go under their names
+    pub(crate) is_narrow: bool,
 }
 
 const LIGHT: Colors = Colors {
@@ -97,6 +99,7 @@ const LIGHT: Colors = Colors {
     round: 16.0,
     side_row: 31.0,
     row: 44.0,
+    is_narrow: false,
 };
 
 const DARK: Colors = Colors {
@@ -245,6 +248,11 @@ impl Colors {
             danger_tint: mix(self.danger_tint, other.danger_tint),
             ..other
         }
+    }
+
+    /// The same for a page that has very little room
+    pub fn narrow(self, is_narrow: bool) -> Self {
+        Self { is_narrow, ..self }
     }
 
     /// Whether what is behind a window shows through. It needs to be blurred then.

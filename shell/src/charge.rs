@@ -270,8 +270,13 @@ impl Colors {
             Some((index, None)) => (format!("{}: not known", ago(index)), self.text),
             None => ("Green while charging".to_owned(), self.quiet),
         };
+        let first = if self.is_narrow {
+            "12 h ago"
+        } else {
+            "12 hours ago"
+        };
         let words = row![
-            container(self.words("12 hours ago", 11.5, self.quiet)).width(Length::Fill),
+            container(self.words(first, 11.5, self.quiet)).width(Length::Fill),
             self.words(words, 11.5, tint),
             container(self.words("Now", 11.5, self.quiet)).align_right(Length::Fill),
         ];
@@ -306,9 +311,9 @@ impl Colors {
             dot,
             self.words(status, TEXT, self.text),
             container(self.words(advice, MEDIUM, self.quiet)).width(Length::Fill),
-            self.words("Capacity", MEDIUM, self.quiet),
-            percent
         ]
+        .push((!self.is_narrow).then(|| self.words("Capacity", MEDIUM, self.quiet)))
+        .push(percent)
         .spacing(8)
         .align_y(Alignment::Center);
         let line = Cells {
@@ -325,9 +330,12 @@ impl Colors {
             let count = u64::try_from(cycles).unwrap_or(0);
             self.words(some(count, "charge cycle"), SMALL, self.quiet)
         });
-        let more = row![container(self.words(holds, SMALL, self.quiet)).width(Length::Fill)]
-            .push(cycles)
-            .spacing(12);
+        let holds = container(self.words(holds, SMALL, self.quiet)).width(Length::Fill);
+        let more: Element<'a, M> = if self.is_narrow {
+            column![holds].push(cycles).spacing(4).into()
+        } else {
+            row![holds].push(cycles).spacing(12).into()
+        };
         container(column![top, line, more].spacing(8))
             .padding(iced::padding::top(2).right(EDGE).bottom(8).left(START))
             .into()
@@ -360,7 +368,7 @@ impl Colors {
             container(name).width(Length::Fill),
         ]
         .push(left)
-        .push(container(line).width(96))
+        .push((!self.is_narrow).then(|| container(line).width(96)))
         .push(
             container(self.words(format!("{:.0}%", gadget.percent), MEDIUM, self.text))
                 .align_right(40),
@@ -378,9 +386,12 @@ impl Colors {
         };
         let on = mode.on;
         let ink = if on { self.accent } else { self.quiet };
-        let left = mode
-            .left
-            .map(|left| self.words(about(left), MEDIUM, self.quiet));
+        let (note, left) = match (mode.why, mode.left) {
+            (Some(why), left) => (why.to_owned(), left),
+            (None, Some(left)) if self.is_narrow => (about(left), None),
+            (None, left) => (note.to_owned(), left),
+        };
+        let left = left.map(|left| self.words(about(left), MEDIUM, self.quiet));
         let check: Element<'a, M> = if on {
             self.sized(Icon::Check, self.accent, CHECK)
         } else {
@@ -388,7 +399,7 @@ impl Colors {
         };
         let words = column![
             self.words(mode.mode.name(), TEXT, self.text),
-            self.several(mode.why.unwrap_or(note), SMALL, self.quiet)
+            self.several(note, SMALL, self.quiet)
         ]
         .spacing(2)
         .width(Length::Fill);
@@ -490,15 +501,7 @@ impl Colors {
     ) -> Element<'a, M> {
         let line =
             crate::dots::Dots::new(value, most, self.accent, self.dots, self.text, on_change);
-        row![
-            container(self.words(name, TEXT, self.text)).width(176),
-            line.on_page()
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center)
-        .height(40)
-        .padding(iced::padding::left(START).right(EDGE))
-        .into()
+        self.line_row(None, (name, 176.0), row![line.on_page()], 40.0)
     }
 }
 

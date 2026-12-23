@@ -86,6 +86,8 @@ impl Colors {
             let fill = between(self.off, self.tint, tint);
             let size = match words.chars().count() {
                 _ if is_letter => SMALL,
+                0..=5 if self.is_narrow => 8.5,
+                _ if self.is_narrow => 6.5,
                 0..=5 => 10.5,
                 _ => 8.0,
             };
@@ -333,20 +335,30 @@ impl Colors {
         let about = about.map(|words| {
             container(self.explain(words)).padding(iced::padding::horizontal(EDGE).top(2).bottom(6))
         });
-        let rows = choices.into_iter().map(|(name, on, message)| {
-            let check: Element<'a, M> = if on {
-                self.sized(Icon::Check, self.accent, 15.0)
-            } else {
-                space().width(15).into()
-            };
-            let content = row![check, self.words(name, 13.0, self.text)]
-                .spacing(10)
-                .align_y(Alignment::Center);
-            self.small_row(content, None, Some(message))
-        });
+        let rows = choices
+            .into_iter()
+            .map(|(name, on, message)| self.pick_under(name, on, message));
         container(column![].push(about).extend(rows))
             .padding(iced::padding::bottom(6).left(START - EDGE))
             .into()
+    }
+
+    /// One of the choices that open under a row
+    pub fn pick_under<'a, M: Clone + 'a>(
+        self,
+        name: impl text::IntoFragment<'a>,
+        on: bool,
+        message: M,
+    ) -> Element<'a, M> {
+        let check: Element<'a, M> = if on {
+            self.sized(Icon::Check, self.accent, 15.0)
+        } else {
+            space().width(15).into()
+        };
+        let content = row![check, self.words(name, 13.0, self.text)]
+            .spacing(10)
+            .align_y(Alignment::Center);
+        self.small_row(content, None, Some(message))
     }
 
     /// A line with words at both ends, and a mark at the usual place
@@ -369,17 +381,12 @@ impl Colors {
         let line = Dots::new(step(value), most, self.accent, self.dots, self.text, change)
             .on_page()
             .marked(step(range.usual), self.accent);
-        row![
-            container(self.words(name, TEXT, self.text)).width(112),
+        let line = row![
             container(self.words(low, 11.5, self.quiet)).width(30),
             line,
             container(self.words(high, 11.5, self.quiet)).align_right(30)
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center)
-        .height(40)
-        .padding(iced::padding::left(START).right(EDGE))
-        .into()
+        ];
+        self.line_row(None, (name, 112.0), line, 40.0)
     }
 
     /// A key to hold with the pointer. `held` is for how many milliseconds it has been.

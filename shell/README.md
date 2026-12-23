@@ -46,6 +46,8 @@ One window with every page in a quiet sidebar. So far it has these pages:
   works while the page is open.
 - Keyboard: input sources, keys with another job, shortcuts, and how held keys repeat. While you type a
   shortcut, it doesn't do anything. The list of layouts comes from `xkeyboard-config`.
+- Mouse, touchpad & tablet: speed, buttons, scrolling and taps, each with a drawing of what it does, and
+  the screen a drawing tablet uses. The shape of a tablet comes from `libwacom`'s files.
 - Accessibility: pointer size, shake to find, mono audio, magnifier options and the on-screen keyboard
 
 While something connects, a dashed line fills along its row. If it doesn't connect, the row offers to
@@ -56,12 +58,15 @@ Bluecosm's instead.
 
 A password for a VPN is asked for each time, unless it is saved with the VPN, and isn't kept.
 
-The sidebar folds to its icons with the menu symbol, and on its own in a small window. The other
+A page grows with the window, and has two columns once there is room. The window can be as small as 400 by
+300. The sidebar folds to its icons with the menu symbol, and on its own in a small window. There it opens
+over the page. The other
 pages open COSMIC Settings until they are designed. "Add network", "Add profile" and the "Settings" of
 a connection open `nm-connection-editor`, which is in the image.
 
 Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network`, `appearance`, `wallpaper`,
-`sound`, `power`, `keyboard` or `accessibility` for a page. Quick settings opens it too, if both programs are in the same folder or on the `PATH`.
+`sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet` or `accessibility` for a page. Quick settings
+opens it too, if both programs are in the same folder or on the `PATH`.
 
 ## Code
 
@@ -69,6 +74,7 @@ Both programs share these files:
 
 - `src/kit.rs`: the design kit. Every colour and size is here, and the controls of the menu.
 - `src/page.rs`: the controls of settings pages
+- `src/columns.rs`: puts the groups of a page in one column or two
 - `src/gallery.rs`: the controls for choosing how something looks, such as pictures and colours
 - `src/drawing.rs`: small pictures made of rounded shapes
 - `src/switch.rs`: the switch
@@ -89,6 +95,9 @@ Both programs share these files:
 - `src/keyboard.rs`, `src/shortcuts.rs`: what keys type, and what they do
 - `src/seat.rs`: the layout in use, and shortcuts that wait while you type them
 - `src/keys.rs`: the controls of the Keyboard page
+- `src/pointing.rs`: mice, touchpads and tablets, and COSMIC's settings for them
+- `src/hands.rs`: the drawings of the mouse, touchpad and tablet page
+- `src/paper.rs`, `src/pen.rs`: the place to try a pen, and how hard it presses
 - `src/mixer.rs`: the controls of the Sound page
 - `src/listen.rs`: how loud a microphone hears, and the sound that tests an output, through `pw-cat`
 - `src/apps.rs`: the icons of apps

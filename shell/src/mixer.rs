@@ -82,15 +82,11 @@ pub struct Balance<'a, M> {
 impl Colors {
     pub fn volume<'a, M: Clone + 'a>(self, volume: Volume<'a, M>) -> Element<'a, M> {
         let point = volume.point.clone();
-        let name = container(self.words(volume.name, TEXT, self.text)).width(NAME);
-        let start = row![self.mute(&volume), name].spacing(START - MUTE - 5.0);
-        let content = row![start.align_y(Alignment::Center)]
-            .extend(self.volume_line(volume))
-            .spacing(GAP)
-            .align_y(Alignment::Center);
-        let content = container(content)
-            .center_y(self.row)
-            .padding(iced::padding::left(5).right(EDGE));
+        let before = START - 5.0;
+        let mute = container(self.mute(&volume)).width(before).into();
+        let name = (volume.name, NAME);
+        let line = row(self.volume_line(volume));
+        let content = self.line_row(Some((mute, before)), name, line, self.row);
         mouse_area(content)
             .on_enter(point.0)
             .on_exit(point.1)
@@ -176,13 +172,26 @@ impl Colors {
                 border: border::rounded(14),
                 ..button::Style::default()
             });
-        let content = row![self.mute(&app.volume), self.app_icon(app.icon, 22.0), words]
-            .extend(self.volume_line(app.volume))
-            .push(more)
+        let start = row![self.mute(&app.volume), self.app_icon(app.icon, 22.0)]
             .spacing(GAP)
             .align_y(Alignment::Center);
+        let line = row(self.volume_line(app.volume))
+            .spacing(GAP)
+            .align_y(Alignment::Center);
+        let (content, height): (Element<'a, M>, f32) = if self.is_narrow {
+            let top = row![start, words.width(Length::Fill), more]
+                .spacing(GAP)
+                .align_y(Alignment::Center);
+            let line = container(line).padding(iced::padding::left(START - 5.0));
+            (column![top, line].spacing(2).into(), 28.0)
+        } else {
+            let content = row![start, words, line, more]
+                .spacing(GAP)
+                .align_y(Alignment::Center);
+            (content.into(), 4.0)
+        };
         let content = container(content)
-            .center_y(self.row + 4.0)
+            .center_y(self.row + height)
             .padding(iced::padding::left(5).right(6));
         mouse_area(content)
             .on_enter(point.0)
@@ -228,19 +237,13 @@ impl Colors {
         let line = self
             .balance_line(balance.value, balance.set)
             .ringing(balance.playing);
-        let content = row![
-            container(self.words("Balance", TEXT, self.text)).width(NAME),
+        let line = row![
             container(left).width(30),
             line,
             container(right).align_right(30),
             container(test).align_right(NUMBER)
-        ]
-        .spacing(GAP)
-        .align_y(Alignment::Center);
-        container(content)
-            .center_y(self.row)
-            .padding(iced::padding::left(START).right(EDGE))
-            .into()
+        ];
+        self.line_row(None, ("Balance", NAME), line, self.row)
     }
 
     fn balance_line<'a, M: 'a>(self, value: u32, set: impl Fn(u32) -> M + 'a) -> Dots<'a, M> {
@@ -290,17 +293,8 @@ impl Colors {
             empty: self.track,
             high: Some((TOO_MUCH, LOUD)),
         };
-        let content = row![
-            container(self.words("Input level", TEXT, self.text)).width(NAME),
-            line,
-            space().width(NUMBER)
-        ]
-        .spacing(GAP)
-        .align_y(Alignment::Center);
-        container(content)
-            .center_y(30)
-            .padding(iced::padding::left(START).right(EDGE))
-            .into()
+        let line = row![line, space().width(NUMBER)];
+        self.line_row(None, ("Input level", NAME), line, 30.0)
     }
 
     /// The way to the volumes of apps, with those that play now

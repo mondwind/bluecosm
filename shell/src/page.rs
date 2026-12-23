@@ -6,12 +6,14 @@ use std::borrow::Cow;
 use iced::{
     Alignment, Background, Border, Color, Element, Font, Length, Theme, border, font,
     widget::{
-        button, column, container, mouse_area, row, scrollable, space, stack, svg, text, text_input,
+        Row, button, column, container, mouse_area, opaque, row, scrollable, space, stack, svg,
+        text, text_input,
     },
 };
 
 use crate::{
     attempt::Line,
+    columns::Columns,
     dots::Progress,
     kit::{CHECK, Colors, Icon},
     motion::Slide,
@@ -23,7 +25,9 @@ pub(crate) const TEXT: f32 = 13.5;
 pub(crate) const MEDIUM: f32 = 12.5;
 pub(crate) const SMALL: f32 = 12.0;
 /// How wide a page gets, and the room next to it when the window is narrow
-const WIDEST: f32 = 540.0;
+const USUAL: f32 = 540.0;
+/// The most, for one list and for two columns
+const WIDEST: [f32; 2] = [860.0, 1600.0];
 const MARGIN: f32 = 24.0;
 /// Where a row starts, and where its words start
 pub(crate) const EDGE: f32 = 10.0;
@@ -138,6 +142,22 @@ fn filled(color: Option<Color>, radius: f32) -> container::Style {
     }
 }
 
+/// How wide a page is where there is this much room. It grows with the window, but slower, so that
+/// the end of a row stays near its start. With enough room, a page with several groups has them
+/// next to each other.
+pub fn page_width(room: f32, is_list: bool) -> f32 {
+    /// The room in a window that has its usual size
+    const ROOM: f32 = 667.0;
+    /// The least room for two columns
+    const COLUMNS: f32 = 1240.0;
+    let width = if room < COLUMNS || is_list {
+        (USUAL + (room - ROOM) * 0.55).clamp(USUAL, WIDEST[0])
+    } else {
+        (room * 0.86).min(WIDEST[1])
+    };
+    width.min(room - MARGIN * 2.0).max(0.0)
+}
+
 impl Colors {
     pub(crate) fn strong(self) -> Font {
         Font {
@@ -173,7 +193,7 @@ impl Colors {
             .into()
     }
 
-    fn hairline<'a, M: 'a>(
+    pub(crate) fn hairline<'a, M: 'a>(
         self,
         width: impl Into<Length>,
         height: impl Into<Length>,
@@ -208,6 +228,35 @@ impl Colors {
     }
 
     /// The line between the sidebar and the page
+    /// The sidebar over a page, which is darker meanwhile. A press next to it closes it.
+    pub fn over<'a, M: Clone + 'a>(
+        self,
+        side: impl Into<Element<'a, M>>,
+        maximized: bool,
+        shown: f32,
+        close: M,
+    ) -> Element<'a, M> {
+        let radius = if maximized {
+            0.0
+        } else {
+            (self.window_radius - 1.0).max(0.0)
+        };
+        let corners = border::radius(0).left(radius);
+        let side = container(row![side.into(), self.divider()]).style(move |_: &Theme| {
+            container::Style::default()
+                .background(self.surface)
+                .border(border::rounded(corners))
+        });
+        let shade =
+            container(space().width(Length::Fill).height(Length::Fill)).style(move |_: &Theme| {
+                container::Style::default()
+                    .background(Color::BLACK.scale_alpha(0.35 * shown))
+                    .border(border::rounded(border::radius(0).right(radius)))
+            });
+        let shade = mouse_area(shade).on_press(close);
+        opaque(row![side, shade])
+    }
+
     pub fn divider<'a, M: 'a>(self) -> Element<'a, M> {
         self.hairline(1, Length::Fill)
     }
@@ -267,15 +316,16 @@ impl Colors {
     }
 
     /// The top of a page: its title in line with what is below, and the button that closes the
-    /// window in the corner. `room` is the width there is for the page.
+    /// window in the corner. `room` is the width there is for the page, which is `width` wide.
     pub fn page_top<'a, M: Clone + 'a>(
         self,
         room: f32,
+        width: f32,
         title: impl Into<Element<'a, M>>,
         close: M,
     ) -> Element<'a, M> {
         const CLOSE: f32 = 36.0;
-        let side = ((room - WIDEST) / 2.0).max(MARGIN);
+        let side = ((room - width) / 2.0).max(MARGIN);
         let right = side.max(EDGE + CLOSE + 8.0);
         let title = container(title)
             .center_y(CLOSE)
@@ -316,13 +366,92 @@ impl Colors {
         }
     }
 
-    /// Keeps a page in the middle and lets it scroll.
-    pub fn page<'a, M: 'a>(self, content: impl Into<Element<'a, M>>) -> Element<'a, M> {
-        let content = container(content).max_width(WIDEST).width(Length::Fill);
+    /// Keeps a page in the middle and lets it scroll. See `page_width`.
+    pub fn page<'a, M: 'a>(self, width: f32, content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+        let content = container(content).max_width(width).width(Length::Fill);
         let content = container(content)
             .center_x(Length::Fill)
             .padding(iced::padding::top(16).right(MARGIN).bottom(24).left(MARGIN));
         self.bar(content).id(PAGE).into()
+    }
+
+    /// Something above a page that stays there when the page scrolls
+    pub fn over_page<'a, M: 'a>(self, content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+        container(content)
+            .center_x(Length::Fill)
+            .padding(iced::padding::horizontal(MARGIN).top(8))
+            .into()
+    }
+
+    /// Parts of a page to choose from, next to its title
+    pub fn tabs<'a, M: Clone + 'a>(
+        self,
+        tabs: impl IntoIterator<Item = (&'a str, bool, M)>,
+    ) -> Element<'a, M> {
+        let tabs = tabs.into_iter().map(|(name, on, message)| {
+            button(container(self.words(name, 13.0, self.text)).center_y(Length::Fill))
+                .on_press(message)
+                .padding([0, 14])
+                .height(30)
+                .style(move |_: &Theme, status| button::Style {
+                    background: match status {
+                        _ if on => Some(self.tint.into()),
+                        button::Status::Hovered => Some(self.hover.into()),
+                        button::Status::Pressed => Some(self.line.into()),
+                        _ => None,
+                    },
+                    border: border::rounded(self.round.min(15.0)),
+                    ..button::Style::default()
+                })
+                .into()
+        });
+        container(row(tabs).spacing(2))
+            .padding(iced::padding::right(EDGE))
+            .into()
+    }
+
+    /// A setting with two values, both of which show
+    pub fn either<'a, M: Clone + 'a>(
+        self,
+        name: &'a str,
+        note: Option<&'a str>,
+        choices: [(&'a str, bool, M); 2],
+    ) -> Element<'a, M> {
+        let choices = choices.map(|(name, on, message)| {
+            let ink = if on { self.text } else { self.quiet };
+            let name = container(self.words(name, MEDIUM, ink)).center(Length::Fill);
+            button(name)
+                .on_press(message)
+                .padding(0)
+                .width(62)
+                .height(26)
+                .style(move |_: &Theme, _| button::Style {
+                    background: on.then_some(self.track.into()),
+                    border: border::rounded(self.round.min(13.0)),
+                    ..button::Style::default()
+                })
+                .into()
+        });
+        let choices = container(row(choices).spacing(2))
+            .padding(2)
+            .style(move |_: &Theme| {
+                container::Style::default()
+                    .background(self.off)
+                    .border(border::rounded(self.round.min(15.0)))
+            });
+        let above = if note.is_some() {
+            6.0
+        } else {
+            (self.row - 30.0) / 2.0
+        };
+        let note = note.map(|note| text(note).size(SMALL).font(self.font).color(self.quiet));
+        let words = column![self.words(name, TEXT, self.text)]
+            .push(note)
+            .spacing(2)
+            .width(Length::Fill);
+        container(row![words, choices].spacing(10).align_y(Alignment::Center))
+            .padding(iced::padding::vertical(above).left(START).right(EDGE))
+            .into()
     }
 
     pub fn scroll_with_bar<'a, M: 'a>(self, content: impl Into<Element<'a, M>>) -> Element<'a, M> {
@@ -355,25 +484,27 @@ impl Colors {
             })
     }
 
-    /// Everything on a page, with a line between the groups
+    /// Everything on a page, with a line between the groups. A wide window has them next to each
+    /// other.
     pub fn groups<'a, M: 'a>(
         self,
         groups: impl IntoIterator<Item = Group<'a, M>>,
     ) -> Element<'a, M> {
-        let mut content = column![].width(Length::Fill);
-        for (index, group) in groups.into_iter().enumerate() {
-            if index > 0 {
-                let line = container(self.hairline(Length::Fill, 1)).padding([10, 0]);
-                content = content.push(line);
-            }
-            if let Some(title) = group.title {
+        let mut names = Vec::new();
+        let groups = groups.into_iter().map(|group| {
+            names.push(group.title.as_ref().map(ToString::to_string));
+            let title = group.title.map(|title| {
                 let padding = iced::padding::top(4).right(EDGE).bottom(6).left(START);
-                content =
-                    content.push(container(self.words(title, SMALL, self.quiet)).padding(padding));
-            }
-            content = content.extend(group.rows);
-        }
-        content.into()
+                container(self.words(title, SMALL, self.quiet)).padding(padding)
+            });
+            column![]
+                .push(title)
+                .extend(group.rows)
+                .width(Length::Fill)
+                .into()
+        });
+        let groups = groups.collect();
+        Columns::new(groups, names, self.line).into()
     }
 
     pub fn switch<'a, M: 'a>(self, on: bool) -> Element<'a, M> {
@@ -461,6 +592,49 @@ impl Colors {
         self.page_row(self.words(name, TEXT, self.text), end, self.row, message)
     }
 
+    /// A row that only tells something
+    pub fn told<'a, M: 'a>(self, name: &'a str, value: &'a str) -> Element<'a, M> {
+        let content = row![
+            container(self.words(name, TEXT, self.text)).width(Length::Fill),
+            self.words(value, MEDIUM, self.quiet)
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        container(content)
+            .center_y(self.row)
+            .padding(iced::padding::left(START).right(EDGE))
+            .into()
+    }
+
+    /// A name with a line after it, which goes under the name where there is little room. `start`
+    /// is what stands in front of the name, as wide as this.
+    pub(crate) fn line_row<'a, M: 'a>(
+        self,
+        start: Option<(Element<'a, M>, f32)>,
+        (name, width): (&'a str, f32),
+        line: Row<'a, M>,
+        height: f32,
+    ) -> Element<'a, M> {
+        let name = self.words(name, TEXT, self.text);
+        let line = line.spacing(10).align_y(Alignment::Center);
+        let (start, before) = start.map_or((None, 0.0), |(start, width)| (Some(start), width));
+        let left = START - before;
+        let (content, height): (Element<'a, M>, f32) = if self.is_narrow {
+            let top = row![].push(start).push(name).align_y(Alignment::Center);
+            let line = container(line).padding(iced::padding::left(before));
+            (column![top, line].spacing(2).into(), height + 22.0)
+        } else {
+            let name = container(name).width(width);
+            let top = row![].push(start).push(name).align_y(Alignment::Center);
+            let content = row![top, line].spacing(10).align_y(Alignment::Center);
+            (content.into(), height)
+        };
+        container(content)
+            .center_y(height)
+            .padding(iced::padding::left(left).right(EDGE))
+            .into()
+    }
+
     /// Something to know about the whole page, above its groups
     pub fn remark<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
         container(self.explain(words))
@@ -535,13 +709,14 @@ impl Colors {
         on: bool,
         message: M,
     ) -> Element<'a, M> {
-        let content = row![self.check(on), self.words(name, TEXT, self.text)]
+        // A long name takes more lines in a narrow window, and the row grows with it
+        let name = text(name).size(TEXT).font(self.font).color(self.text);
+        let content = row![self.check(on), name]
             .spacing(10)
             .align_y(Alignment::Center);
-        self.press(container(content).center_y(Length::Fill), message)
-            .padding([0.0, EDGE])
+        self.press(content, message)
+            .padding([9.2, EDGE])
             .width(Length::Fill)
-            .height(36)
             .into()
     }
 
@@ -1146,8 +1321,8 @@ impl Colors {
             space().width(0),
             self.words(name, TEXT, self.text),
             space().width(Length::Fill),
-            self.words(page, SMALL, self.quiet),
         ]
+        .push((!self.is_narrow).then(|| self.words(page, SMALL, self.quiet)))
         .push(icon_there)
         .spacing(10)
         .align_y(Alignment::Center);
@@ -1209,5 +1384,22 @@ impl<'a, M: Clone + 'a> Field<'a, M> {
 impl<'a, M: Clone + 'a> From<Field<'a, M>> for Element<'a, M> {
     fn from(field: Field<'a, M>) -> Self {
         field.input.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_grows_with_its_window() {
+        assert_eq!(page_width(667.0, false), USUAL);
+        assert_eq!(page_width(400.0, false), 352.0);
+        let widths: Vec<f32> = (300..4000)
+            .map(|room| page_width(room as f32, false))
+            .collect();
+        assert!(widths.is_sorted());
+        assert_eq!(page_width(4000.0, false), WIDEST[1]);
+        assert_eq!(page_width(4000.0, true), WIDEST[0]);
     }
 }

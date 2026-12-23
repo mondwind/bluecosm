@@ -2,13 +2,14 @@
 //! COSMIC Settings.
 //!
 //! It can start on a page: `bluecosm-settings wifi`, `bluetooth`, `network`, `appearance`,
-//! `wallpaper`, `sound`, `power`, `keyboard` or `accessibility`. With the name of a network after
-//! `wifi`, it asks for that network's password.
+//! `wallpaper`, `sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet` or `accessibility`. With
+//! the name of a network after `wifi`, it asks for that network's password.
 
 mod accessibility;
 mod appearance;
 mod bluetooth;
 mod keyboard;
+mod mouse;
 mod network;
 mod power;
 mod sound;
@@ -20,11 +21,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use mouse::Tab;
+
 use bluecosm_shell::{
     frost::Frost,
     kit::{self, Colors, Icon, SymbolEvents},
     motion::{Motion, mix},
-    page::{Group, Tint},
+    page::{Group, Tint, page_width},
+    pen::Pens,
     reveal::{reveal, to_top},
     seat,
     shortcuts::{self, Category},
@@ -37,19 +41,25 @@ use bluecosm_shell::{
 use iced::{
     Color, Element, Length, Size, Subscription, Task, Theme,
     keyboard::{Event as KeyEvent, Key, key::Named, listen},
-    mouse, padding,
+    padding,
     widget::{column, container, mouse_area, operation, row, space, stack},
     window::{self, Direction},
 };
 
 const NAME: &str = "bluecosm-settings";
 const SIZE: Size = Size::new(900.0, 684.0);
-const SMALLEST: Size = Size::new(560.0, 360.0);
+const SMALLEST: Size = Size::new(400.0, 300.0);
 /// The sidebar with the names of the pages, and without
 const WIDE: f32 = 232.0;
 const NARROW: f32 = 53.0;
+/// The same where it covers the page
+const WIDE_OVER: f32 = 300.0;
 /// A window from this width has room for the names
 const ROOMY: f32 = 660.0;
+/// With less room than this, a page has some things below each other
+const TIGHT: f32 = 450.0;
+/// From this height a picture stays above its page when that scrolls
+const ROOMY_HEIGHT: f32 = 480.0;
 
 /// The pages of this window, and those inside them
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -70,6 +80,7 @@ pub enum Page {
     Keyboard,
     Shortcuts,
     ShortcutGroup(Category),
+    Mouse(Tab),
     Accessibility,
     Magnifier,
     ScreenKeyboard,
@@ -93,6 +104,7 @@ impl Page {
             Self::Keyboard => "Keyboard",
             Self::Shortcuts => "Keyboard shortcuts",
             Self::ShortcutGroup(category) => category.name(),
+            Self::Mouse(_) => "Mouse & touchpad",
             Self::Accessibility => "Accessibility",
             Self::Magnifier => "Magnifier",
             Self::ScreenKeyboard => "On-screen keyboard",
@@ -116,13 +128,30 @@ impl Page {
             | Self::Sound
             | Self::Power
             | Self::Keyboard
+            | Self::Mouse(_)
             | Self::Accessibility => None,
         }
     }
 
     /// The page in the sidebar that this one belongs to
     fn root(self) -> Self {
-        self.parent().map_or(self, Self::root)
+        match self {
+            Self::Mouse(_) => Self::Mouse(Tab::Mouse),
+            _ => self.parent().map_or(self, Self::root),
+        }
+    }
+
+    /// Whether it is one list, which doesn't get wider with more room for columns
+    fn is_list(self) -> bool {
+        matches!(
+            self,
+            Self::SoundApps
+                | Self::SoundCards
+                | Self::ShortcutGroup(_)
+                | Self::Shortcuts
+                | Self::ScreenKeyboard
+                | Self::Magnifier
+        )
     }
 
     fn is_bluetooth(self) -> bool {
@@ -240,8 +269,8 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::Mouse,
             "Mouse & touchpad",
-            Place::Cosmic("input"),
-            "pointer speed scroll tap",
+            Place::Here(Page::Mouse(Tab::Mouse)),
+            "pointer speed scroll tap click gestures drawing tablet pen",
         ),
     ],
     &[
@@ -297,6 +326,8 @@ pub enum Message {
     PointAtSymbol(bool),
     Hold,
     Release,
+    /// Closes the sidebar where it covers the page
+    Uncover,
     /// Time to draw the next step of a movement
     Frame,
     Refresh,
@@ -312,6 +343,7 @@ pub enum Message {
     Sound(sound::Message),
     Power(power::Message),
     Keyboard(keyboard::Message),
+    Mouse(mouse::Message),
     Accessibility(accessibility::Message),
     /// This, once there is a picture of the window from before it
     Turn(window::Screenshot, Box<Message>),
@@ -393,6 +425,7 @@ struct Window {
     sound: sound::State,
     power: power::State,
     keyboard: keyboard::State,
+    mouse: mouse::State,
     /// The circle in which the window turns from light to dark, or back
     spread: Spread,
     accessibility: accessibility::State,
@@ -456,6 +489,9 @@ impl Window {
             Some("sound") => Page::Sound,
             Some("power") => Page::Power,
             Some("keyboard") => Page::Keyboard,
+            Some("mouse") => Page::Mouse(Tab::Mouse),
+            Some("touchpad") => Page::Mouse(Tab::Touchpad),
+            Some("tablet") => Page::Mouse(Tab::Tablet),
             Some("accessibility") => Page::Accessibility,
             _ => Page::Wifi,
         };
@@ -481,6 +517,7 @@ impl Window {
             sound: sound::State::new(),
             power: power::State::new(),
             keyboard: keyboard::State::new(),
+            mouse: mouse::State::new(),
             spread: Spread::default(),
             accessibility: accessibility::State::read(),
         };
@@ -490,9 +527,11 @@ impl Window {
         let wallpaper = window.wallpaper.go(page, window.now);
         let power = window.power.go(page, window.now);
         let keyboard = window.keyboard.go(page, window.now);
+        let mouse = window.mouse.go(page, window.now);
         let tasks = [
             read,
             keyboard.map(Message::from),
+            mouse.map(Message::from),
             power.map(Message::from),
             appearance.map(Message::from),
             wallpaper.map(Message::from),
@@ -512,6 +551,7 @@ impl Window {
             || self.sound.is_moving(self.now)
             || self.power.is_moving(self.now)
             || self.keyboard.is_moving(self.now)
+            || self.mouse.is_moving(self.now)
             || self.spread.is_moving(self.now);
         let frames = if moving {
             window::frames().map(|_| Message::Frame)
@@ -616,6 +656,7 @@ impl Window {
         match message {
             Message::Go(page) => {
                 self.query.clear();
+                self.uncover();
                 if page != self.page {
                     let left = if self.page.is_bluetooth() && !page.is_bluetooth() {
                         self.bluetooth.leave(self.now)
@@ -630,8 +671,18 @@ impl Window {
                     let wallpaper = self.wallpaper.go(page, self.now).map(Message::from);
                     let power = self.power.go(page, self.now).map(Message::from);
                     let keyboard = self.keyboard.go(page, self.now).map(Message::from);
+                    let mouse = self.mouse.go(page, self.now).map(Message::from);
                     let read = self.read_system();
-                    let all = [left, looks, wallpaper, power, keyboard, read, to_top()];
+                    let all = [
+                        left,
+                        looks,
+                        wallpaper,
+                        power,
+                        keyboard,
+                        mouse,
+                        read,
+                        to_top(),
+                    ];
                     return Task::batch(all);
                 }
             }
@@ -647,6 +698,7 @@ impl Window {
                 self.symbol.press(false, self.now);
                 self.show_names(!self.wide);
             }
+            Message::Uncover => self.uncover(),
             Message::Refresh => {
                 self.accessibility = accessibility::State::read();
                 self.sound.refresh();
@@ -654,7 +706,8 @@ impl Window {
                 self.keyboard.refresh(self.now);
                 let looks = self.appearance.refresh().map(Message::from);
                 let wallpaper = self.wallpaper.refresh().map(Message::from);
-                return Task::batch([looks, wallpaper, self.read_system()]);
+                let mouse = self.mouse.refresh(self.now).map(Message::from);
+                return Task::batch([looks, wallpaper, mouse, self.read_system()]);
             }
             Message::System(changes, mut system) if changes == self.changes => {
                 let wifi = system.wifi.take();
@@ -689,7 +742,8 @@ impl Window {
                     || self.wallpaper.is_opening(before)
                     || self.sound.is_opening(before)
                     || self.power.is_opening(before)
-                    || self.keyboard.is_opening(before);
+                    || self.keyboard.is_opening(before)
+                    || self.mouse.is_opening(before);
                 let reveal = if opening { reveal() } else { Task::none() };
                 return Task::batch(fields).chain(reveal);
             }
@@ -716,6 +770,12 @@ impl Window {
                 return self.power.update(message, self.now).map(Message::from);
             }
             Message::Keyboard(message) => return self.update_keyboard(message),
+            Message::Mouse(mouse::Message::SetUp) => {
+                return self.apply(Message::Go(Page::Mouse(Tab::Tablet)));
+            }
+            Message::Mouse(message) => {
+                return self.mouse.update(message, self.now).map(Message::from);
+            }
             Message::Turn(before, message) => {
                 self.spread.start(before, self.now);
                 return self.apply(*message);
@@ -726,6 +786,7 @@ impl Window {
             Message::NextField => return operation::focus_next(),
             Message::Escape => {
                 self.query.clear();
+                self.uncover();
                 self.wifi.reset(self.now);
                 self.network.reset(self.now);
                 self.appearance.reset(self.now);
@@ -733,6 +794,7 @@ impl Window {
                 self.sound.reset(self.now);
                 self.power.reset(self.now);
                 self.keyboard.reset(self.now);
+                self.mouse.reset(self.now);
                 return self.bluetooth.reset(self.now);
             }
             Message::Move => return window::latest().and_then(window::drag),
@@ -745,7 +807,9 @@ impl Window {
                     window::run(id, Frost::of).and_then(|frost| Task::done(Message::Blurs(frost)));
                 let keys = window::run(id, seat::Shortcuts::of)
                     .and_then(|keys| Task::done(Message::Keys(keys)));
-                return Task::batch([blur, keys]);
+                let pens = window::run(id, Pens::of)
+                    .and_then(|pens| Task::done(mouse::Message::Pens(pens).into()));
+                return Task::batch([blur, keys, pens]);
             }
             Message::Keys(keys) => self.keyboard.can_hold(keys),
             Message::Blurs(frost) => {
@@ -806,16 +870,41 @@ impl Window {
     fn view(&self) -> Element<'_, Message> {
         let kit = self.appearance.look(self.now);
         let names = self.names.at(self.now);
+        let is_over = self.has_sidebar_over() && names > 0.0;
+        let widest = if is_over {
+            // The page stays as it is behind it
+            (self.size.width - NARROW).min(WIDE_OVER)
+        } else {
+            WIDE
+        };
         let sidebar = kit
             .side(self.sidebar(kit, names > 0.0), self.maximized)
-            .width(mix(NARROW, WIDE, names))
+            .width(mix(NARROW, widest, names))
             .clip(true);
-        let content = row![sidebar, kit.divider(), self.content(kit)];
+        let content: Element<'_, Message> = if is_over {
+            let page = row![space().width(NARROW + 1.0), self.content(kit)];
+            let sidebar = kit.over(sidebar, self.maximized, names, Message::Uncover);
+            stack![page, sidebar].into()
+        } else {
+            row![sidebar, kit.divider(), self.content(kit)].into()
+        };
         let window = kit.window(content, self.maximized);
         let edges = (!self.maximized).then(edges);
         stack![window, self.spread.view(self.now)]
             .push(edges)
             .into()
+    }
+
+    /// Whether the names in the sidebar go over the page, since there is no room next to it
+    fn has_sidebar_over(&self) -> bool {
+        self.size.width < ROOMY
+    }
+
+    /// Closes the sidebar where it covers the page.
+    fn uncover(&mut self) {
+        if self.has_sidebar_over() && self.wide {
+            self.show_names(false);
+        }
     }
 
     fn show_names(&mut self, wide: bool) {
@@ -853,6 +942,12 @@ impl Window {
                     .into()
             }));
         }
+        let rows: Element<'_, Message> = if self.has_sidebar_over() && !self.query.trim().is_empty()
+        {
+            self.results(kit.narrow(true))
+        } else {
+            rows.into()
+        };
         // The bar runs in the margin. Without names there is no room for it.
         let margin = padding::right(8);
         let rows = container(rows).padding(margin);
@@ -868,12 +963,20 @@ impl Window {
     }
 
     fn content(&self, kit: Colors) -> Element<'_, Message> {
-        let searching = !self.query.trim().is_empty();
+        let is_over = self.has_sidebar_over();
+        // Then the results are in the sidebar
+        let searching = !self.query.trim().is_empty() && !is_over;
         let parent = self.page.parent().filter(|_| !searching);
         let start: Element<_> = match parent {
             Some(page) => kit.round_button(Icon::Back, 30.0, Tint::Text, Message::Go(page)),
             None => space().width(30).into(),
         };
+        let sidebar = if is_over {
+            NARROW
+        } else {
+            mix(NARROW, WIDE, self.names.at(self.now))
+        };
+        let room = self.size.width - sidebar - 1.0;
         let title = kit.title(if searching {
             "Results"
         } else {
@@ -886,14 +989,16 @@ impl Window {
             Page::Wifi => self.wifi.main_switch(kit),
             Page::Bluetooth => self.bluetooth.main_switch(kit, None),
             Page::BluetoothAdapter => self.bluetooth.main_switch(kit, self.bluetooth.adapter()),
+            Page::Mouse(_) if room >= TIGHT => Some(self.mouse.tabs(kit)),
             _ => None,
         };
         let title = row![start, title, space().width(Length::Fill)]
             .push(switch)
             .spacing(6)
             .align_y(iced::Center);
-        let room = self.size.width - mix(NARROW, WIDE, self.names.at(self.now)) - 1.0;
-        let top = kit.page_top(room, title, Message::Close);
+        let kit = kit.narrow(room < TIGHT);
+        let width = page_width(room, searching || self.page.is_list());
+        let top = kit.page_top(room, width, title, Message::Close);
         let top = mouse_area(top)
             .on_press(Message::Move)
             .on_double_click(Message::Maximize);
@@ -919,6 +1024,7 @@ impl Window {
                 Page::Keyboard | Page::Shortcuts | Page::ShortcutGroup(_) => {
                     self.keyboard.view(kit, self.now)
                 }
+                Page::Mouse(_) => self.mouse.view(kit, self.now),
                 Page::Accessibility => self.accessibility.view(kit),
                 Page::Magnifier => self.accessibility.magnifier(kit),
                 Page::ScreenKeyboard => self.accessibility.screen_keyboard(kit),
@@ -931,7 +1037,23 @@ impl Window {
         let offer = self.sound.offer_view(kit, self.now).or(offer);
         let offer = self.power.offer_view(kit, self.now).or(offer);
         let offer = self.keyboard.offer_view(kit, self.now).or(offer);
-        column![top, stack![kit.page(page)].push(offer)].into()
+        let offer = self.mouse.offer_view(kit, self.now).or(offer);
+        let has_picture = matches!(self.page, Page::Mouse(_)) && !searching;
+        let picture = has_picture.then(|| self.mouse.picture(kit, width, self.now));
+        let (above, page) = if self.size.height < ROOMY_HEIGHT {
+            let page = column![].push(picture).push(page).spacing(16);
+            (None, page.into())
+        } else {
+            (picture.map(|picture| kit.over_page(picture)), page)
+        };
+        let has_tabs = matches!(self.page, Page::Mouse(_)) && !searching && room < TIGHT;
+        let tabs =
+            has_tabs.then(|| container(self.mouse.tabs(kit)).padding(padding::left(46).bottom(6)));
+        column![top]
+            .push(tabs)
+            .push(above)
+            .push(stack![kit.page(width, page)].push(offer))
+            .into()
     }
 
     /// The settings that match the search, and the pages that do if no setting on them does
@@ -985,6 +1107,10 @@ impl Window {
                         names.into_iter().map(move |name| (name, page))
                     }));
                 }
+                Place::Here(Page::Mouse(Tab::Mouse)) => {
+                    let settings = self.mouse.settings();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                }
                 Place::Here(Page::Accessibility) => {
                     let settings = accessibility::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
@@ -1029,12 +1155,14 @@ fn edges<'a>() -> Element<'a, Message> {
     const CORNER: f32 = 14.0;
     let strip = |width: Length, height: Length, direction| {
         let look = match direction {
-            Direction::North | Direction::South => mouse::Interaction::ResizingVertically,
-            Direction::East | Direction::West => mouse::Interaction::ResizingHorizontally,
+            Direction::North | Direction::South => iced::mouse::Interaction::ResizingVertically,
+            Direction::East | Direction::West => iced::mouse::Interaction::ResizingHorizontally,
             Direction::NorthWest | Direction::SouthEast => {
-                mouse::Interaction::ResizingDiagonallyDown
+                iced::mouse::Interaction::ResizingDiagonallyDown
             }
-            Direction::NorthEast | Direction::SouthWest => mouse::Interaction::ResizingDiagonallyUp,
+            Direction::NorthEast | Direction::SouthWest => {
+                iced::mouse::Interaction::ResizingDiagonallyUp
+            }
         };
         mouse_area(space().width(width).height(height))
             .on_press(Message::Resize(direction))
