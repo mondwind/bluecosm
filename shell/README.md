@@ -27,15 +27,16 @@ To open it with a key, add a custom shortcut for that command in COSMIC Settings
 One window with every page in a quiet sidebar. So far it has these pages:
 
 - Wi-Fi: join, disconnect, forget, and share a network with a QR code
+- Bluetooth: pair, connect, rename and forget devices. Others can see the computer only while this
+  page is open.
 - Accessibility: pointer size, shake to find, mono audio, magnifier options and the on-screen keyboard
 
 The sidebar folds to its icons with the menu symbol, and on its own in a small window. The other
 pages open COSMIC Settings until they are designed. "Add network" and a network's "Settings" open
 `nm-connection-editor`, which is in the image.
 
-Run `bluecosm-settings` to open it, or `bluecosm-settings wifi` or `bluecosm-settings accessibility`
-for a page. The settings button and "Wi-Fi settings" in quick settings open it too, if both programs
-are in the same folder or on the `PATH`.
+Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth` or `accessibility` for a page. Quick
+settings opens it too, if both programs are in the same folder or on the `PATH`.
 
 ## Code
 
@@ -47,11 +48,13 @@ Both programs share these files:
 - `src/dots.rs`: the dotted line, as a slider and for the power modes
 - `src/symbol.rs`: the menu symbol, and how it changes into a tick
 - `src/motion.rs`: movements, and lists that slide open
+- `src/reveal.rs`: scrolls to what opens on a page
 - `src/single.rs`: keeps one copy of a program open
 - `src/config.rs`: COSMIC's settings files
 - `src/sound.rs`: COSMIC's sound service
 - `src/wifi.rs`: Wi-Fi through NetworkManager
-- `src/system.rs`: BlueZ, UPower and COSMIC's settings service, over D-Bus
+- `src/bluetooth.rs`: Bluetooth through BlueZ, and its questions when a device pairs
+- `src/system.rs`: UPower and COSMIC's settings service, over D-Bus
 
 And each has its own:
 

@@ -1,10 +1,11 @@
 //! Bluecosm's settings: one window with a quiet sidebar. Pages that it doesn't have yet open in
 //! COSMIC Settings.
 //!
-//! It can start on a page: `bluecosm-settings wifi` or `bluecosm-settings accessibility`. With the
-//! name of a network after `wifi`, it asks for that network's password.
+//! It can start on a page: `bluecosm-settings wifi`, `bluetooth` or `accessibility`. With the name of a
+//! network after `wifi`, it asks for that network's password.
 
 mod accessibility;
+mod bluetooth;
 mod wifi;
 
 use std::{
@@ -17,6 +18,7 @@ use bluecosm_shell::{
     kit::{self, Colors, Icon, SymbolEvents, colors},
     motion::{Motion, mix},
     page::{Group, Tint},
+    reveal::reveal,
     single,
     symbol::Symbol,
     system::{self, Change, System},
@@ -40,6 +42,9 @@ const ROOMY: f32 = 660.0;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Page {
     Wifi,
+    Bluetooth,
+    /// One of several Bluetooth adapters
+    BluetoothAdapter,
     Accessibility,
     Magnifier,
     ScreenKeyboard,
@@ -49,6 +54,8 @@ impl Page {
     fn title(self) -> &'static str {
         match self {
             Self::Wifi => "Wi-Fi",
+            // An adapter has a name of its own, which the page shows instead
+            Self::Bluetooth | Self::BluetoothAdapter => "Bluetooth",
             Self::Accessibility => "Accessibility",
             Self::Magnifier => "Magnifier",
             Self::ScreenKeyboard => "On-screen keyboard",
@@ -59,8 +66,13 @@ impl Page {
     fn parent(self) -> Option<Self> {
         match self {
             Self::Magnifier | Self::ScreenKeyboard => Some(Self::Accessibility),
-            Self::Wifi | Self::Accessibility => None,
+            Self::BluetoothAdapter => Some(Self::Bluetooth),
+            Self::Wifi | Self::Bluetooth | Self::Accessibility => None,
         }
+    }
+
+    fn is_bluetooth(self) -> bool {
+        matches!(self, Self::Bluetooth | Self::BluetoothAdapter)
     }
 }
 
@@ -104,7 +116,7 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::Bluetooth,
             "Bluetooth",
-            Place::Cosmic("bluetooth"),
+            Place::Here(Page::Bluetooth),
             "devices pair headphones mouse",
         ),
         entry(
@@ -222,9 +234,12 @@ pub enum Message {
     /// Time to draw the next step of a movement
     Frame,
     Refresh,
+    /// Something is done, so what was read before is out of date
+    Changed,
     System(u64, System),
     Change(Change),
     Wifi(wifi::Message),
+    Bluetooth(bluetooth::Message),
     Accessibility(accessibility::Message),
     NextField,
     Escape,
@@ -240,6 +255,12 @@ pub enum Message {
 impl From<wifi::Message> for Message {
     fn from(message: wifi::Message) -> Self {
         Self::Wifi(message)
+    }
+}
+
+impl From<bluetooth::Message> for Message {
+    fn from(message: bluetooth::Message) -> Self {
+        Self::Bluetooth(message)
     }
 }
 
@@ -266,6 +287,7 @@ struct Window {
     /// Counts changes, so that an answer from before the last one can't undo it on screen
     changes: u64,
     wifi: wifi::State,
+    bluetooth: bluetooth::State,
     accessibility: accessibility::State,
 }
 
@@ -291,6 +313,8 @@ fn main() -> iced::Result {
             size: SIZE,
             min_size: Some(SMALLEST),
             decorations: false,
+            // Closing takes a moment, see Message::Close
+            exit_on_close_request: false,
             transparent: true,
             platform_specific: window::settings::PlatformSpecific {
                 application_id: NAME.to_owned(),
@@ -318,6 +342,7 @@ impl Window {
     fn new() -> (Self, Task<Message>) {
         let mut arguments = env::args().skip(1);
         let page = match arguments.next().as_deref() {
+            Some("bluetooth") => Page::Bluetooth,
             Some("accessibility") => Page::Accessibility,
             _ => Page::Wifi,
         };
@@ -335,6 +360,7 @@ impl Window {
             system: System::default(),
             changes: 0,
             wifi: wifi::State::new(arguments.next()),
+            bluetooth: bluetooth::State::new(),
             accessibility: accessibility::State::read(),
         };
         let read = window.read_system();
@@ -345,14 +371,22 @@ impl Window {
         // Asks about the moment on screen, so the end of a movement gets drawn too
         let moving = self.symbol.is_moving(self.now)
             || self.names.is_moving(self.now)
-            || self.wifi.is_moving(self.now);
+            || self.wifi.is_moving(self.now)
+            || self.bluetooth.is_moving(self.now);
         let frames = if moving {
             window::frames().map(|_| Message::Frame)
         } else {
             Subscription::none()
         };
+        let session = if self.page.is_bluetooth() {
+            self.bluetooth.session()
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
             frames,
+            session,
+            window::close_requests().map(|_| Message::Close),
             Subscription::run(asked_to_close),
             iced::time::every(Duration::from_secs(2)).map(|_| Message::Refresh),
             window::resize_events().map(|(_, size)| Message::Resized(size.width)),
@@ -377,6 +411,7 @@ impl Window {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        let before = self.now;
         if !matches!(message, Message::Ignore) {
             self.now = Instant::now();
         }
@@ -384,9 +419,14 @@ impl Window {
             Message::Go(page) => {
                 self.query.clear();
                 if page != self.page {
+                    let left = if self.page.is_bluetooth() && !page.is_bluetooth() {
+                        self.bluetooth.leave(self.now)
+                    } else {
+                        Task::none()
+                    };
                     self.page = page;
                     self.wifi.reset(self.now);
-                    return self.read_system();
+                    return Task::batch([left, self.read_system()]);
                 }
             }
             Message::Cosmic(page) => {
@@ -410,19 +450,40 @@ impl Window {
                 let wifi = system.wifi.take();
                 self.system = system;
                 self.wifi.refresh(wifi, self.now);
+                let bluetooth = self.system.bluetooth.clone();
+                let ask = self.bluetooth.refresh(bluetooth, self.now);
+                if self.page == Page::BluetoothAdapter && self.bluetooth.adapter().is_none() {
+                    self.page = Page::Bluetooth;
+                }
+                return ask;
             }
-            Message::Frame => return self.wifi.focus_new_field(),
+            Message::Changed => {
+                self.changes += 1;
+                return self.read_system();
+            }
+            Message::Frame => {
+                let fields = [
+                    self.wifi.focus_new_field(),
+                    self.bluetooth.focus_new_field(),
+                ];
+                let opening = self.wifi.is_opening(before) || self.bluetooth.is_opening(before);
+                let reveal = if opening { reveal() } else { Task::none() };
+                return Task::batch(fields).chain(reveal);
+            }
             Message::Change(change) => {
                 self.changes += 1;
                 self.wifi.expect(&change, self.now);
+                self.bluetooth.expect(&change, self.now);
                 return Task::perform(system::change(change), |()| Message::Refresh);
             }
             Message::Wifi(message) => return self.wifi.update(message, self.now),
+            Message::Bluetooth(message) => return self.bluetooth.update(message, self.now),
             Message::Accessibility(message) => self.accessibility.update(message),
             Message::NextField => return operation::focus_next(),
             Message::Escape => {
                 self.query.clear();
                 self.wifi.reset(self.now);
+                return self.bluetooth.reset(self.now);
             }
             Message::Move => return window::latest().and_then(window::drag),
             Message::Resize(direction) => {
@@ -442,7 +503,8 @@ impl Window {
                     .map(Message::Maximized);
             }
             Message::Maximized(maximized) => self.maximized = maximized,
-            Message::Close => return iced::exit(),
+            // Others shouldn't see this computer any more once the window is gone
+            Message::Close => return self.bluetooth.leave(self.now).chain(iced::exit()),
             _ => {}
         }
         Task::none()
@@ -522,11 +584,17 @@ impl Window {
         let title = kit.title(if searching {
             "Results"
         } else {
-            self.page.title()
+            let adapter = self.bluetooth.adapter();
+            let named = adapter.filter(|_| self.page == Page::BluetoothAdapter);
+            named.map_or(self.page.title(), |adapter| adapter.name.as_str())
         });
-        let switch = (self.page == Page::Wifi && !searching)
-            .then(|| self.wifi.main_switch(kit))
-            .flatten();
+        let switch = match self.page {
+            _ if searching => None,
+            Page::Wifi => self.wifi.main_switch(kit),
+            Page::Bluetooth => self.bluetooth.main_switch(kit, None),
+            Page::BluetoothAdapter => self.bluetooth.main_switch(kit, self.bluetooth.adapter()),
+            _ => None,
+        };
         let title = row![start, title, space().width(Length::Fill)]
             .push(switch)
             .spacing(6)
@@ -541,6 +609,8 @@ impl Window {
         } else {
             match self.page {
                 Page::Wifi => self.wifi.view(kit, &self.system, self.now),
+                Page::Bluetooth => self.bluetooth.view(kit, self.now),
+                Page::BluetoothAdapter => self.bluetooth.view_adapter(kit, self.now),
                 Page::Accessibility => self.accessibility.view(kit),
                 Page::Magnifier => self.accessibility.magnifier(kit),
                 Page::ScreenKeyboard => self.accessibility.screen_keyboard(kit),
@@ -562,6 +632,11 @@ impl Window {
                     let networks = self.wifi.names().map(str::to_owned);
                     let all = settings.into_iter().chain(networks);
                     names.extend(all.map(|name| (name, Page::Wifi)));
+                }
+                Place::Here(Page::Bluetooth) => {
+                    let devices = self.bluetooth.names().map(str::to_owned);
+                    let all = std::iter::once("Bluetooth on or off".to_owned()).chain(devices);
+                    names.extend(all.map(|name| (name, Page::Bluetooth)));
                 }
                 Place::Here(Page::Accessibility) => {
                     let settings = accessibility::SETTINGS.iter();

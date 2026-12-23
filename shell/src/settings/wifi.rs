@@ -6,13 +6,13 @@ use std::time::Instant;
 use bluecosm_shell::{
     kit::{Colors, Icon},
     motion::Shown,
-    page::{Group, More, NetworkRow, Pill, Status},
+    page::{Group, More, NetworkRow, Pill, RowState, Status},
     system::{Change, System},
     wifi::{self, Network, Secret, Security, Wifi},
 };
 use iced::{
     Element, Task,
-    widget::{column, operation::focus, row, svg},
+    widget::{column, operation::focus, row, space, svg},
 };
 use qrcode::{EcLevel, QrCode};
 use zbus::Connection;
@@ -178,6 +178,11 @@ impl State {
             _ => PASSWORD,
         });
         self.open.show(Some(Panel::Password(name)), now);
+    }
+
+    /// Whether something slides open right now
+    pub fn is_opening(&self, now: Instant) -> bool {
+        self.open.current().is_some() && self.open.is_moving(now)
     }
 
     /// Puts the cursor in a field that has just opened.
@@ -426,7 +431,7 @@ impl State {
                 let choose = Message::Adapter(name.clone()).into();
                 kit.pick(name, *name == wifi.adapter, choose)
             });
-            rows.push(kit.slide(column(choices), open));
+            rows.push(kit.slide(column(choices), open, true));
         }
         Group { title: None, rows }
     }
@@ -488,7 +493,7 @@ impl State {
                 disconnect: Message::Leave.into(),
             }
         } else if joining {
-            Status::Connecting
+            Status::Busy("Connecting…")
         } else {
             Status::Joinable(join.clone())
         };
@@ -503,19 +508,26 @@ impl State {
             name,
             secured: network.is_secured(),
             arcs: network.arcs(),
-            status,
-            pointed: self.pointed.at(name, now),
-            press: (!network.connected && !joining).then_some(join),
-            point: Message::Point(name.clone(), true).into(),
-            leave: Message::Point(name.clone(), false).into(),
+            state: RowState {
+                status,
+                pointed: self.pointed.at(name, now),
+                press: (!network.connected && !joining).then_some(join),
+                point: Message::Point(name.clone(), true).into(),
+                leave: Message::Point(name.clone(), false).into(),
+            },
             more,
         })];
         // One can still be on its way out while another opens
-        let mut push = |panel, content: &dyn Fn() -> Element<'a, crate::Message>| {
+        let mut push = |panel: fn(String) -> Panel,
+                        content: &dyn Fn() -> Element<'a, crate::Message>| {
+            let opens = self.open.current() == Some(&panel(name.clone()));
             let progress = open(panel);
-            if progress > 0.0 {
-                rows.push(kit.slide(content(), progress));
-            }
+            // Each keeps its place, or a field would lose the cursor once another has closed
+            rows.push(if progress > 0.0 {
+                kit.slide(content(), progress, opens)
+            } else {
+                space().into()
+            });
         };
         push(Panel::Code, &|| self.code(kit, name));
         push(Panel::Options, &|| options(kit, network));

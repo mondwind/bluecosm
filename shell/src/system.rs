@@ -1,11 +1,14 @@
-//! Wi-Fi, Bluetooth, power mode and brightness, over D-Bus. A service that is missing, or a device
+//! Everything that the system tells and changes over D-Bus. A service that is missing, or a device
 //! this computer doesn't have, leaves its part empty.
 
 use std::collections::HashMap;
 
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, Proxy};
 
-use crate::wifi::{self, Network, Wifi};
+use crate::{
+    bluetooth::{self, Bluetooth},
+    wifi::{self, Network, Wifi},
+};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct System {
@@ -15,21 +18,6 @@ pub struct System {
     /// Screen brightness in percent
     pub brightness: Option<u32>,
     pub keyboard: Option<KeyboardLight>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Bluetooth {
-    pub on: bool,
-    /// Paired devices, connected ones first
-    pub devices: Vec<Device>,
-    adapter: OwnedObjectPath,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Device {
-    pub name: String,
-    pub connected: bool,
-    path: OwnedObjectPath,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -74,16 +62,18 @@ pub enum Change {
     Wifi(bool),
     /// Joins the network, or leaves it when it is in use
     Network(Network),
+    /// All Bluetooth adapters
     Bluetooth(bool),
+    /// One of several
+    BluetoothAdapter(OwnedObjectPath, bool),
     /// Connects the device, or disconnects it
-    Device(Device),
+    Device(bluetooth::Device),
     Airplane(bool),
     PowerMode(String),
     Brightness(u32),
     KeyboardLight(u32),
 }
 
-const BLUEZ: &str = "org.bluez";
 const UPOWER: &str = "org.freedesktop.UPower";
 const POWER_MODES: &str = "org.freedesktop.UPower.PowerProfiles";
 const DAEMON: &str = "com.system76.CosmicSettingsDaemon";
@@ -98,17 +88,18 @@ impl System {
 
     /// Also true if there is no Bluetooth
     pub fn bluetooth_is_off(&self) -> bool {
-        self.bluetooth.as_ref().is_none_or(|radio| !radio.on)
+        self.bluetooth.as_ref().is_none_or(|radio| !radio.is_on())
     }
 
     /// Shows a change before the services have made it, so the menu answers at once.
     pub fn expect(&mut self, change: &Change) {
         match change {
             Change::Wifi(on) => self.expect_wifi(*on),
-            Change::Bluetooth(on) => self.expect_bluetooth(*on),
+            Change::Bluetooth(on) => self.expect_bluetooth(None, *on),
+            Change::BluetoothAdapter(adapter, on) => self.expect_bluetooth(Some(adapter), *on),
             Change::Airplane(on) => {
                 self.expect_wifi(!on);
-                self.expect_bluetooth(!on);
+                self.expect_bluetooth(None, !on);
             }
             Change::PowerMode(mode) => {
                 if let Some(power) = &mut self.power {
@@ -132,9 +123,9 @@ impl System {
         }
     }
 
-    fn expect_bluetooth(&mut self, on: bool) {
+    fn expect_bluetooth(&mut self, only: Option<&OwnedObjectPath>, on: bool) {
         if let Some(bluetooth) = &mut self.bluetooth {
-            bluetooth.on = on;
+            bluetooth.expect(only, on);
         }
     }
 }
@@ -146,12 +137,12 @@ pub async fn read(adapter: Option<String>, with_networks: bool) -> System {
     if let Ok(bus) = &system {
         let (wifi, bluetooth, power, keyboard) = tokio::join!(
             wifi::read(bus, adapter.as_deref(), with_networks),
-            read_bluetooth(bus),
+            bluetooth::read(bus),
             read_power(bus),
             read_keyboard(bus),
         );
         state.wifi = wifi.ok().flatten();
-        state.bluetooth = bluetooth.ok().flatten();
+        state.bluetooth = bluetooth.ok();
         state.power = power.ok();
         state.keyboard = keyboard.ok().flatten();
     }
@@ -180,27 +171,32 @@ async fn try_change(change: &Change) -> zbus::Result<()> {
     let bus = Connection::system().await?;
     match change {
         Change::Wifi(on) => wifi::switch(&bus, *on).await?,
-        Change::Bluetooth(on) => set_bluetooth(&bus, *on).await?,
+        Change::Bluetooth(on) => bluetooth::switch(&bus, None, *on).await?,
+        Change::BluetoothAdapter(adapter, on) => {
+            bluetooth::switch(&bus, Some(adapter), *on).await?;
+        }
         Change::Airplane(on) => {
             // One radio that fails shouldn't leave the others as they were
             let (wifi, mobile, bluetooth) = tokio::join!(
                 wifi::switch(&bus, !on),
                 wifi::switch_mobile(&bus, !on),
-                set_bluetooth(&bus, !on)
+                async {
+                    match bluetooth::read(&bus).await {
+                        Ok(_) => bluetooth::switch(&bus, None, !on).await,
+                        // Without BlueZ there is nothing to switch
+                        Err(_) => Ok(()),
+                    }
+                }
             );
             wifi.and(mobile).and(bluetooth)?;
         }
         Change::Network(network) => join_or_leave(&bus, network).await?,
         Change::Device(device) => {
-            let method = if device.connected {
-                "Disconnect"
+            if device.connected {
+                bluetooth::disconnect(&bus, &device.path).await?;
             } else {
-                "Connect"
-            };
-            Proxy::new(&bus, BLUEZ, &device.path, "org.bluez.Device1")
-                .await?
-                .call_method(method, &())
-                .await?;
+                bluetooth::connect(&bus, &device.path).await?;
+            }
         }
         Change::PowerMode(mode) => {
             power_modes(&bus)
@@ -219,14 +215,6 @@ async fn try_change(change: &Change) -> zbus::Result<()> {
     Ok(())
 }
 
-async fn set_bluetooth(bus: &Connection, on: bool) -> zbus::Result<()> {
-    let Ok(Some(bluetooth)) = read_bluetooth(bus).await else {
-        return Ok(());
-    };
-    let adapter = Proxy::new(bus, BLUEZ, bluetooth.adapter, "org.bluez.Adapter1").await?;
-    Ok(adapter.set_property("Powered", on).await?)
-}
-
 async fn join_or_leave(bus: &Connection, network: &Network) -> zbus::Result<()> {
     let Some(wifi) = wifi::read(bus, None, false).await? else {
         return Ok(());
@@ -238,40 +226,6 @@ async fn join_or_leave(bus: &Connection, network: &Network) -> zbus::Result<()> 
         eprintln!("{} can't be joined", network.name);
     }
     Ok(())
-}
-
-async fn read_bluetooth(bus: &Connection) -> zbus::Result<Option<Bluetooth>> {
-    type Objects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedVariant>>>;
-    let manager = Proxy::new(bus, BLUEZ, "/", "org.freedesktop.DBus.ObjectManager").await?;
-    let objects: Objects = manager.call("GetManagedObjects", &()).await?;
-    let is =
-        |value: Option<&OwnedVariant>| value.and_then(|v| bool::try_from(v).ok()).unwrap_or(false);
-    let mut adapter = None;
-    let mut devices = Vec::new();
-    for (path, interfaces) in objects {
-        if let Some(found) = interfaces.get("org.bluez.Adapter1")
-            && adapter.is_none()
-        {
-            adapter = Some((path, is(found.get("Powered"))));
-        } else if let Some(device) = interfaces.get("org.bluez.Device1")
-            && is(device.get("Paired"))
-            && let Some(name) = device
-                .get("Alias")
-                .and_then(|name| <&str>::try_from(name).ok())
-        {
-            devices.push(Device {
-                name: name.to_owned(),
-                connected: is(device.get("Connected")),
-                path,
-            });
-        }
-    }
-    devices.sort_by(|a, b| (!a.connected, &a.name).cmp(&(!b.connected, &b.name)));
-    Ok(adapter.map(|(adapter, on)| Bluetooth {
-        on,
-        devices,
-        adapter,
-    }))
 }
 
 async fn power_modes(bus: &Connection) -> zbus::Result<Proxy<'static>> {

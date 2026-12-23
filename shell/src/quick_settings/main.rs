@@ -11,6 +11,7 @@ use std::{
 };
 
 use bluecosm_shell::{
+    bluetooth::Bluetooth,
     config::{DARK_MODE, DO_NOT_DISTURB, Setting},
     kit::{self, Colors, Corner, End, Icon, SymbolEvents, colors},
     motion::Motion,
@@ -394,7 +395,11 @@ impl Menu {
     fn has(&self, cell: Cell) -> bool {
         match cell {
             Cell::Wifi => self.system.wifi.is_some(),
-            Cell::Bluetooth => self.system.bluetooth.is_some(),
+            Cell::Bluetooth => self
+                .system
+                .bluetooth
+                .as_ref()
+                .is_some_and(|bluetooth| !bluetooth.adapters.is_empty()),
             Cell::Keyboard => self.system.keyboard.is_some(),
             Cell::Microphone => self.sound.muted(Direction::Input).is_some(),
             Cell::Airplane => self.system.airplane().is_some(),
@@ -411,7 +416,7 @@ impl Menu {
                 (Icon::Wifi, on, switch)
             }
             Cell::Bluetooth => {
-                let on = self.system.bluetooth.as_ref().is_some_and(|radio| radio.on);
+                let on = self.system.bluetooth.as_ref().is_some_and(Bluetooth::is_on);
                 let switch = Message::Change(Change::Bluetooth(!on));
                 (Icon::Bluetooth, on, switch)
             }
@@ -548,18 +553,14 @@ fn networks(kit: Colors, wifi: &Wifi, progress: f32) -> Element<'_, Message> {
     kit.list(rows, "Wi-Fi settings", settings(None), progress)
 }
 
-fn bluetooth_devices(
-    kit: Colors,
-    bluetooth: &system::Bluetooth,
-    progress: f32,
-) -> Element<'_, Message> {
-    let rows = if !bluetooth.on {
+fn bluetooth_devices(kit: Colors, bluetooth: &Bluetooth, progress: f32) -> Element<'_, Message> {
+    let rows = if !bluetooth.is_on() {
         let turn_on = Message::Change(Change::Bluetooth(true));
         vec![kit.choice("Turn on Bluetooth", false, End::Empty, turn_on)]
-    } else if bluetooth.devices.is_empty() {
+    } else if bluetooth.paired().next().is_none() {
         vec![kit.note("No paired devices")]
     } else {
-        let devices = bluetooth.devices.iter().take(MOST).map(|device| {
+        let devices = bluetooth.paired().take(MOST).map(|device| {
             let connect = Message::Change(Change::Device(device.clone()));
             let end = if device.connected {
                 End::Action("Disconnect")
@@ -570,7 +571,7 @@ fn bluetooth_devices(
         });
         devices.collect()
     };
-    let settings = Message::Open(&["cosmic-settings", "bluetooth"]);
+    let settings = Message::Settings(vec!["bluetooth".to_owned()]);
     kit.list(rows, "Bluetooth settings", settings, progress)
 }
 
@@ -599,7 +600,10 @@ fn open_settings(arguments: &[String]) -> io::Result<Child> {
     start(&beside)
         .or_else(|_| start(SETTINGS.as_ref()))
         .or_else(|_| {
-            let page = arguments.first().map(|_| "wireless");
+            let page = arguments.first().map(|page| match page.as_str() {
+                "wifi" => "wireless",
+                page => page,
+            });
             Command::new("cosmic-settings").args(page).spawn()
         })
 }

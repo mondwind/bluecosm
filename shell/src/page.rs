@@ -11,6 +11,7 @@ use iced::{
 use crate::{
     kit::{CHECK, Colors, FONT, Icon, RADIUS, fit, width},
     motion::Slide,
+    reveal::{OPENING, PAGE},
     switch::{Switch, between},
 };
 
@@ -18,7 +19,7 @@ const TEXT: f32 = 13.5;
 const MEDIUM: f32 = 12.5;
 const SMALL: f32 = 12.0;
 /// How wide a page gets, and the room next to it when the window is narrow
-const PAGE: f32 = 540.0;
+const WIDEST: f32 = 540.0;
 const MARGIN: f32 = 24.0;
 /// Where a row starts, and where its words start
 const EDGE: f32 = 10.0;
@@ -48,19 +49,35 @@ pub enum Pill {
     Danger,
 }
 
-/// A network, as a page shows it. The numbers say how much something shows, from 0 to 1.
+/// A network, as a page shows it
 pub struct NetworkRow<'a, M> {
     pub name: &'a str,
     pub secured: bool,
     pub arcs: usize,
+    pub state: RowState<M>,
+    /// Only for networks that this computer knows
+    pub more: Option<More<M>>,
+}
+
+/// A Bluetooth device, as a page shows it
+pub struct DeviceRow<'a, M> {
+    pub name: &'a str,
+    pub note: Option<String>,
+    pub icon: Icon,
+    pub state: RowState<M>,
+    /// Opens what you can do with it, and how far that is open. Only for known devices.
+    pub options: Option<(M, f32)>,
+}
+
+/// What a row for something to connect to has in common with others. The numbers say how much
+/// something shows, from 0 to 1.
+pub struct RowState<M> {
     pub status: Status<M>,
     /// Whether the pointer is on it
     pub pointed: f32,
     pub press: Option<M>,
     pub point: M,
     pub leave: M,
-    /// Only for networks that this computer knows
-    pub more: Option<More<M>>,
 }
 
 pub enum Status<M> {
@@ -71,9 +88,9 @@ pub enum Status<M> {
         leave: M,
         disconnect: M,
     },
-    Connecting,
+    /// Something is under way, such as “Connecting…”
+    Busy(&'static str),
     Joinable(M),
-    Away,
 }
 
 pub struct More<M> {
@@ -81,6 +98,12 @@ pub struct More<M> {
     pub code_open: bool,
     pub options: M,
     pub options_open: f32,
+}
+
+impl<M> RowState<M> {
+    fn is_connected(&self) -> bool {
+        matches!(self.status, Status::Connected { .. })
+    }
 }
 
 fn filled(color: Option<Color>, radius: f32) -> container::Style {
@@ -193,7 +216,7 @@ impl Colors {
         close: M,
     ) -> Element<'a, M> {
         const CLOSE: f32 = 36.0;
-        let side = ((room - PAGE) / 2.0).max(MARGIN);
+        let side = ((room - WIDEST) / 2.0).max(MARGIN);
         let right = side.max(EDGE + CLOSE + 8.0);
         let title = container(title)
             .center_y(CLOSE)
@@ -236,14 +259,18 @@ impl Colors {
 
     /// Keeps a page in the middle and lets it scroll.
     pub fn page<'a, M: 'a>(self, content: impl Into<Element<'a, M>>) -> Element<'a, M> {
-        let content = container(content).max_width(PAGE).width(Length::Fill);
+        let content = container(content).max_width(WIDEST).width(Length::Fill);
         let content = container(content)
             .center_x(Length::Fill)
-            .padding(iced::padding::top(4).right(MARGIN).bottom(24).left(MARGIN));
-        self.scroll_with_bar(content)
+            .padding(iced::padding::top(16).right(MARGIN).bottom(24).left(MARGIN));
+        self.bar(content).id(PAGE).into()
     }
 
     pub fn scroll_with_bar<'a, M: 'a>(self, content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+        self.bar(content).into()
+    }
+
+    fn bar<'a, M: 'a>(self, content: impl Into<Element<'a, M>>) -> scrollable::Scrollable<'a, M> {
         let bar = scrollable::Scrollbar::new()
             .width(5)
             .scroller_width(5)
@@ -267,7 +294,6 @@ impl Colors {
                 };
                 style
             })
-            .into()
     }
 
     /// Everything on a page, with a line between the groups
@@ -351,10 +377,64 @@ impl Colors {
             .into()
     }
 
-    /// A row that opens a page inside this one
-    pub fn inner_page<'a, M: Clone + 'a>(self, name: &'a str, message: M) -> Element<'a, M> {
-        let arrow = self.sized(Icon::ChevronRight, self.quiet, 14.0);
-        self.page_row(self.words(name, TEXT, self.text), arrow, ROW, message)
+    /// A row that opens a page inside this one, with how things are there
+    pub fn inner_page<'a, M: Clone + 'a>(
+        self,
+        name: &'a str,
+        value: &'a str,
+        message: M,
+    ) -> Element<'a, M> {
+        let end = row![
+            self.words(value, MEDIUM, self.quiet),
+            self.sized(Icon::ChevronRight, self.quiet, 14.0)
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        self.page_row(self.words(name, TEXT, self.text), end, ROW, message)
+    }
+
+    /// Something to know about the whole page, above its groups
+    pub fn remark<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
+        container(self.explain(words))
+            .padding(iced::padding::top(2).right(EDGE).bottom(10).left(START))
+            .into()
+    }
+
+    /// Something that is wrong, with a button that may help
+    pub fn issue<'a, M: 'a>(
+        self,
+        words: &'a str,
+        button: Option<Element<'a, M>>,
+    ) -> Element<'a, M> {
+        let words = text(words).size(TEXT).font(FONT).color(self.text);
+        let content = row![container(words).width(Length::Fill)]
+            .push(button)
+            .spacing(12)
+            .align_y(Alignment::Center);
+        container(content)
+            .padding(iced::padding::vertical(6).left(START).right(EDGE))
+            .into()
+    }
+
+    /// A code to compare or to type somewhere else
+    pub fn digits<'a, M: 'a>(self, code: &str) -> Element<'a, M> {
+        // Thin spaces, since text can't have more room between its letters
+        let spaced: Vec<String> = code.chars().map(String::from).collect();
+        let digits = text(spaced.join("\u{2009}"))
+            .size(30)
+            .font(STRONG)
+            .color(self.text)
+            .wrapping(text::Wrapping::None);
+        container(digits)
+            .center_x(Length::Fill)
+            .padding([4, 0])
+            .into()
+    }
+
+    pub fn centered_note<'a, M: 'a>(self, words: String) -> Element<'a, M> {
+        container(self.words(words, MEDIUM, self.quiet))
+            .center_x(Length::Fill)
+            .into()
     }
 
     /// A row that opens another program
@@ -567,13 +647,20 @@ impl Colors {
             .into()
     }
 
-    /// Slides open what belongs to a row. At 0 it is closed, at 1 open.
+    /// Slides open what belongs to a row. At 0 it is closed, at 1 open. `opens` is false for what
+    /// is on its way out.
     pub fn slide<'a, M: 'a>(
         self,
         content: impl Into<Element<'a, M>>,
         progress: f32,
+        opens: bool,
     ) -> Element<'a, M> {
-        Slide::new(content, progress, self.surface).into()
+        let slide = container(Slide::new(content, progress, self.surface));
+        if opens {
+            slide.id(OPENING).into()
+        } else {
+            slide.into()
+        }
     }
 
     /// Something that opens under a row, in line with its words
@@ -590,7 +677,7 @@ impl Colors {
     }
 
     /// An explanation, which may take several lines
-    pub fn explain<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
+    pub fn explain<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
         text(words)
             .size(MEDIUM)
             .font(FONT)
@@ -647,12 +734,10 @@ impl Colors {
     }
 
     pub fn network<'a, M: Clone + 'a>(self, network: NetworkRow<'a, M>) -> Element<'a, M> {
-        let background = (network.pointed > 0.0).then_some(self.hover);
-        let behind = background.unwrap_or(self.surface);
-        let connected = matches!(network.status, Status::Connected { .. });
-        let ink = if connected { self.accent } else { self.text };
+        let state = network.state;
+        let behind = self.behind(&state);
+        let ink = self.ink(&state);
         let content = row![
-            self.check(connected),
             self.signal(network.arcs, ink, behind),
             self.words(fit(network.name, TEXT, 250.0), TEXT, self.text),
         ]
@@ -663,14 +748,91 @@ impl Colors {
         )
         .spacing(10)
         .align_y(Alignment::Center);
+        let end: Element<'a, M> = match network.more {
+            Some(more) => {
+                let shows = if state.is_connected() || more.code_open {
+                    1.0
+                } else {
+                    state.pointed
+                };
+                let color = if more.code_open {
+                    self.accent
+                } else {
+                    between(behind, self.quiet, shows)
+                };
+                let code: Element<'a, M> = if shows > 0.0 {
+                    let icon = self.sized(Icon::Code, color, 15.0);
+                    self.small_button(icon, 30.0, false, more.code)
+                } else {
+                    space().width(30).into()
+                };
+                row![code, self.options_button(more.options, more.options_open)].into()
+            }
+            None => space().width(58).into(),
+        };
+        self.connectable(state, content, 42.0, end)
+    }
+
+    pub fn device<'a, M: Clone + 'a>(self, device: DeviceRow<'a, M>) -> Element<'a, M> {
+        let note = device.note.map(|note| self.words(note, SMALL, self.quiet));
+        let name = self.words(fit(device.name, TEXT, 250.0), TEXT, self.text);
+        let content = row![
+            self.sized(device.icon, self.ink(&device.state), 16.0),
+            column![name].push(note).spacing(2)
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        let end = match device.options {
+            Some((message, open)) => self.options_button(message, open),
+            None => space().width(28).into(),
+        };
+        self.connectable(device.state, content, ROW, end)
+    }
+
+    /// The background of a row, for colours that fade into it
+    fn behind<M>(self, state: &RowState<M>) -> Color {
+        if state.pointed > 0.0 {
+            self.hover
+        } else {
+            self.surface
+        }
+    }
+
+    fn ink<M>(self, state: &RowState<M>) -> Color {
+        if state.is_connected() {
+            self.accent
+        } else {
+            self.text
+        }
+    }
+
+    /// The arrow that opens the list of what you can do
+    fn options_button<'a, M: Clone + 'a>(self, message: M, open: f32) -> Element<'a, M> {
+        let arrow = self.arrow(Icon::ChevronDown, 14.0, open * std::f32::consts::PI);
+        self.small_button(arrow, 28.0, open > 0.0, message)
+    }
+
+    /// A row for something to connect to: a check mark if it is, and how things are at the end
+    fn connectable<'a, M: Clone + 'a>(
+        self,
+        state: RowState<M>,
+        content: impl Into<Element<'a, M>>,
+        height: f32,
+        end: Element<'a, M>,
+    ) -> Element<'a, M> {
+        let behind = self.behind(&state);
+        let background = (state.pointed > 0.0).then_some(self.hover);
+        let content = row![self.check(state.is_connected()), content.into()]
+            .spacing(10)
+            .align_y(Alignment::Center);
         let main = button(container(content).center_y(Length::Fill))
-            .on_press_maybe(network.press)
+            .on_press_maybe(state.press)
             .padding(iced::padding::left(EDGE).right(6))
             .width(Length::Fill)
-            .height(42)
+            .height(height)
             .style(|_: &Theme, _| button::Style::default());
 
-        let status: Option<Element<'a, M>> = match network.status {
+        let status: Option<Element<'a, M>> = match state.status {
             Status::Connected {
                 pointed,
                 point,
@@ -694,45 +856,20 @@ impl Colors {
                     .style(|_: &Theme, _| button::Style::default());
                 Some(mouse_area(press).on_enter(point).on_exit(leave).into())
             }
-            Status::Connecting => Some(
-                container(self.words("Connecting…", MEDIUM, self.quiet))
+            Status::Busy(words) => Some(
+                container(self.words(words, MEDIUM, self.quiet))
                     .padding([0, 8])
                     .into(),
             ),
-            Status::Joinable(join) if network.pointed > 0.0 => {
-                let color = between(behind, self.accent, network.pointed);
+            Status::Joinable(join) if state.pointed > 0.0 => {
+                let color = between(behind, self.accent, state.pointed);
                 let press = button(container(self.words("Connect", MEDIUM, color)).center_y(28))
                     .on_press(join)
                     .padding([0, 8])
                     .style(|_: &Theme, _| button::Style::default());
                 Some(press.into())
             }
-            Status::Joinable(_) | Status::Away => None,
-        };
-        let end: Element<'a, M> = match network.more {
-            Some(more) => {
-                let shows = if connected || more.code_open {
-                    1.0
-                } else {
-                    network.pointed
-                };
-                let color = if more.code_open {
-                    self.accent
-                } else {
-                    between(behind, self.quiet, shows)
-                };
-                let code: Element<'a, M> = if shows > 0.0 {
-                    let icon = self.sized(Icon::Code, color, 15.0);
-                    self.small_button(icon, 30.0, false, more.code)
-                } else {
-                    space().width(30).into()
-                };
-                let turn = more.options_open * std::f32::consts::PI;
-                let arrow = self.arrow(Icon::ChevronDown, 14.0, turn);
-                let open = more.options_open > 0.0;
-                row![code, self.small_button(arrow, 28.0, open, more.options)].into()
-            }
-            None => space().width(58).into(),
+            Status::Joinable(_) => None,
         };
         let content = row![main]
             .push(status)
@@ -740,8 +877,8 @@ impl Colors {
             .align_y(Alignment::Center)
             .padding(iced::padding::right(6));
         mouse_area(container(content).style(move |_: &Theme| filled(background, RADIUS)))
-            .on_enter(network.point)
-            .on_exit(network.leave)
+            .on_enter(state.point)
+            .on_exit(state.leave)
             .into()
     }
 

@@ -124,7 +124,7 @@ impl State {
             Group {
                 title: Some("Vision"),
                 rows: vec![
-                    kit.inner_page("Magnifier", crate::Message::Go(Page::Magnifier)),
+                    kit.inner_page("Magnifier", "", crate::Message::Go(Page::Magnifier)),
                     kit.toggle(
                         SHAKE,
                         Some(SHAKE_NOTE),
@@ -142,6 +142,7 @@ impl State {
                 title: Some("Mobility"),
                 rows: vec![kit.inner_page(
                     "On-screen keyboard",
+                    "",
                     crate::Message::Go(Page::ScreenKeyboard),
                 )],
             },

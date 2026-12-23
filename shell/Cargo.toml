@@ -22,7 +22,7 @@ qrcode = { version = "0.14", default-features = false }
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["net", "process", "sync", "time", "macros"] }
-zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
 
 # COSMIC's sound service. It holds no interface code.
 [dependencies.cosmic-settings-audio-client]
