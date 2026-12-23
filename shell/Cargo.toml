@@ -1,0 +1,28 @@
+[package]
+name = "bluecosm-shell"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Bluecosm's own desktop interface, starting with quick settings"
+repository = "https://github.com/mondwind/bluecosm"
+
+[[bin]]
+name = "bluecosm-quick-settings"
+path = "src/main.rs"
+
+[dependencies]
+futures = "0.3"
+iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "svg", "wayland", "advanced"] }
+iced_exwlshell = { version = "0.21", default-features = false, features = ["macros"] }
+tokio = { version = "1", features = ["net", "process", "sync", "time", "macros"] }
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
+
+# COSMIC's sound service. It holds no interface code.
+[dependencies.cosmic-settings-audio-client]
+git = "https://github.com/pop-os/cosmic-settings-daemon"
+tag = "epoch-1.12.0"
+features = ["codec"]
+
+[profile.release]
+lto = "thin"
+strip = true
