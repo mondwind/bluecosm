@@ -2,6 +2,7 @@
 
 pub mod apps;
 pub mod attempt;
+pub mod banners;
 pub mod bluetooth;
 pub mod charge;
 mod columns;
@@ -22,12 +23,14 @@ mod manager;
 pub mod mixer;
 pub mod motion;
 pub mod network;
+pub mod notices;
 pub mod page;
 pub mod paper;
 pub mod pen;
 pub mod pictures;
 pub mod pointing;
 pub mod power;
+pub mod quiet;
 pub mod reveal;
 pub mod screen;
 pub mod seat;

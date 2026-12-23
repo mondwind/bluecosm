@@ -24,15 +24,15 @@ use crate::{
     motion::{Motion, mix},
 };
 
-const HEIGHT: f32 = 32.0;
-const BAR: f32 = 5.0;
+pub(crate) const HEIGHT: f32 = 32.0;
+pub(crate) const BAR: f32 = 5.0;
 /// While the pointer is on it
 const BAR_ACTIVE: f32 = 8.0;
-const DOT: f32 = 2.0;
+pub(crate) const DOT: f32 = 2.0;
 /// From the middle of one dot to the middle of the next
-const STEP: f32 = 6.0;
+pub(crate) const STEP: f32 = 6.0;
 /// Between the end of the bar and the first dot
-const GAP: f32 = 4.0;
+pub(crate) const GAP: f32 = 4.0;
 /// The handle, which shows only while dragging
 const HANDLE: Size = Size::new(3.0, 18.0);
 /// The round knob of a line of hues, or of a day
@@ -330,12 +330,12 @@ pub fn hue(color: Color) -> Option<f32> {
 }
 
 /// The value at this distance from the start of the line
-fn value_at(x: f32, width: f32, max: u32) -> u32 {
+pub(crate) fn value_at(x: f32, width: f32, max: u32) -> u32 {
     ((x / width).clamp(0.0, 1.0) * max as f32).round() as u32
 }
 
 /// Draws a bar with round ends, or a dot, around the middle of the line.
-fn pill(renderer: &mut Renderer, line: Rectangle, x: f32, size: Size, color: Color) {
+pub(crate) fn pill(renderer: &mut Renderer, line: Rectangle, x: f32, size: Size, color: Color) {
     renderer.fill_quad(
         Quad {
             bounds: Rectangle {

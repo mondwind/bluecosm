@@ -18,6 +18,8 @@ use crate::{
 };
 
 const HEIGHT: f32 = 108.0;
+/// The room that the picture gets above its words
+const SCENE: f32 = 116.0;
 const PAD: f32 = 190.0;
 const SIDE: f32 = 150.0;
 
@@ -437,7 +439,10 @@ fn picture<'a>(content: &str, width: f32, height: f32) -> svg::Svg<'a> {
 }
 
 /// Puts something in a place of its own.
-fn at<'a, M: 'a>([x, y]: [f32; 2], content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+pub(crate) fn at<'a, M: 'a>(
+    [x, y]: [f32; 2],
+    content: impl Into<Element<'a, M>>,
+) -> Element<'a, M> {
     container(content)
         .padding(iced::padding::left(x).top(y))
         .into()
@@ -464,13 +469,14 @@ impl Colors {
             Beside::Nothing | Beside::Chart => (0.0, 0.0),
         };
         let beside = container(beside).center_x(side).clip(true);
-        self.scene(row![device, beside].spacing(gap), hands.caption(), width)
+        let picture = row![device, beside].spacing(gap);
+        self.scene((picture, SCENE), hands.caption(), width)
     }
 
     /// A picture that stays above the settings, with what it shows
-    fn scene<'a, M: 'a>(
+    pub(crate) fn scene<'a, M: 'a>(
         self,
-        picture: impl Into<Element<'a, M>>,
+        (picture, height): (impl Into<Element<'a, M>>, f32),
         caption: String,
         width: f32,
     ) -> Element<'a, M> {
@@ -481,7 +487,7 @@ impl Colors {
             .center()
             .width(Length::Fill);
         let content = column![
-            container(picture).center_x(Length::Fill).center_y(116),
+            container(picture).center_x(Length::Fill).center_y(height),
             container(caption).padding(iced::padding::left(START).right(EDGE)),
             self.hairline(Length::Fill, 1),
         ]
@@ -706,7 +712,7 @@ impl Colors {
         });
         let screens = row(screens).spacing(10.0 * scale).align_y(Alignment::End);
         let picture = row![device, screens].spacing(34).align_y(Alignment::Center);
-        self.scene(picture, tablet.caption.to_owned(), width)
+        self.scene((picture, SCENE), tablet.caption.to_owned(), width)
     }
 
     fn screen<'a, M: Clone + 'a>(

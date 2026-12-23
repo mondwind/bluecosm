@@ -88,7 +88,8 @@ impl<T> Setting<T> {
 }
 
 impl<T: Copy + Serialize + DeserializeOwned> Setting<T> {
-    pub(crate) fn default(self) -> T {
+    /// What COSMIC starts with
+    pub fn usual(self) -> T {
         self.default
     }
 

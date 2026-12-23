@@ -48,7 +48,7 @@ pub struct Corners {
 
 impl Default for Corners {
     fn default() -> Self {
-        CORNERS.default()
+        CORNERS.usual()
     }
 }
 

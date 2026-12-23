@@ -48,6 +48,10 @@ One window with every page in a quiet sidebar. So far it has these pages:
   shortcut, it doesn't do anything. The list of layouts comes from `xkeyboard-config`.
 - Mouse, touchpad & tablet: speed, buttons, scrolling and taps, each with a drawing of what it does, and
   the screen a drawing tablet uses. The shape of a tablet comes from `libwacom`'s files.
+- Notifications: Do Not Disturb, for a while, during quiet hours or while the screen is shared, and how long
+  and how many banners show. `bluecosm-saver` turns it on and off, and counts what arrives meanwhile. It uses
+  `pw-dump` from `pipewire-utils` to know whether the screen is shared. COSMIC always shows banners next to the
+  panel's bell, whatever its setting for that says, so there is no such setting here.
 - Accessibility: pointer size, shake to find, mono audio, magnifier options and the on-screen keyboard
 
 While something connects, a dashed line fills along its row. If it doesn't connect, the row offers to
@@ -65,8 +69,8 @@ pages open COSMIC Settings until they are designed. "Add network", "Add profile"
 a connection open `nm-connection-editor`, which is in the image.
 
 Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network`, `appearance`, `wallpaper`,
-`sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet` or `accessibility` for a page. Quick settings
-opens it too, if both programs are in the same folder or on the `PATH`.
+`sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`, `notifications` or
+`accessibility` for a page. Quick settings opens it too, if both programs are in the same folder or on the `PATH`.
 
 ## Code
 
@@ -98,6 +102,9 @@ Both programs share these files:
 - `src/pointing.rs`: mice, touchpads and tablets, and COSMIC's settings for them
 - `src/hands.rs`: the drawings of the mouse, touchpad and tablet page
 - `src/paper.rs`, `src/pen.rs`: the place to try a pen, and how hard it presses
+- `src/quiet.rs`: Do Not Disturb, and what turns it on and off
+- `src/banners.rs`: COSMIC's settings for banners, and a real one to try them
+- `src/notices.rs`: the controls of the Notifications page
 - `src/mixer.rs`: the controls of the Sound page
 - `src/listen.rs`: how loud a microphone hears, and the sound that tests an output, through `pw-cat`
 - `src/apps.rs`: the icons of apps

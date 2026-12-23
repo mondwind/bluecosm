@@ -2,7 +2,8 @@
 //! COSMIC Settings.
 //!
 //! It can start on a page: `bluecosm-settings wifi`, `bluetooth`, `network`, `appearance`,
-//! `wallpaper`, `sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet` or `accessibility`. With
+//! `wallpaper`, `sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`,
+//! `notifications` or `accessibility`. With
 //! the name of a network after `wifi`, it asks for that network's password.
 
 mod accessibility;
@@ -11,6 +12,7 @@ mod bluetooth;
 mod keyboard;
 mod mouse;
 mod network;
+mod notifications;
 mod power;
 mod sound;
 mod wallpaper;
@@ -81,6 +83,7 @@ pub enum Page {
     Shortcuts,
     ShortcutGroup(Category),
     Mouse(Tab),
+    Notifications,
     Accessibility,
     Magnifier,
     ScreenKeyboard,
@@ -105,6 +108,7 @@ impl Page {
             Self::Shortcuts => "Keyboard shortcuts",
             Self::ShortcutGroup(category) => category.name(),
             Self::Mouse(_) => "Mouse & touchpad",
+            Self::Notifications => "Notifications",
             Self::Accessibility => "Accessibility",
             Self::Magnifier => "Magnifier",
             Self::ScreenKeyboard => "On-screen keyboard",
@@ -129,6 +133,7 @@ impl Page {
             | Self::Power
             | Self::Keyboard
             | Self::Mouse(_)
+            | Self::Notifications
             | Self::Accessibility => None,
         }
     }
@@ -277,9 +282,8 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::Bell,
             "Notifications",
-            // COSMIC Settings has no page for them, so this opens its first page
-            Place::Cosmic(""),
-            "quiet do not disturb",
+            Place::Here(Page::Notifications),
+            "quiet do not disturb banners",
         ),
         entry(
             Icon::Apps,
@@ -344,6 +348,7 @@ pub enum Message {
     Power(power::Message),
     Keyboard(keyboard::Message),
     Mouse(mouse::Message),
+    Notifications(notifications::Message),
     Accessibility(accessibility::Message),
     /// This, once there is a picture of the window from before it
     Turn(window::Screenshot, Box<Message>),
@@ -426,6 +431,7 @@ struct Window {
     power: power::State,
     keyboard: keyboard::State,
     mouse: mouse::State,
+    notifications: notifications::State,
     /// The circle in which the window turns from light to dark, or back
     spread: Spread,
     accessibility: accessibility::State,
@@ -492,6 +498,7 @@ impl Window {
             Some("mouse") => Page::Mouse(Tab::Mouse),
             Some("touchpad") => Page::Mouse(Tab::Touchpad),
             Some("tablet") => Page::Mouse(Tab::Tablet),
+            Some("notifications") => Page::Notifications,
             Some("accessibility") => Page::Accessibility,
             _ => Page::Wifi,
         };
@@ -518,6 +525,7 @@ impl Window {
             power: power::State::new(),
             keyboard: keyboard::State::new(),
             mouse: mouse::State::new(),
+            notifications: notifications::State::new(),
             spread: Spread::default(),
             accessibility: accessibility::State::read(),
         };
@@ -528,10 +536,12 @@ impl Window {
         let power = window.power.go(page, window.now);
         let keyboard = window.keyboard.go(page, window.now);
         let mouse = window.mouse.go(page, window.now);
+        let notifications = window.notifications.go(page, window.now);
         let tasks = [
             read,
             keyboard.map(Message::from),
             mouse.map(Message::from),
+            notifications.map(Message::from),
             power.map(Message::from),
             appearance.map(Message::from),
             wallpaper.map(Message::from),
@@ -552,6 +562,7 @@ impl Window {
             || self.power.is_moving(self.now)
             || self.keyboard.is_moving(self.now)
             || self.mouse.is_moving(self.now)
+            || self.notifications.is_moving(self.now)
             || self.spread.is_moving(self.now);
         let frames = if moving {
             window::frames().map(|_| Message::Frame)
@@ -570,6 +581,7 @@ impl Window {
             self.sound.subscription().map(Message::from),
             self.power.subscription().map(Message::from),
             self.keyboard.subscription().map(Message::from),
+            self.notifications.subscription().map(Message::from),
             window::open_events().map(Message::Opened),
             window::close_requests().map(|_| Message::Close),
             Subscription::run(asked_to_close),
@@ -672,6 +684,7 @@ impl Window {
                     let power = self.power.go(page, self.now).map(Message::from);
                     let keyboard = self.keyboard.go(page, self.now).map(Message::from);
                     let mouse = self.mouse.go(page, self.now).map(Message::from);
+                    let notifications = self.notifications.go(page, self.now);
                     let read = self.read_system();
                     let all = [
                         left,
@@ -680,6 +693,7 @@ impl Window {
                         power,
                         keyboard,
                         mouse,
+                        notifications.map(Message::from),
                         read,
                         to_top(),
                     ];
@@ -707,7 +721,10 @@ impl Window {
                 let looks = self.appearance.refresh().map(Message::from);
                 let wallpaper = self.wallpaper.refresh().map(Message::from);
                 let mouse = self.mouse.refresh(self.now).map(Message::from);
-                return Task::batch([looks, wallpaper, mouse, self.read_system()]);
+                let notifications = self.notifications.refresh(self.now);
+                let notifications = notifications.map(Message::from);
+                let system = self.read_system();
+                return Task::batch([looks, wallpaper, mouse, notifications, system]);
             }
             Message::System(changes, mut system) if changes == self.changes => {
                 let wifi = system.wifi.take();
@@ -773,6 +790,10 @@ impl Window {
             Message::Mouse(mouse::Message::SetUp) => {
                 return self.apply(Message::Go(Page::Mouse(Tab::Tablet)));
             }
+            Message::Notifications(message) => {
+                let task = self.notifications.update(message, self.now);
+                return task.map(Message::from);
+            }
             Message::Mouse(message) => {
                 return self.mouse.update(message, self.now).map(Message::from);
             }
@@ -795,6 +816,7 @@ impl Window {
                 self.power.reset(self.now);
                 self.keyboard.reset(self.now);
                 self.mouse.reset(self.now);
+                self.notifications.reset(self.now);
                 return self.bluetooth.reset(self.now);
             }
             Message::Move => return window::latest().and_then(window::drag),
@@ -1025,6 +1047,7 @@ impl Window {
                     self.keyboard.view(kit, self.now)
                 }
                 Page::Mouse(_) => self.mouse.view(kit, self.now),
+                Page::Notifications => self.notifications.view(kit, self.now),
                 Page::Accessibility => self.accessibility.view(kit),
                 Page::Magnifier => self.accessibility.magnifier(kit),
                 Page::ScreenKeyboard => self.accessibility.screen_keyboard(kit),
@@ -1038,8 +1061,13 @@ impl Window {
         let offer = self.power.offer_view(kit, self.now).or(offer);
         let offer = self.keyboard.offer_view(kit, self.now).or(offer);
         let offer = self.mouse.offer_view(kit, self.now).or(offer);
-        let has_picture = matches!(self.page, Page::Mouse(_)) && !searching;
-        let picture = has_picture.then(|| self.mouse.picture(kit, width, self.now));
+        let offer = self.notifications.offer_view(kit, self.now).or(offer);
+        let picture = match self.page {
+            _ if searching => None,
+            Page::Mouse(_) => Some(self.mouse.picture(kit, width, self.now)),
+            Page::Notifications => Some(self.notifications.picture(kit, width, self.now)),
+            _ => None,
+        };
         let (above, page) = if self.size.height < ROOMY_HEIGHT {
             let page = column![].push(picture).push(page).spacing(16);
             (None, page.into())
@@ -1109,6 +1137,10 @@ impl Window {
                 }
                 Place::Here(Page::Mouse(Tab::Mouse)) => {
                     let settings = self.mouse.settings();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                }
+                Place::Here(Page::Notifications) => {
+                    let settings = notifications::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
                 Place::Here(Page::Accessibility) => {
