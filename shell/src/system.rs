@@ -1,15 +1,14 @@
 //! Everything that the system tells and changes over D-Bus. A service that is missing, or a device
 //! this computer doesn't have, leaves its part empty.
 
-use std::collections::HashMap;
-
 use futures::StreamExt;
-use zbus::{Connection, OwnedObjectPath, OwnedVariant, Proxy};
+use zbus::{Connection, OwnedObjectPath, Proxy};
 
 use crate::{
     attempt::{News, follow},
     bluetooth::{self, Bluetooth},
     network::{self, ActiveVpn, Connections},
+    power::{self, Mode, Power},
     wifi::{self, Network, Wifi},
 };
 
@@ -25,13 +24,6 @@ pub struct System {
     /// Screen brightness in percent
     pub brightness: Option<u32>,
     pub keyboard: Option<KeyboardLight>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Power {
-    pub mode: String,
-    /// The modes this computer has, from least to most power
-    pub modes: Vec<String>,
 }
 
 /// Keyboards have only a few steps of light, so this counts steps.
@@ -78,13 +70,12 @@ pub enum Change {
     /// Connects the device, or disconnects it
     Device(bluetooth::Device),
     Airplane(bool),
-    PowerMode(String),
+    PowerMode(Mode),
     Brightness(u32),
     KeyboardLight(u32),
 }
 
 const UPOWER: &str = "org.freedesktop.UPower";
-const POWER_MODES: &str = "org.freedesktop.UPower.PowerProfiles";
 const DAEMON: &str = "com.system76.CosmicSettingsDaemon";
 const DAEMON_PATH: &str = "/com/system76/CosmicSettingsDaemon";
 
@@ -112,7 +103,7 @@ impl System {
             }
             Change::PowerMode(mode) => {
                 if let Some(power) = &mut self.power {
-                    power.mode.clone_from(mode);
+                    power.mode = *mode;
                 }
             }
             Change::Brightness(percent) => self.brightness = Some(*percent),
@@ -165,14 +156,14 @@ pub async fn read(details: Details) -> System {
             connections,
             network::read_vpns(bus),
             bluetooth::read(bus),
-            read_power(bus),
+            power::read_mode(bus),
             read_keyboard(bus),
         );
         state.wifi = wifi.ok().flatten();
         state.connections = connections.ok().flatten();
         state.vpns = vpns.unwrap_or_default();
         state.bluetooth = bluetooth.ok();
-        state.power = power.ok();
+        state.power = power;
         state.keyboard = keyboard.ok().flatten();
     }
     if let Ok(bus) = &session {
@@ -228,12 +219,7 @@ async fn try_change(change: &Change) -> zbus::Result<()> {
                 bluetooth::connect(&bus, &device.path).await?;
             }
         }
-        Change::PowerMode(mode) => {
-            power_modes(&bus)
-                .await?
-                .set_property("ActiveProfile", mode.as_str())
-                .await?;
-        }
+        Change::PowerMode(mode) => power::choose(&bus, *mode).await?,
         Change::KeyboardLight(level) => {
             keyboard_light(&bus)
                 .await?
@@ -257,24 +243,6 @@ async fn join_or_leave(bus: &Connection, network: &Network) -> zbus::Result<()> 
         eprintln!("{} can't be joined: {}", network.name, failure.why);
     }
     Ok(())
-}
-
-async fn power_modes(bus: &Connection) -> zbus::Result<Proxy<'static>> {
-    let path = "/org/freedesktop/UPower/PowerProfiles";
-    Proxy::new(bus, POWER_MODES, path, POWER_MODES).await
-}
-
-async fn read_power(bus: &Connection) -> zbus::Result<Power> {
-    let service = power_modes(bus).await?;
-    let modes: Vec<HashMap<String, OwnedVariant>> = service.get_property("Profiles").await?;
-    Ok(Power {
-        mode: service.get_property("ActiveProfile").await?,
-        modes: modes
-            .iter()
-            .filter_map(|mode| <&str>::try_from(mode.get("Profile")?).ok())
-            .map(str::to_owned)
-            .collect(),
-    })
 }
 
 async fn keyboard_light(bus: &Connection) -> zbus::Result<Proxy<'static>> {

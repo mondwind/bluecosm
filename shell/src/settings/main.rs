@@ -2,12 +2,14 @@
 //! COSMIC Settings.
 //!
 //! It can start on a page: `bluecosm-settings wifi`, `bluetooth`, `network`, `appearance`,
-//! `wallpaper`, `sound` or `accessibility`. With the name of a network after `wifi`, it asks for that network's password.
+//! `wallpaper`, `sound`, `power` or `accessibility`. With the name of a network after `wifi`, it
+//! asks for that network's password.
 
 mod accessibility;
 mod appearance;
 mod bluetooth;
 mod network;
+mod power;
 mod sound;
 mod wallpaper;
 mod wifi;
@@ -59,6 +61,7 @@ pub enum Page {
     Sound,
     SoundApps,
     SoundCards,
+    Power,
     Accessibility,
     Magnifier,
     ScreenKeyboard,
@@ -78,6 +81,7 @@ impl Page {
             Self::Sound => "Sound",
             Self::SoundApps => "Applications",
             Self::SoundCards => "Device profiles",
+            Self::Power => "Power & battery",
             Self::Accessibility => "Accessibility",
             Self::Magnifier => "Magnifier",
             Self::ScreenKeyboard => "On-screen keyboard",
@@ -97,6 +101,7 @@ impl Page {
             | Self::Appearance
             | Self::Wallpaper
             | Self::Sound
+            | Self::Power
             | Self::Accessibility => None,
         }
     }
@@ -200,8 +205,8 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::Battery,
             "Power & battery",
-            Place::Cosmic("power"),
-            "battery saver sleep charge",
+            Place::Here(Page::Power),
+            "battery saver sleep charge suspend screen mode performance led",
         ),
         entry(
             Icon::Keyboard,
@@ -282,6 +287,7 @@ pub enum Message {
     Appearance(appearance::Message),
     Wallpaper(wallpaper::Message),
     Sound(sound::Message),
+    Power(power::Message),
     Accessibility(accessibility::Message),
     /// This, once there is a picture of the window from before it
     Turn(window::Screenshot, Box<Message>),
@@ -359,6 +365,7 @@ struct Window {
     appearance: appearance::State,
     wallpaper: wallpaper::State,
     sound: sound::State,
+    power: power::State,
     /// The circle in which the window turns from light to dark, or back
     spread: Spread,
     accessibility: accessibility::State,
@@ -420,6 +427,7 @@ impl Window {
             Some("appearance") => Page::Appearance,
             Some("wallpaper") => Page::Wallpaper,
             Some("sound") => Page::Sound,
+            Some("power") => Page::Power,
             Some("accessibility") => Page::Accessibility,
             _ => Page::Wifi,
         };
@@ -443,6 +451,7 @@ impl Window {
             appearance: appearance::State::read(),
             wallpaper: wallpaper::State::new(),
             sound: sound::State::new(),
+            power: power::State::new(),
             spread: Spread::default(),
             accessibility: accessibility::State::read(),
         };
@@ -450,8 +459,10 @@ impl Window {
         let read = window.read_system();
         let appearance = window.appearance.go(page, window.now);
         let wallpaper = window.wallpaper.go(page, window.now);
+        let power = window.power.go(page, window.now);
         let tasks = [
             read,
+            power.map(Message::from),
             appearance.map(Message::from),
             wallpaper.map(Message::from),
         ];
@@ -468,6 +479,7 @@ impl Window {
             || self.appearance.is_moving(self.now)
             || self.wallpaper.is_moving(self.now)
             || self.sound.is_moving(self.now)
+            || self.power.is_moving(self.now)
             || self.spread.is_moving(self.now);
         let frames = if moving {
             window::frames().map(|_| Message::Frame)
@@ -484,6 +496,7 @@ impl Window {
             session,
             self.wallpaper.subscription().map(Message::from),
             self.sound.subscription().map(Message::from),
+            self.power.subscription().map(Message::from),
             window::open_events().map(Message::Opened),
             window::close_requests().map(|_| Message::Close),
             Subscription::run(asked_to_close),
@@ -582,7 +595,9 @@ impl Window {
                     self.sound.go(page, self.now);
                     let looks = self.appearance.go(page, self.now).map(Message::from);
                     let wallpaper = self.wallpaper.go(page, self.now).map(Message::from);
-                    return Task::batch([left, looks, wallpaper, self.read_system(), to_top()]);
+                    let power = self.power.go(page, self.now).map(Message::from);
+                    let read = self.read_system();
+                    return Task::batch([left, looks, wallpaper, power, read, to_top()]);
                 }
             }
             Message::Cosmic(page) => {
@@ -600,6 +615,7 @@ impl Window {
             Message::Refresh => {
                 self.accessibility = accessibility::State::read();
                 self.sound.refresh();
+                self.power.refresh();
                 let looks = self.appearance.refresh().map(Message::from);
                 let wallpaper = self.wallpaper.refresh().map(Message::from);
                 return Task::batch([looks, wallpaper, self.read_system()]);
@@ -635,7 +651,8 @@ impl Window {
                     || self.network.is_opening(before)
                     || self.appearance.is_opening(before)
                     || self.wallpaper.is_opening(before)
-                    || self.sound.is_opening(before);
+                    || self.sound.is_opening(before)
+                    || self.power.is_opening(before);
                 let reveal = if opening { reveal() } else { Task::none() };
                 return Task::batch(fields).chain(reveal);
             }
@@ -658,6 +675,9 @@ impl Window {
             Message::Sound(message) => {
                 return self.sound.update(message, self.now).map(Message::from);
             }
+            Message::Power(message) => {
+                return self.power.update(message, self.now).map(Message::from);
+            }
             Message::Turn(before, message) => {
                 self.spread.start(before, self.now);
                 return self.apply(*message);
@@ -671,6 +691,7 @@ impl Window {
                 self.appearance.reset(self.now);
                 self.wallpaper.reset(self.now);
                 self.sound.reset(self.now);
+                self.power.reset(self.now);
                 return self.bluetooth.reset(self.now);
             }
             Message::Move => return window::latest().and_then(window::drag),
@@ -837,6 +858,7 @@ impl Window {
                 Page::Sound => self.sound.view(kit, self.now),
                 Page::SoundApps => self.sound.view_apps(kit, self.now),
                 Page::SoundCards => self.sound.view_cards(kit, self.now),
+                Page::Power => self.power.view(kit, self.now),
                 Page::Accessibility => self.accessibility.view(kit),
                 Page::Magnifier => self.accessibility.magnifier(kit),
                 Page::ScreenKeyboard => self.accessibility.screen_keyboard(kit),
@@ -847,6 +869,7 @@ impl Window {
         let own = self.wallpaper.offer_view(kit, self.now);
         let offer = own.map(|own| own.map(Message::from)).or(offer);
         let offer = self.sound.offer_view(kit, self.now).or(offer);
+        let offer = self.power.offer_view(kit, self.now).or(offer);
         column![top, stack![kit.page(page)].push(offer)].into()
     }
 
@@ -885,6 +908,10 @@ impl Window {
                 }
                 Place::Here(Page::Sound) => {
                     let settings = sound::SETTINGS.iter();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                }
+                Place::Here(Page::Power) => {
+                    let settings = power::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
                 Place::Here(Page::Accessibility) => {

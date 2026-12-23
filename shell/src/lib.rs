@@ -3,6 +3,7 @@
 pub mod apps;
 pub mod attempt;
 pub mod bluetooth;
+pub mod charge;
 pub mod config;
 pub mod day;
 pub mod dots;
@@ -19,6 +20,7 @@ pub mod motion;
 pub mod network;
 pub mod page;
 pub mod pictures;
+pub mod power;
 pub mod reveal;
 pub mod screen;
 pub mod single;

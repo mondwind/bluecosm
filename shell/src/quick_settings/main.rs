@@ -16,6 +16,7 @@ use bluecosm_shell::{
     kit::{self, Colors, Corner, End, Icon, SymbolEvents},
     motion::Motion,
     network::ActiveVpn,
+    power::Mode,
     single,
     sound::{self, Direction, Sound},
     symbol::Symbol,
@@ -438,8 +439,8 @@ impl Menu {
             && power.modes.len() > 1
         {
             let steps = power.modes.iter().map(|mode| {
-                let choose = Message::Change(Change::PowerMode(mode.clone()));
-                kit.step(mode_name(mode), *mode == power.mode, choose)
+                let choose = Message::Change(Change::PowerMode(*mode));
+                kit.step(mode_name(*mode), *mode == power.mode, choose)
             });
             let steps = row(steps).spacing(4).into();
             lines.push(kit.line(Icon::PowerMode, None, steps, None));
@@ -631,12 +632,11 @@ fn bluetooth_devices(kit: Colors, bluetooth: &Bluetooth, progress: f32) -> Eleme
     kit.list(rows, "Bluetooth settings", settings, progress)
 }
 
-fn mode_name(mode: &str) -> &str {
+fn mode_name(mode: Mode) -> &'static str {
     match mode {
-        "power-saver" => "Saver",
-        "balanced" => "Balanced",
-        "performance" => "Fast",
-        other => other,
+        Mode::Saver => "Saver",
+        Mode::Balanced => "Balanced",
+        Mode::Performance => "Fast",
     }
 }
 

@@ -39,6 +39,11 @@ One window with every page in a quiet sidebar. So far it has these pages:
 - Sound: volumes, devices and balance, the volume of each app, and the profiles of sound cards. The level
   of the microphone and the sound that tests a side need `pw-cat`, from `pipewire-utils`. Nothing listens
   to the microphone unless this page is open and in use.
+- Power & battery: the charge and its last twelve hours, battery health, other devices with a battery, power
+  modes, when the screen turns off and the computer sleeps, and the light of a Thelio's power button. The page
+  needs UPower, and power-profiles-daemon or system76-power for the modes. `bluecosm-saver` saves power by itself
+  once the battery is low, if that is turned on. It has to run as long as the session does. Without it, that only
+  works while the page is open.
 - Accessibility: pointer size, shake to find, mono audio, magnifier options and the on-screen keyboard
 
 While something connects, a dashed line fills along its row. If it doesn't connect, the row offers to
@@ -54,7 +59,7 @@ pages open COSMIC Settings until they are designed. "Add network", "Add profile"
 a connection open `nm-connection-editor`, which is in the image.
 
 Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network`, `appearance`, `wallpaper`,
-`sound` or `accessibility` for a page. Quick settings opens it too, if both programs are in the same folder or on the `PATH`.
+`sound`, `power` or `accessibility` for a page. Quick settings opens it too, if both programs are in the same folder or on the `PATH`.
 
 ## Code
 
@@ -77,6 +82,8 @@ Both programs share these files:
 - `src/day.rs`: when the sun rises and sets
 - `src/files.rs`: the system's window for choosing a file
 - `src/sound.rs`: COSMIC's sound service
+- `src/power.rs`: batteries and power modes, and saving power by itself
+- `src/charge.rs`: the controls of the Power & battery page
 - `src/mixer.rs`: the controls of the Sound page
 - `src/listen.rs`: how loud a microphone hears, and the sound that tests an output, through `pw-cat`
 - `src/apps.rs`: the icons of apps

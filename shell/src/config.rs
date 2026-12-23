@@ -73,7 +73,11 @@ impl<T> Setting<T> {
         }
     }
 
-    const fn for_this_computer(program: &'static str, name: &'static str, default: T) -> Self {
+    pub(crate) const fn for_this_computer(
+        program: &'static str,
+        name: &'static str,
+        default: T,
+    ) -> Self {
         Self {
             program,
             name,

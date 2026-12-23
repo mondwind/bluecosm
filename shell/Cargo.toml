@@ -14,6 +14,10 @@ path = "src/quick_settings/main.rs"
 name = "bluecosm-settings"
 path = "src/settings/main.rs"
 
+[[bin]]
+name = "bluecosm-saver"
+path = "src/saver/main.rs"
+
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 futures = "0.3"
@@ -26,7 +30,7 @@ raw-window-handle = "0.6"
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }
 sunrise = "2.1"
-tokio = { version = "1", features = ["net", "process", "sync", "time", "macros"] }
+tokio = { version = "1", features = ["net", "process", "sync", "time", "macros", "rt"] }
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
