@@ -6,7 +6,7 @@ use iced::{
         Id, Operation, operate,
         operation::{
             Outcome,
-            scrollable::{AbsoluteOffset, Scrollable, scroll_by},
+            scrollable::{AbsoluteOffset, Scrollable, scroll_by, scroll_to},
         },
     },
 };
@@ -18,6 +18,17 @@ pub(crate) const OPENING: Id = Id::new("opening");
 /// Scrolls just enough. Nothing happens if it can be seen already.
 pub fn reveal<M: Send + 'static>() -> Task<M> {
     operate(Reveal::default())
+}
+
+/// Goes back to the start of the page, for another page.
+pub fn to_top<M: Send + 'static>() -> Task<M> {
+    operate(scroll_to(
+        PAGE,
+        AbsoluteOffset {
+            x: None,
+            y: Some(0.0),
+        },
+    ))
 }
 
 #[derive(Default)]

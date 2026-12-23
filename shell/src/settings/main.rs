@@ -1,10 +1,11 @@
 //! Bluecosm's settings: one window with a quiet sidebar. Pages that it doesn't have yet open in
 //! COSMIC Settings.
 //!
-//! It can start on a page: `bluecosm-settings wifi`, `bluetooth`, `network` or `accessibility`. With
-//! the name of a network after `wifi`, it asks for that network's password.
+//! It can start on a page: `bluecosm-settings wifi`, `bluetooth`, `network`, `appearance` or
+//! `accessibility`. With the name of a network after `wifi`, it asks for that network's password.
 
 mod accessibility;
+mod appearance;
 mod bluetooth;
 mod network;
 mod wifi;
@@ -15,14 +16,16 @@ use std::{
 };
 
 use bluecosm_shell::{
-    config::DARK_MODE,
-    kit::{self, Colors, Icon, SymbolEvents, colors},
+    frost::Frost,
+    kit::{self, Colors, Icon, SymbolEvents},
     motion::{Motion, mix},
     page::{Group, Tint},
-    reveal::reveal,
+    reveal::{reveal, to_top},
     single,
+    spread::Spread,
     symbol::Symbol,
     system::{self, Change, Details, System},
+    themes::Mode,
 };
 use iced::{
     Color, Element, Length, Size, Subscription, Task, Theme, keyboard, mouse, padding,
@@ -47,6 +50,9 @@ pub enum Page {
     /// One of several Bluetooth adapters
     BluetoothAdapter,
     Network,
+    Appearance,
+    DarkTheme,
+    LightTheme,
     Accessibility,
     Magnifier,
     ScreenKeyboard,
@@ -59,6 +65,9 @@ impl Page {
             // An adapter has a name of its own, which the page shows instead
             Self::Bluetooth | Self::BluetoothAdapter => "Bluetooth",
             Self::Network => "Network",
+            Self::Appearance => "Appearance",
+            Self::DarkTheme => "Dark theme",
+            Self::LightTheme => "Light theme",
             Self::Accessibility => "Accessibility",
             Self::Magnifier => "Magnifier",
             Self::ScreenKeyboard => "On-screen keyboard",
@@ -70,12 +79,21 @@ impl Page {
         match self {
             Self::Magnifier | Self::ScreenKeyboard => Some(Self::Accessibility),
             Self::BluetoothAdapter => Some(Self::Bluetooth),
-            Self::Wifi | Self::Bluetooth | Self::Network | Self::Accessibility => None,
+            Self::DarkTheme | Self::LightTheme => Some(Self::Appearance),
+            Self::Wifi
+            | Self::Bluetooth
+            | Self::Network
+            | Self::Appearance
+            | Self::Accessibility => None,
         }
     }
 
     fn is_bluetooth(self) -> bool {
         matches!(self, Self::Bluetooth | Self::BluetoothAdapter)
+    }
+
+    fn is_appearance(self) -> bool {
+        matches!(self, Self::Appearance | Self::DarkTheme | Self::LightTheme)
     }
 }
 
@@ -133,8 +151,8 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::Palette,
             "Appearance",
-            Place::Cosmic("appearance"),
-            "dark light mode theme accent color text size",
+            Place::Here(Page::Appearance),
+            "dark light mode theme accent color colour font icons cursor glass density",
         ),
         entry(
             Icon::Picture,
@@ -244,7 +262,10 @@ pub enum Message {
     Wifi(wifi::Message),
     Bluetooth(bluetooth::Message),
     Network(network::Message),
+    Appearance(appearance::Message),
     Accessibility(accessibility::Message),
+    /// This, once there is a picture of the window from before it
+    Turn(window::Screenshot, Box<Message>),
     NextField,
     Escape,
     Ignore,
@@ -252,7 +273,10 @@ pub enum Message {
     Resize(Direction),
     Maximize,
     Maximized(bool),
-    Resized(f32),
+    Resized(Size),
+    Opened(window::Id),
+    /// The compositor can blur what is behind the window
+    Blurs(&'static Frost),
     Close,
 }
 
@@ -274,6 +298,12 @@ impl From<network::Message> for Message {
     }
 }
 
+impl From<appearance::Message> for Message {
+    fn from(message: appearance::Message) -> Self {
+        Self::Appearance(message)
+    }
+}
+
 impl From<accessibility::Message> for Message {
     fn from(message: accessibility::Message) -> Self {
         Self::Accessibility(message)
@@ -281,7 +311,6 @@ impl From<accessibility::Message> for Message {
 }
 
 struct Window {
-    dark: bool,
     page: Page,
     query: String,
     pointed: Option<&'static str>,
@@ -290,7 +319,10 @@ struct Window {
     names: Motion,
     wide: bool,
     maximized: bool,
-    width: f32,
+    size: Size,
+    /// The blur behind the window, and the area it has now
+    frost: Option<&'static Frost>,
+    frosted: Option<(Size, f32)>,
     /// The moment that movements are drawn for
     now: Instant,
     system: System,
@@ -299,6 +331,9 @@ struct Window {
     wifi: wifi::State,
     bluetooth: bluetooth::State,
     network: network::State,
+    appearance: appearance::State,
+    /// The circle in which the window turns from light to dark, or back
+    spread: Spread,
     accessibility: accessibility::State,
 }
 
@@ -309,7 +344,7 @@ fn main() -> iced::Result {
         .title("Settings")
         .subscription(Window::subscription)
         .theme(|window: &Window| {
-            if window.dark {
+            if window.appearance.is_dark() {
                 Theme::Dark
             } else {
                 Theme::Light
@@ -317,7 +352,7 @@ fn main() -> iced::Result {
         })
         .style(|window, _| iced::theme::Style {
             background_color: Color::TRANSPARENT,
-            text_color: colors(window.dark).text(),
+            text_color: window.appearance.look(window.now).text(),
         })
         .default_font(kit::FONT)
         .window(window::Settings {
@@ -355,11 +390,11 @@ impl Window {
         let page = match arguments.next().as_deref() {
             Some("bluetooth") => Page::Bluetooth,
             Some("network") => Page::Network,
+            Some("appearance") => Page::Appearance,
             Some("accessibility") => Page::Accessibility,
             _ => Page::Wifi,
         };
-        let window = Self {
-            dark: DARK_MODE.read(),
+        let mut window = Self {
             page,
             query: String::new(),
             pointed: None,
@@ -367,17 +402,22 @@ impl Window {
             names: Motion::new(1.0, 240),
             wide: true,
             maximized: false,
-            width: SIZE.width,
+            size: SIZE,
+            frost: None,
+            frosted: None,
             now: Instant::now(),
             system: System::default(),
             changes: 0,
             wifi: wifi::State::new(arguments.next()),
             bluetooth: bluetooth::State::new(),
             network: network::State::new(),
+            appearance: appearance::State::read(),
+            spread: Spread::default(),
             accessibility: accessibility::State::read(),
         };
         let read = window.read_system();
-        (window, read)
+        let appearance = window.appearance.go(page, window.now);
+        (window, Task::batch([read, appearance.map(Message::from)]))
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -386,7 +426,9 @@ impl Window {
             || self.names.is_moving(self.now)
             || self.wifi.is_moving(self.now)
             || self.bluetooth.is_moving(self.now)
-            || self.network.is_moving(self.now);
+            || self.network.is_moving(self.now)
+            || self.appearance.is_moving(self.now)
+            || self.spread.is_moving(self.now);
         let frames = if moving {
             window::frames().map(|_| Message::Frame)
         } else {
@@ -400,10 +442,11 @@ impl Window {
         Subscription::batch([
             frames,
             session,
+            window::open_events().map(Message::Opened),
             window::close_requests().map(|_| Message::Close),
             Subscription::run(asked_to_close),
             iced::time::every(Duration::from_secs(2)).map(|_| Message::Refresh),
-            window::resize_events().map(|(_, size)| Message::Resized(size.width)),
+            window::resize_events().map(|(_, size)| Message::Resized(size)),
             keyboard::listen().map(|event| match event {
                 keyboard::Event::KeyPressed {
                     key: keyboard::Key::Named(key),
@@ -431,6 +474,53 @@ impl Window {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        let message = match message {
+            Message::Appearance(appearance::Message::Customize(Mode::Dark)) => {
+                Message::Go(Page::DarkTheme)
+            }
+            Message::Appearance(appearance::Message::Customize(Mode::Light)) => {
+                Message::Go(Page::LightTheme)
+            }
+            message => message,
+        };
+        let turns = match &message {
+            Message::Go(page) => self.appearance.turns_on(*page),
+            Message::Appearance(message) => self.appearance.turns(message),
+            _ => false,
+        };
+        if turns {
+            return window::latest()
+                .and_then(window::screenshot)
+                .map(move |before| Message::Turn(before, Box::new(message.clone())));
+        }
+        let task = self.apply(message);
+        self.blur();
+        task
+    }
+
+    /// Keeps the blur behind the window in its shape.
+    fn blur(&mut self) {
+        let Some(frost) = self.frost else {
+            return;
+        };
+        let kit = self.appearance.look(self.now);
+        let radius = if self.maximized {
+            0.0
+        } else {
+            kit.window_radius()
+        };
+        let area = kit.is_glass().then_some((self.size, radius));
+        if area == self.frosted {
+            return;
+        }
+        self.frosted = area;
+        match area {
+            Some((size, radius)) => frost.cover(size, radius),
+            None => frost.clear(),
+        }
+    }
+
+    fn apply(&mut self, message: Message) -> Task<Message> {
         let before = self.now;
         if !matches!(message, Message::Ignore) {
             self.now = Instant::now();
@@ -447,7 +537,8 @@ impl Window {
                     self.page = page;
                     self.wifi.leave(self.now);
                     self.network.leave(self.now);
-                    return Task::batch([left, self.read_system()]);
+                    let looks = self.appearance.go(page, self.now).map(Message::from);
+                    return Task::batch([left, looks, self.read_system(), to_top()]);
                 }
             }
             Message::Cosmic(page) => {
@@ -463,9 +554,9 @@ impl Window {
                 self.show_names(!self.wide);
             }
             Message::Refresh => {
-                self.dark = DARK_MODE.read();
                 self.accessibility = accessibility::State::read();
-                return self.read_system();
+                let looks = self.appearance.refresh().map(Message::from);
+                return Task::batch([looks, self.read_system()]);
             }
             Message::System(changes, mut system) if changes == self.changes => {
                 let wifi = system.wifi.take();
@@ -485,14 +576,17 @@ impl Window {
                 return self.read_system();
             }
             Message::Frame => {
+                self.spread.finish(self.now);
                 let fields = [
+                    self.appearance.frame(self.now).map(Message::from),
                     self.wifi.focus_new_field(),
                     self.bluetooth.focus_new_field(),
                     self.network.focus_new_field(),
                 ];
                 let opening = self.wifi.is_opening(before)
                     || self.bluetooth.is_opening(before)
-                    || self.network.is_opening(before);
+                    || self.network.is_opening(before)
+                    || self.appearance.is_opening(before);
                 let reveal = if opening { reveal() } else { Task::none() };
                 return Task::batch(fields).chain(reveal);
             }
@@ -505,12 +599,23 @@ impl Window {
             Message::Wifi(message) => return self.wifi.update(message, self.now),
             Message::Bluetooth(message) => return self.bluetooth.update(message, self.now),
             Message::Network(message) => return self.network.update(message, self.now),
+            Message::Appearance(appearance::Message::Wallpaper) => {
+                return self.apply(Message::Cosmic("wallpaper"));
+            }
+            Message::Appearance(message) => {
+                return self.appearance.update(message, self.now).map(Message::from);
+            }
+            Message::Turn(before, message) => {
+                self.spread.start(before, self.now);
+                return self.apply(*message);
+            }
             Message::Accessibility(message) => self.accessibility.update(message),
             Message::NextField => return operation::focus_next(),
             Message::Escape => {
                 self.query.clear();
                 self.wifi.reset(self.now);
                 self.network.reset(self.now);
+                self.appearance.reset(self.now);
                 return self.bluetooth.reset(self.now);
             }
             Message::Move => return window::latest().and_then(window::drag),
@@ -518,11 +623,19 @@ impl Window {
                 return window::latest().and_then(move |id| window::drag_resize(id, direction));
             }
             Message::Maximize => return window::latest().and_then(window::toggle_maximize),
-            Message::Resized(width) => {
+            Message::Opened(id) => {
+                return window::run(id, Frost::of)
+                    .and_then(|frost| Task::done(Message::Blurs(frost)));
+            }
+            Message::Blurs(frost) => {
+                self.frost = Some(frost);
+                self.appearance.blurs = true;
+            }
+            Message::Resized(size) => {
                 // In a small window the page needs the room of the sidebar's names
-                let had_room = self.width >= ROOMY;
-                let has_room = width >= ROOMY;
-                self.width = width;
+                let had_room = self.size.width >= ROOMY;
+                let has_room = size.width >= ROOMY;
+                self.size = size;
                 if has_room != had_room {
                     self.show_names(has_room);
                 }
@@ -539,18 +652,18 @@ impl Window {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let kit = colors(self.dark);
+        let kit = self.appearance.look(self.now);
         let names = self.names.at(self.now);
-        let sidebar = container(self.sidebar(kit, names > 0.0))
+        let sidebar = kit
+            .side(self.sidebar(kit, names > 0.0), self.maximized)
             .width(mix(NARROW, WIDE, names))
             .clip(true);
         let content = row![sidebar, kit.divider(), self.content(kit)];
         let window = kit.window(content, self.maximized);
-        if self.maximized {
-            window
-        } else {
-            stack![window, edges()].into()
-        }
+        let edges = (!self.maximized).then(edges);
+        stack![window, self.spread.view(self.now)]
+            .push(edges)
+            .into()
     }
 
     fn show_names(&mut self, wide: bool) {
@@ -627,7 +740,7 @@ impl Window {
             .push(switch)
             .spacing(6)
             .align_y(iced::Center);
-        let room = self.width - mix(NARROW, WIDE, self.names.at(self.now)) - 1.0;
+        let room = self.size.width - mix(NARROW, WIDE, self.names.at(self.now)) - 1.0;
         let top = kit.page_top(room, title, Message::Close);
         let top = mouse_area(top)
             .on_press(Message::Move)
@@ -640,12 +753,17 @@ impl Window {
                 Page::Bluetooth => self.bluetooth.view(kit, self.now),
                 Page::BluetoothAdapter => self.bluetooth.view_adapter(kit, self.now),
                 Page::Network => self.network.view(kit, self.now),
+                Page::Appearance | Page::DarkTheme | Page::LightTheme => {
+                    self.appearance.view(kit, self.now).map(Message::from)
+                }
                 Page::Accessibility => self.accessibility.view(kit),
                 Page::Magnifier => self.accessibility.magnifier(kit),
                 Page::ScreenKeyboard => self.accessibility.screen_keyboard(kit),
             }
         };
-        column![top, kit.page(page)].into()
+        let offer = self.appearance.offer_view(kit, self.now);
+        let offer = offer.map(|offer| offer.map(Message::from));
+        column![top, stack![kit.page(page)].push(offer)].into()
     }
 
     /// The settings that match the search, and the pages that do if no setting on them does
@@ -672,6 +790,10 @@ impl Window {
                     let connections = self.network.names().map(str::to_owned);
                     let all = settings.into_iter().chain(connections);
                     names.extend(all.map(|name| (name, Page::Network)));
+                }
+                Place::Here(Page::Appearance) => {
+                    let settings = appearance::SETTINGS.iter();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
                 Place::Here(Page::Accessibility) => {
                     let settings = accessibility::SETTINGS.iter();

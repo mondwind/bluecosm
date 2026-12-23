@@ -5,6 +5,7 @@ use std::{path::PathBuf, time::Instant};
 
 use bluecosm_shell::{
     attempt::{Attempts, News, follow},
+    files,
     kit::{Colors, Icon},
     motion::{Motion, Shown},
     network::{self, Adapter, Connections, Login, Profile, Vpn},
@@ -18,6 +19,7 @@ use zbus::Connection;
 
 /// `NetworkManager`'s own editor, which COSMIC uses too
 const EDITOR: &str = "nm-connection-editor";
+const FILES: files::Kind = ("VPN configuration", &["*.ovpn", "*.conf"]);
 /// The names of the fields
 const USER: &str = "vpn-user";
 const PASSWORD: &str = "vpn-password";
@@ -356,9 +358,10 @@ impl State {
             Message::AddVpn if !self.adding => {
                 self.open.show(None, now);
                 self.adding = true;
-                return Task::perform(network::choose_file(), |file| {
-                    Message::Chosen(file.map_err(|why| why.to_string())).into()
-                });
+                return Task::perform(
+                    files::open("Select a VPN configuration file", FILES),
+                    |file| Message::Chosen(file.map_err(|why| why.to_string())).into(),
+                );
             }
             Message::Chosen(Ok(Some(file))) => {
                 if !network::is_wireguard(&file) {

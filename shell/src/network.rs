@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use futures::{StreamExt, future::join_all};
+use futures::future::join_all;
 use tokio::process::Command;
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, Proxy, Variant};
 
@@ -515,58 +515,6 @@ impl Agent {
     fn delete_secrets(&self, _connection: Settings, _path: OwnedObjectPath) {}
 }
 
-/// Asks for a file with the settings of a VPN, in the system's own window. None if that was closed.
-pub async fn choose_file() -> zbus::Result<Option<PathBuf>> {
-    const PORTAL: &str = "org.freedesktop.portal.Desktop";
-    const TOKEN: &str = "bluecosm_vpn";
-    type Filter<'a> = (&'a str, Vec<(u32, &'a str)>);
-    let bus = Connection::session().await?;
-    // The answer comes on an object whose name is known before, so that it can't be missed
-    let sender = bus.unique_name().map(ToString::to_string);
-    let sender = sender.unwrap_or_default();
-    let sender = sender.trim_start_matches(':').replace('.', "_");
-    let request = format!("/org/freedesktop/portal/desktop/request/{sender}/{TOKEN}");
-    let request = Proxy::new(&bus, PORTAL, request, "org.freedesktop.portal.Request").await?;
-    let mut responses = request.receive_signal("Response").await?;
-
-    let path = "/org/freedesktop/portal/desktop";
-    let chooser = "org.freedesktop.portal.FileChooser";
-    let chooser = Proxy::new(&bus, PORTAL, path, chooser).await?;
-    let filters: Vec<Filter<'_>> = vec![("VPN configuration", vec![(0, "*.ovpn"), (0, "*.conf")])];
-    let options: HashMap<&str, Variant<'_>> =
-        HashMap::from([("handle_token", TOKEN.into()), ("filters", filters.into())]);
-    let title = "Select a VPN configuration file";
-    chooser
-        .call_method("OpenFile", &("", title, options))
-        .await?;
-    let Some(response) = responses.next().await else {
-        return Ok(None);
-    };
-    let body = response.body();
-    let (_, mut results): (u32, HashMap<String, OwnedVariant>) = body.deserialize()?;
-    let files: Vec<String> = match results.remove("uris") {
-        Some(files) => files.try_into()?,
-        None => return Ok(None),
-    };
-    Ok(files.first().and_then(|file| file_path(file)))
-}
-
-/// The path in a `file://` address
-fn file_path(address: &str) -> Option<PathBuf> {
-    use std::os::unix::ffi::OsStringExt;
-    let mut bytes = address.strip_prefix("file://")?.bytes();
-    let mut path = Vec::new();
-    while let Some(byte) = bytes.next() {
-        path.push(if byte == b'%' {
-            let digits = [bytes.next()?, bytes.next()?];
-            u8::from_str_radix(std::str::from_utf8(&digits).ok()?, 16).ok()?
-        } else {
-            byte
-        });
-    }
-    Some(std::ffi::OsString::from_vec(path).into())
-}
-
 pub fn is_wireguard(file: &Path) -> bool {
     file.extension().is_some_and(|kind| kind == "conf")
 }
@@ -696,10 +644,7 @@ mod tests {
 
     #[test]
     fn reads_files_and_names() {
-        let path = file_path("file:///home/jo/My%20VPN%C3%A9.conf").unwrap();
-        assert_eq!(path, Path::new("/home/jo/My VPNé.conf"));
-        assert!(is_wireguard(&path));
-        assert_eq!(file_path("https://example.com/a.conf"), None);
+        assert!(is_wireguard(Path::new("/home/jo/My VPN.conf")));
         assert_eq!(device_name("My home-server.2026"), "Myhomeserver202");
         let said = "Connection 'home (new)' (4ad06b27-0000) successfully added.\n";
         assert_eq!(id_in(said), Some("4ad06b27-0000"));

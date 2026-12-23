@@ -1,4 +1,4 @@
-//! Attempts to connect to something: how far each one is, the dotted line that shows it, and why
+//! Attempts to connect to something: how far each one is, the dashed line that shows it, and why
 //! it failed.
 
 use std::time::{Duration, Instant};
@@ -72,7 +72,7 @@ where
     stream::select(news, work.filter_map(|()| ready(None)))
 }
 
-/// How the dotted line looks at one moment
+/// How the dashed line looks at one moment
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Line {
     /// How much of it is filled, from 0 to 1

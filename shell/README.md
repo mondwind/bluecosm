@@ -9,7 +9,7 @@ It is a prototype with two parts so far, and the system image doesn't include it
 
 One menu in the top right corner. The top row has the menu symbol, settings, lock and power off.
 Below are a grid of settings (Wi-Fi, Bluetooth, keyboard light, microphone, quiet and dark mode) and
-lines for volume, screen brightness and power mode. A setting that is on has a soft blue tint. The
+lines for volume, screen brightness and power mode. A setting that is on has a soft tint. The
 Wi-Fi setting shows the name of the network you are connected to. A VPN that is on has a row under the
 grid, with a button that disconnects it.
 
@@ -32,10 +32,15 @@ One window with every page in a quiet sidebar. So far it has these pages:
   page is open.
 - Network: cable and VPN connections. "Add VPN" takes an OpenVPN or WireGuard file, through `nmcli`.
   OpenVPN also needs `NetworkManager-openvpn`.
+- Appearance: light and dark mode, themes, density, frosted glass and window gaps. "Customize" changes
+  a theme's colours, corners, fonts and icons. A change shows at once and can be undone for a moment.
 - Accessibility: pointer size, shake to find, mono audio, magnifier options and the on-screen keyboard
 
-While something connects, a dotted line fills along its row. If it doesn't connect, the row offers to
+While something connects, a dashed line fills along its row. If it doesn't connect, the row offers to
 try again, and its arrow says why.
+
+Both programs take their colours from COSMIC's themes. A theme that keeps COSMIC's own colours gets
+Bluecosm's instead.
 
 A password for a VPN is asked for each time, unless it is saved with the VPN, and isn't kept.
 
@@ -43,9 +48,8 @@ The sidebar folds to its icons with the menu symbol, and on its own in a small w
 pages open COSMIC Settings until they are designed. "Add network", "Add profile" and the "Settings" of
 a connection open `nm-connection-editor`, which is in the image.
 
-Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network` or `accessibility`
-for a page. Quick
-settings opens it too, if both programs are in the same folder or on the `PATH`.
+Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network`, `appearance` or
+`accessibility` for a page. Quick settings opens it too, if both programs are in the same folder or on the `PATH`.
 
 ## Code
 
@@ -53,13 +57,20 @@ Both programs share these files:
 
 - `src/kit.rs`: the design kit. Every colour and size is here, and the controls of the menu.
 - `src/page.rs`: the controls of settings pages
+- `src/gallery.rs`: the controls for choosing how something looks, such as pictures and colours
+- `src/drawing.rs`: small pictures made of rounded shapes
 - `src/switch.rs`: the switch
-- `src/dots.rs`: the dotted line, as a slider and for the power modes
+- `src/dots.rs`: the dotted line for what you can set, and the dashed one for what you can only read
 - `src/symbol.rs`: the menu symbol, and how it changes into a tick
 - `src/motion.rs`: movements, and lists that slide open
+- `src/spread.rs`: the circle in which a window turns from light to dark
+- `src/frost.rs`: asks the compositor to blur what is behind a window
 - `src/reveal.rs`: scrolls to what opens on a page
 - `src/single.rs`: keeps one copy of a program open
 - `src/config.rs`: COSMIC's settings files
+- `src/themes.rs`: COSMIC's themes, and `src/look.rs` for the colours that follow from one
+- `src/day.rs`: when the sun rises and sets
+- `src/files.rs`: the system's window for choosing a file
 - `src/sound.rs`: COSMIC's sound service
 - `src/manager.rs`: NetworkManager, and how it tells whether a connection works
 - `src/wifi.rs`: Wi-Fi

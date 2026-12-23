@@ -13,29 +13,23 @@ use iced::{
 use crate::{
     attempt::Line,
     dots::Progress,
-    kit::{CHECK, Colors, FONT, Icon, RADIUS, fit, width},
+    kit::{CHECK, Colors, Icon},
     motion::Slide,
     reveal::{OPENING, PAGE},
     switch::{Switch, between},
 };
 
-const TEXT: f32 = 13.5;
-const MEDIUM: f32 = 12.5;
-const SMALL: f32 = 12.0;
+pub(crate) const TEXT: f32 = 13.5;
+pub(crate) const MEDIUM: f32 = 12.5;
+pub(crate) const SMALL: f32 = 12.0;
 /// How wide a page gets, and the room next to it when the window is narrow
 const WIDEST: f32 = 540.0;
 const MARGIN: f32 = 24.0;
 /// Where a row starts, and where its words start
-const EDGE: f32 = 10.0;
-const START: f32 = EDGE + CHECK + 10.0;
-const ROW: f32 = 44.0;
+pub(crate) const EDGE: f32 = 10.0;
+pub(crate) const START: f32 = EDGE + CHECK + 10.0;
 /// The words in front of a line of choices
 const LABEL: f32 = 120.0;
-
-const STRONG: Font = Font {
-    weight: font::Weight::Semibold,
-    ..FONT
-};
 
 /// Rows that belong together, with a title if they need one
 pub struct Group<'a, M> {
@@ -102,7 +96,7 @@ pub struct RowState<M> {
     pub press: Option<M>,
     pub point: M,
     pub leave: M,
-    /// The dotted line along the bottom while it connects
+    /// The dashed line along the bottom while it connects
     pub line: Option<Line>,
 }
 
@@ -145,19 +139,30 @@ fn filled(color: Option<Color>, radius: f32) -> container::Style {
 }
 
 impl Colors {
+    fn strong(self) -> Font {
+        Font {
+            weight: font::Weight::Semibold,
+            ..self.font
+        }
+    }
+
     /// The window itself. A window that fills the screen has no round corners.
     pub fn window<'a, M: 'a>(
         self,
         content: impl Into<Element<'a, M>>,
         maximized: bool,
     ) -> Element<'a, M> {
-        let (width, radius) = if maximized { (0.0, 0.0) } else { (1.0, 14.0) };
+        let (width, radius) = if maximized {
+            (0.0, 0.0)
+        } else {
+            (1.0, self.window_radius)
+        };
         container(content)
             .padding(width)
             .width(Length::Fill)
             .height(Length::Fill)
             .style(move |_: &Theme| container::Style {
-                background: Some(self.surface.into()),
+                background: Some(self.surface.scale_alpha(self.glass).into()),
                 border: Border {
                     color: self.line,
                     width,
@@ -176,6 +181,30 @@ impl Colors {
         container(space().width(width).height(height))
             .style(move |_: &Theme| container::Style::default().background(self.line))
             .into()
+    }
+
+    /// The sidebar, which can have a colour of its own
+    pub fn side<'a, M: 'a>(
+        self,
+        content: impl Into<Element<'a, M>>,
+        maximized: bool,
+    ) -> container::Container<'a, M> {
+        // It fits into the corners of the window
+        let radius = if maximized {
+            0.0
+        } else {
+            (self.window_radius - 1.0).max(0.0)
+        };
+        let color = self
+            .sidebar
+            .map(|color| color.scale_alpha(self.glass).into());
+        container(content)
+            .height(Length::Fill)
+            .style(move |_: &Theme| container::Style {
+                background: color,
+                border: border::rounded(border::left(radius)),
+                ..container::Style::default()
+            })
     }
 
     /// The line between the sidebar and the page
@@ -215,14 +244,14 @@ impl Colors {
             .on_press(message)
             .padding([0, 10])
             .width(Length::Fill)
-            .height(31)
+            .height(self.side_row)
             .style(move |_: &Theme, status| button::Style {
                 background: match status {
                     _ if here => Some(self.tint.into()),
                     button::Status::Active => None,
                     _ => Some(self.hover.into()),
                 },
-                border: border::rounded(RADIUS),
+                border: border::rounded(self.radius),
                 ..button::Style::default()
             })
             .into()
@@ -231,7 +260,7 @@ impl Colors {
     pub fn title<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
         text(words)
             .size(19)
-            .font(STRONG)
+            .font(self.strong())
             .color(self.text)
             .wrapping(text::Wrapping::None)
             .into()
@@ -391,16 +420,25 @@ impl Colors {
         on: bool,
         message: M,
     ) -> Element<'a, M> {
+        self.noted_row(name, note, self.switch(on), message)
+    }
+
+    /// A row with a note under its name, if it has one
+    pub(crate) fn noted_row<'a, M: Clone + 'a>(
+        self,
+        name: &'a str,
+        note: Option<&'a str>,
+        end: Element<'a, M>,
+        message: M,
+    ) -> Element<'a, M> {
         let name = self.words(name, TEXT, self.text);
         let Some(note) = note else {
-            return self.page_row(name, self.switch(on), ROW, message);
+            return self.page_row(name, end, self.row, message);
         };
         // The note takes more lines in a narrow window, and the row grows with it
-        let note = text(note).size(SMALL).font(FONT).color(self.quiet);
+        let note = text(note).size(SMALL).font(self.font).color(self.quiet);
         let words = column![name, note].spacing(2).width(Length::Fill);
-        let content = row![words, self.switch(on)]
-            .spacing(16)
-            .align_y(Alignment::Center);
+        let content = row![words, end].spacing(16).align_y(Alignment::Center);
         self.press(content, message)
             .padding(iced::padding::vertical(8).left(START).right(EDGE))
             .width(Length::Fill)
@@ -420,7 +458,7 @@ impl Colors {
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-        self.page_row(self.words(name, TEXT, self.text), end, ROW, message)
+        self.page_row(self.words(name, TEXT, self.text), end, self.row, message)
     }
 
     /// Something to know about the whole page, above its groups
@@ -436,7 +474,7 @@ impl Colors {
         words: &'a str,
         button: Option<Element<'a, M>>,
     ) -> Element<'a, M> {
-        let words = text(words).size(TEXT).font(FONT).color(self.text);
+        let words = text(words).size(TEXT).font(self.font).color(self.text);
         let content = row![container(words).width(Length::Fill)]
             .push(button)
             .spacing(12)
@@ -452,7 +490,7 @@ impl Colors {
         let spaced: Vec<String> = code.chars().map(String::from).collect();
         let digits = text(spaced.join("\u{2009}"))
             .size(30)
-            .font(STRONG)
+            .font(self.strong())
             .color(self.text)
             .wrapping(text::Wrapping::None);
         container(digits)
@@ -487,7 +525,7 @@ impl Colors {
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-        self.page_row(self.words(name, TEXT, self.text), end, ROW, message)
+        self.page_row(self.words(name, TEXT, self.text), end, self.row, message)
     }
 
     /// One of several choices, with a check mark in front of the one in use
@@ -602,7 +640,7 @@ impl Colors {
                 border: Border {
                     color: self.line,
                     width: 1.0,
-                    radius: 17.0.into(),
+                    radius: (self.round + 1.0).into(),
                 },
                 ..container::Style::default()
             })
@@ -616,7 +654,7 @@ impl Colors {
     ) -> text_input::TextInput<'a, M> {
         text_input(hint, words)
             .size(13)
-            .font(FONT)
+            .font(self.font)
             .style(move |_: &Theme, _| self.input_style(Border::default()))
     }
 
@@ -641,7 +679,7 @@ impl Colors {
                 self.input_style(Border {
                     color: if focused { self.accent } else { self.line },
                     width: 1.0,
-                    radius: RADIUS.into(),
+                    radius: self.radius.into(),
                 })
             });
         Field { kit: self, input }
@@ -671,7 +709,7 @@ impl Colors {
                     (_, None) => Some(self.hover.into()),
                     (_, Some(color)) => Some(between(color, self.text, 0.08).into()),
                 },
-                border: border::rounded(16),
+                border: border::rounded(self.round),
                 ..button::Style::default()
             })
             .into()
@@ -703,14 +741,18 @@ impl Colors {
 
     /// A question under a row
     pub fn question<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
-        text(words).size(TEXT).font(STRONG).color(self.text).into()
+        text(words)
+            .size(TEXT)
+            .font(self.strong())
+            .color(self.text)
+            .into()
     }
 
     /// Something that went wrong, in what is open under a row
     pub fn complaint<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
         text(words)
             .size(MEDIUM)
-            .font(FONT)
+            .font(self.font)
             .line_height(1.5)
             .color(self.danger)
             .into()
@@ -720,7 +762,7 @@ impl Colors {
     pub fn explain<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
         text(words)
             .size(MEDIUM)
-            .font(FONT)
+            .font(self.font)
             .line_height(1.5)
             .color(self.quiet)
             .into()
@@ -729,7 +771,7 @@ impl Colors {
     pub fn plain<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
         text(words)
             .size(13)
-            .font(FONT)
+            .font(self.font)
             .color(self.text)
             .wrapping(text::Wrapping::WordOrGlyph)
             .into()
@@ -783,7 +825,7 @@ impl Colors {
         let ink = self.ink(&state);
         let content = row![
             self.signal(network.arcs, ink, behind),
-            self.words(fit(network.name, TEXT, 250.0), TEXT, self.text),
+            self.words(self.fit(network.name, TEXT, 250.0), TEXT, self.text),
         ]
         .push(
             network
@@ -819,7 +861,7 @@ impl Colors {
 
     pub fn device<'a, M: Clone + 'a>(self, device: DeviceRow<'a, M>) -> Element<'a, M> {
         let note = device.note.map(|note| self.words(note, SMALL, self.quiet));
-        let name = self.words(fit(device.name, TEXT, 250.0), TEXT, self.text);
+        let name = self.words(self.fit(device.name, TEXT, 250.0), TEXT, self.text);
         let content = row![
             self.sized(device.icon, self.ink(&device.state), 16.0),
             column![name].push(note).spacing(2)
@@ -827,7 +869,7 @@ impl Colors {
         .spacing(10)
         .align_y(Alignment::Center);
         let end = self.options_button(device.options);
-        self.connectable(device.state, content, ROW, end)
+        self.connectable(device.state, content, self.row, end)
     }
 
     pub fn connection<'a, M: Clone + 'a>(self, connection: ConnectionRow<'a, M>) -> Element<'a, M> {
@@ -845,7 +887,7 @@ impl Colors {
         let address = connection
             .address
             .map(|address| self.address(address, state.pointed, self.behind(&state)));
-        let name = self.words(fit(connection.name, TEXT, 250.0), TEXT, self.text);
+        let name = self.words(self.fit(connection.name, TEXT, 250.0), TEXT, self.text);
         let content = row![
             self.sized(connection.icon, ink, 16.0),
             column![name].push(address)
@@ -943,7 +985,10 @@ impl Colors {
                 leave,
                 disconnect,
             } => {
-                let room = width("Disconnect", MEDIUM).max(width("Connected", MEDIUM)) + 16.0;
+                let room = self
+                    .width("Disconnect", MEDIUM)
+                    .max(self.width("Connected", MEDIUM))
+                    + 16.0;
                 let word = |words, color| {
                     container(self.words(words, MEDIUM, color))
                         .align_right(room)
@@ -966,7 +1011,9 @@ impl Colors {
                     .into(),
             ),
             Status::Failed { retry, shake } => {
-                let room = width("Didn’t connect", MEDIUM).max(width("Try again", MEDIUM));
+                let room = self
+                    .width("Didn’t connect", MEDIUM)
+                    .max(self.width("Try again", MEDIUM));
                 let word = |words, color, shake: f32| {
                     container(self.words(words, MEDIUM, color))
                         .align_right(room + 16.0)
@@ -1010,7 +1057,7 @@ impl Colors {
                 } else {
                     self.accent
                 },
-                empty: self.dots,
+                empty: self.line,
             }
             .into(),
             None => space().into(),
@@ -1021,7 +1068,7 @@ impl Colors {
             .align_bottom(Length::Fill)
             .padding(iced::padding::bottom(1).left(START + 26.0).right(44));
         let content = stack![content, line];
-        mouse_area(container(content).style(move |_: &Theme| filled(background, RADIUS)))
+        mouse_area(container(content).style(move |_: &Theme| filled(background, self.radius)))
             .on_enter(state.point)
             .on_exit(state.leave)
             .into()
@@ -1099,7 +1146,7 @@ impl Colors {
         self.press(container(content).center_y(Length::Fill), message)
             .padding([0.0, EDGE])
             .width(Length::Fill)
-            .height(ROW)
+            .height(self.row)
             .into()
     }
 }

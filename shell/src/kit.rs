@@ -3,7 +3,7 @@
 //! One surface, thin separators instead of boxes, and colour only for what is on. The sizes
 //! come from version 4 of the design.
 
-use std::{f32::consts::PI, time::Instant};
+use std::{collections::BTreeSet, f32::consts::PI, sync::Mutex, time::Instant};
 
 use iced::{
     Alignment, Background, Border, Color, Element, Font, Length, Rotation, Shadow, Size, Theme,
@@ -16,6 +16,7 @@ use iced::{
 use crate::{
     dots::{Dots, Mark},
     motion::Slide,
+    switch::between,
     symbol::{self, Symbol},
 };
 
@@ -26,7 +27,6 @@ const BODY: f32 = 13.0;
 const SMALL: f32 = 12.0;
 const TINY: f32 = 11.5;
 const ICON: f32 = 18.0;
-pub(crate) const RADIUS: f32 = 8.0;
 /// From the edge of the surface to its lines and icons
 const INSET: f32 = 16.0;
 
@@ -42,7 +42,7 @@ const CELL_NAME: f32 = 96.0;
 const ROW: f32 = 34.0;
 pub(crate) const CHECK: f32 = 16.0;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Colors {
     pub(crate) surface: Color,
     pub(crate) text: Color,
@@ -61,6 +61,18 @@ pub struct Colors {
     pub(crate) danger: Color,
     pub(crate) danger_tint: Color,
     shadow: Color,
+    /// Behind the sidebar, if it has a colour of its own
+    pub(crate) sidebar: Option<Color>,
+    /// How much of what is behind a window shows. 1 is nothing.
+    pub(crate) glass: f32,
+    pub(crate) font: Font,
+    /// The corners of windows, of rows and fields, and of buttons that are round
+    pub(crate) window_radius: f32,
+    pub(crate) radius: f32,
+    pub(crate) round: f32,
+    /// The height of rows, in the sidebar and on pages
+    pub(crate) side_row: f32,
+    pub(crate) row: f32,
 }
 
 const LIGHT: Colors = Colors {
@@ -77,6 +89,14 @@ const LIGHT: Colors = Colors {
     danger: color!(0xad2f27),
     danger_tint: color!(0xf3e6e2),
     shadow: color!(0x000000, 0.16),
+    sidebar: None,
+    glass: 1.0,
+    font: FONT,
+    window_radius: 14.0,
+    radius: 8.0,
+    round: 16.0,
+    side_row: 31.0,
+    row: 44.0,
 };
 
 const DARK: Colors = Colors {
@@ -93,8 +113,30 @@ const DARK: Colors = Colors {
     danger: color!(0xf08078),
     danger_tint: color!(0x473431),
     shadow: color!(0x000000, 0.4),
+    ..LIGHT
 };
 
+/// A font by its name. Each name stays in memory, since fonts are named for good.
+pub(crate) fn font(name: &str) -> Font {
+    static NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+    let mut names = NAMES.lock().expect("nothing fails while it holds this");
+    let name = names.get(name).copied().unwrap_or_else(|| {
+        let name: &'static str = name.to_owned().leak();
+        names.insert(name);
+        name
+    });
+    Font::with_name(name)
+}
+
+/// The colour that covers a surface this much and looks like another one there. The renderer mixes
+/// light, not the numbers of colours, so this does too.
+fn see_through(color: Color, surface: Color, cover: f32) -> Color {
+    let (color, surface) = (color.into_linear(), surface.into_linear());
+    let part = |at: usize| (surface[at] + (color[at] - surface[at]) / cover).clamp(0.0, 1.0);
+    Color::from_linear_rgba(part(0), part(1), part(2), cover)
+}
+
+/// Bluecosm's own look
 pub fn colors(dark: bool) -> Colors {
     if dark { DARK } else { LIGHT }
 }
@@ -122,6 +164,7 @@ icons! {
     Back = "arrow-left",
     Battery = "battery-medium",
     Bell = "bell",
+    Bin = "trash-2",
     Bluetooth = "bluetooth",
     Brightness = "sun",
     Car = "car",
@@ -140,6 +183,7 @@ icons! {
     Ethernet = "ethernet-port",
     Eye = "eye",
     EyeOff = "eye-off",
+    File = "file",
     Gamepad = "gamepad-2",
     Globe = "globe",
     Headphones = "headphones",
@@ -153,8 +197,10 @@ icons! {
     Mouse = "mouse",
     Muted = "volume-x",
     Palette = "palette",
+    Pencil = "pencil",
     Phone = "smartphone",
     Picture = "image",
+    Plus = "plus",
     Pointer = "mouse-pointer-2",
     Power = "power",
     PowerMode = "gauge",
@@ -173,6 +219,77 @@ icons! {
 }
 
 impl Colors {
+    /// The colours on their way to those of another look. Everything else is as in that one.
+    pub fn toward(self, other: Self, progress: f32) -> Self {
+        let mix = |from, to| between(from, to, progress);
+        Self {
+            surface: mix(self.surface, other.surface),
+            text: mix(self.text, other.text),
+            quiet: mix(self.quiet, other.quiet),
+            line: mix(self.line, other.line),
+            hover: mix(self.hover, other.hover),
+            tint: mix(self.tint, other.tint),
+            off: mix(self.off, other.off),
+            dots: mix(self.dots, other.dots),
+            accent: mix(self.accent, other.accent),
+            track: mix(self.track, other.track),
+            danger: mix(self.danger, other.danger),
+            danger_tint: mix(self.danger_tint, other.danger_tint),
+            ..other
+        }
+    }
+
+    /// Whether what is behind a window shows through. It needs to be blurred then.
+    pub fn is_glass(self) -> bool {
+        self.glass < 1.0
+    }
+
+    /// The same on glass: what lies on it lets some of it through as well, so that it stays lighter
+    /// or darker than whatever shows behind it.
+    pub fn on_glass(self) -> Self {
+        if !self.is_glass() {
+            return self;
+        }
+        let over = |color, cover| see_through(color, self.surface, cover);
+        Self {
+            line: over(self.line, 0.12),
+            hover: over(self.hover, 0.12),
+            off: over(self.off, 0.12),
+            tint: over(self.tint, 0.3),
+            track: over(self.track, 0.5),
+            danger_tint: over(self.danger_tint, 0.3),
+            ..self
+        }
+    }
+
+    /// The same without glass, where nothing can be blurred
+    pub fn opaque(self) -> Self {
+        Self { glass: 1.0, ..self }
+    }
+
+    pub fn window_radius(self) -> f32 {
+        self.window_radius
+    }
+
+    /// Behind everything, for a picture of it
+    pub fn surface_color(self) -> Color {
+        self.surface
+    }
+
+    pub fn accent_color(self) -> Color {
+        self.accent
+    }
+
+    /// Behind the sidebar, unless that is like the rest
+    pub fn sidebar_color(self) -> Option<Color> {
+        self.sidebar
+    }
+
+    /// Behind buttons and fields
+    pub fn control_color(self) -> Color {
+        self.off
+    }
+
     pub fn text(self) -> Color {
         self.text
     }
@@ -201,7 +318,7 @@ impl Colors {
     ) -> Element<'a, M> {
         text(words)
             .size(size)
-            .font(FONT)
+            .font(self.font)
             .color(tint)
             .wrapping(text::Wrapping::None)
             .into()
@@ -258,7 +375,7 @@ impl Colors {
                     button::Status::Pressed => Some(Background::Color(self.line)),
                     _ => None,
                 },
-                border: border::rounded(RADIUS),
+                border: border::rounded(self.radius),
                 text_color: self.text,
                 ..button::Style::default()
             })
@@ -294,7 +411,7 @@ impl Colors {
             .center(36)
             .style(move |_: &Theme| container::Style {
                 background: background.map(Background::Color),
-                border: border::rounded(RADIUS),
+                border: border::rounded(self.radius),
                 ..container::Style::default()
             });
         mouse_area(button)
@@ -368,7 +485,7 @@ impl Colors {
                 border: border::rounded(PILL.height / 2.0),
                 ..container::Style::default()
             });
-        let content = column![pill, self.words(fit(name, TINY, CELL_NAME), TINY, ink)]
+        let content = column![pill, self.words(self.fit(name, TINY, CELL_NAME), TINY, ink)]
             .spacing(5)
             .align_x(Alignment::Center);
         let cell = self
@@ -497,7 +614,7 @@ impl Colors {
         };
         let content = row![
             mark,
-            self.words(fit(name, BODY, 210.0), BODY, self.text),
+            self.words(self.fit(name, BODY, 210.0), BODY, self.text),
             space().width(Length::Fill)
         ]
         .push(end)
@@ -512,8 +629,8 @@ impl Colors {
 
     /// A VPN that is on, and how far its row has slid open
     pub fn vpn<'a, M: Clone + 'a>(self, name: &str, off: M, shown: f32) -> Element<'a, M> {
-        let words = format!("{} VPN is on", fit(name, BODY, 150.0));
-        let disconnect = text("Disconnect").size(SMALL).font(FONT);
+        let words = format!("{} VPN is on", self.fit(name, BODY, 150.0));
+        let disconnect = text("Disconnect").size(SMALL).font(self.font);
         let disconnect = button(container(disconnect).center_y(28))
             .on_press(off)
             .padding(0)
@@ -574,7 +691,7 @@ impl Colors {
     ) -> Element<'a, M> {
         let chips = spare.map(|(icon, name, add)| {
             let words = format!("+ {name}");
-            let width = (10.0 + 15.0 + 7.0 + width(&words, SMALL) + 12.0).ceil();
+            let width = (10.0 + 15.0 + 7.0 + self.width(&words, SMALL) + 12.0).ceil();
             let content = row![
                 self.sized(icon, self.quiet, 15.0),
                 self.words(words, SMALL, self.text)
@@ -588,7 +705,7 @@ impl Colors {
                 .height(32)
                 .style(move |_: &Theme, status| button::Style {
                     background: (status != button::Status::Active).then(|| self.hover.into()),
-                    border: border::rounded(16),
+                    border: border::rounded(self.round),
                     ..button::Style::default()
                 });
             stack![chip, self.dashes(width, 32.0)].into()
@@ -686,36 +803,38 @@ pub enum End<'a> {
     Locked,
 }
 
-/// How wide the words are on screen
-pub(crate) fn width(words: &str, size: f32) -> f32 {
-    type Paragraph = <iced::Renderer as advanced_text::Renderer>::Paragraph;
-    Paragraph::with_text(advanced_text::Text {
-        content: words,
-        bounds: Size::INFINITE,
-        size: size.into(),
-        line_height: advanced_text::LineHeight::default(),
-        font: FONT,
-        align_x: advanced_text::Alignment::Default,
-        align_y: iced::alignment::Vertical::Top,
-        shaping: advanced_text::Shaping::Advanced,
-        wrapping: advanced_text::Wrapping::None,
-    })
-    .min_width()
-}
+impl Colors {
+    /// How wide the words are on screen
+    pub(crate) fn width(self, words: &str, size: f32) -> f32 {
+        type Paragraph = <iced::Renderer as advanced_text::Renderer>::Paragraph;
+        Paragraph::with_text(advanced_text::Text {
+            content: words,
+            bounds: Size::INFINITE,
+            size: size.into(),
+            line_height: advanced_text::LineHeight::default(),
+            font: self.font,
+            align_x: advanced_text::Alignment::Default,
+            align_y: iced::alignment::Vertical::Top,
+            shaping: advanced_text::Shaping::Advanced,
+            wrapping: advanced_text::Wrapping::None,
+        })
+        .min_width()
+    }
 
-/// Shortens words that are wider than there is room for.
-pub(crate) fn fit(words: &str, size: f32, room: f32) -> String {
-    let mut words = words.to_owned();
-    if width(&words, size) <= room {
-        return words;
-    }
-    while words.pop().is_some() {
-        let short = format!("{}…", words.trim_end());
-        if width(&short, size) <= room {
-            return short;
+    /// Shortens words that are wider than there is room for.
+    pub(crate) fn fit(self, words: &str, size: f32, room: f32) -> String {
+        let mut words = words.to_owned();
+        if self.width(&words, size) <= room {
+            return words;
         }
+        while words.pop().is_some() {
+            let short = format!("{}…", words.trim_end());
+            if self.width(&short, size) <= room {
+                return short;
+            }
+        }
+        words
     }
-    words
 }
 
 #[cfg(test)]
@@ -724,9 +843,9 @@ mod tests {
 
     #[test]
     fn shortens_only_what_is_too_long() {
-        assert_eq!(fit("Fjord", TINY, CELL_NAME), "Fjord");
-        let long = fit("Modern Mobile Mouse in the kitchen", TINY, CELL_NAME);
+        assert_eq!(DARK.fit("Fjord", TINY, CELL_NAME), "Fjord");
+        let long = DARK.fit("Modern Mobile Mouse in the kitchen", TINY, CELL_NAME);
         assert!(long.starts_with("Modern") && long.ends_with('…'));
-        assert!(width(&long, TINY) <= CELL_NAME);
+        assert!(DARK.width(&long, TINY) <= CELL_NAME);
     }
 }

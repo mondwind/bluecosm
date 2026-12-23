@@ -15,13 +15,19 @@ name = "bluecosm-settings"
 path = "src/settings/main.rs"
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 futures = "0.3"
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "svg", "wayland", "advanced"] }
 iced_exwlshell = { version = "0.21", default-features = false, features = ["macros"] }
 qrcode = { version = "0.14", default-features = false }
+raw-window-handle = "0.6"
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }
+sunrise = "2.1"
 tokio = { version = "1", features = ["net", "process", "sync", "time", "macros"] }
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
 
 # COSMIC's sound service. It holds no interface code.
@@ -29,6 +35,22 @@ zbus = { version = "6", default-features = false, features = ["tokio", "proxy", 
 git = "https://github.com/pop-os/cosmic-settings-daemon"
 tag = "epoch-1.12.0"
 features = ["codec"]
+
+# COSMIC's themes: how it stores them, and how it works out all colours from a few.
+[dependencies.cosmic-theme-bundle-config]
+git = "https://github.com/pop-os/cosmic-settings"
+tag = "epoch-1.12.0"
+
+[dependencies.cosmic-theme]
+git = "https://github.com/pop-os/libcosmic"
+default-features = false
+
+[dependencies.cosmic-config]
+git = "https://github.com/pop-os/libcosmic"
+default-features = false
+
+[dependencies.cosmic-bg-config]
+git = "https://github.com/pop-os/cosmic-bg"
 
 [profile.release]
 lto = "thin"

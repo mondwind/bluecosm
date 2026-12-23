@@ -64,7 +64,7 @@ pub struct Setting<T> {
 }
 
 impl<T> Setting<T> {
-    const fn new(program: &'static str, name: &'static str, default: T) -> Self {
+    pub(crate) const fn new(program: &'static str, name: &'static str, default: T) -> Self {
         Self {
             program,
             name,
@@ -84,6 +84,10 @@ impl<T> Setting<T> {
 }
 
 impl<T: Copy + Serialize + DeserializeOwned> Setting<T> {
+    pub(crate) fn default(self) -> T {
+        self.default
+    }
+
     fn user_file(self) -> PathBuf {
         self.file_in(if self.local {
             folder("XDG_STATE_HOME", ".local/state")

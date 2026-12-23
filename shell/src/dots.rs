@@ -2,16 +2,20 @@
 //! As a mark it is a piece of a line that is solid when it is chosen and dotted when it isn't.
 
 use iced::{
-    Color, Element, Event, Length, Rectangle, Renderer, Size, Theme,
+    Background, Color, Degrees, Element, Event, Length, Rectangle, Renderer, Shadow, Size, Theme,
+    Vector,
     advanced::{
         Clipboard, Layout, Shell, Widget, layout, mouse,
         renderer::{Quad, Renderer as _, Style},
+        svg::{self, Renderer as _, Svg},
         widget::{Tree, tree},
     },
-    border, touch,
+    border,
+    gradient::Linear,
+    touch,
 };
 
-use crate::{attempt::Line, motion::mix, switch::between};
+use crate::{attempt::Line, kit::Icon};
 
 const HEIGHT: f32 = 32.0;
 const BAR: f32 = 5.0;
@@ -24,14 +28,32 @@ const STEP: f32 = 6.0;
 const GAP: f32 = 4.0;
 /// The handle, which shows only while dragging
 const HANDLE: Size = Size::new(3.0, 18.0);
+/// The round knob of a line of hues, or of a day
+const KNOB: f32 = 18.0;
 
 pub struct Dots<'a, M> {
     value: u32,
     max: u32,
+    look: Look,
     bar: Color,
     dots: Color,
     handle: Color,
+    /// Whether the wheel changes it. On a page, that scrolls the page instead.
+    wheel: bool,
     on_change: Box<dyn Fn(u32) -> M + 'a>,
+}
+
+/// What the line looks like
+enum Look {
+    Bar,
+    /// All hues in a row, with a knob in the colour that is chosen
+    Hues(Color),
+    /// A day that is solid while the sun is up. The knob shows the sun or the moon.
+    Day {
+        light: (u32, u32),
+        surface: Color,
+        line: Color,
+    },
 }
 
 #[derive(Default)]
@@ -54,11 +76,123 @@ impl<'a, M> Dots<'a, M> {
         Self {
             value: value.min(max),
             max: max.max(1),
+            look: Look::Bar,
             bar,
             dots,
             handle,
+            wheel: true,
             on_change: Box::new(on_change),
         }
+    }
+
+    /// For a page that scrolls
+    pub fn on_page(mut self) -> Self {
+        self.wheel = false;
+        self
+    }
+
+    /// A line to choose a hue in degrees. The knob has the colour of the hue.
+    pub fn hues(hue: u32, knob: Color, on_change: impl Fn(u32) -> M + 'a) -> Self {
+        Self {
+            look: Look::Hues(knob),
+            ..Self::new(hue, 359, knob, knob, knob, on_change).on_page()
+        }
+    }
+
+    /// A day in minutes, with the times when it gets light and dark
+    pub fn day(
+        minute: u32,
+        light: (u32, u32),
+        [bar, dots, surface, line]: [Color; 4],
+        on_change: impl Fn(u32) -> M + 'a,
+    ) -> Self {
+        Self {
+            look: Look::Day {
+                light,
+                surface,
+                line,
+            },
+            ..Self::new(minute, 24 * 60 - 1, bar, dots, bar, on_change).on_page()
+        }
+    }
+
+    /// Draws the hues and their knob.
+    fn draw_hues(&self, renderer: &mut Renderer, bounds: Rectangle, knob: Color) {
+        const LINE: f32 = 8.0;
+        let steps = (0..=6u8).fold(Linear::new(Degrees(90.0)), |line, step| {
+            let share = f32::from(step) / 6.0;
+            line.add_stop(share, hsl(share * 360.0, 0.7, 0.56))
+        });
+        let area = Rectangle {
+            y: bounds.center_y() - LINE / 2.0,
+            height: LINE,
+            ..bounds
+        };
+        let quad = Quad {
+            bounds: area,
+            border: border::rounded(LINE / 2.0),
+            snap: false,
+            ..Quad::default()
+        };
+        renderer.fill_quad(quad, Background::Gradient(steps.into()));
+        self.draw_knob(renderer, bounds, knob, (Color::WHITE, 3.0));
+    }
+
+    fn draw_day(
+        &self,
+        renderer: &mut Renderer,
+        bounds: Rectangle,
+        light: (u32, u32),
+        colors: (Color, Color),
+    ) {
+        let at = |minute: u32| bounds.width * minute as f32 / self.max as f32;
+        let (rise, set) = (at(light.0), at(light.1));
+        let count = (bounds.width / STEP) as u32;
+        for index in 0..=count {
+            let x = index as f32 * STEP;
+            if x < rise - GAP || x > set + GAP {
+                pill(renderer, bounds, x, Size::new(DOT, DOT), self.dots);
+            }
+        }
+        pill(renderer, bounds, rise, Size::new(set - rise, BAR), self.bar);
+        let knob = self.draw_knob(renderer, bounds, colors.0, (colors.1, 1.0));
+        let icon = if (light.0..light.1).contains(&self.value) {
+            Icon::Brightness
+        } else {
+            Icon::Dark
+        };
+        let icon = Svg::new(svg::Handle::from_memory(icon.bytes())).color(self.bar);
+        let area = knob.shrink((KNOB - 12.0) / 2.0);
+        // On top of the knob, which would otherwise be drawn after it
+        renderer.with_layer(knob, |renderer| renderer.draw_svg(icon, area, area));
+    }
+
+    fn draw_knob(
+        &self,
+        renderer: &mut Renderer,
+        bounds: Rectangle,
+        fill: Color,
+        (line, width): (Color, f32),
+    ) -> Rectangle {
+        let middle = bounds.width * self.value as f32 / self.max as f32;
+        let area = Rectangle {
+            x: bounds.x + middle - KNOB / 2.0,
+            y: bounds.center_y() - KNOB / 2.0,
+            width: KNOB,
+            height: KNOB,
+        };
+        let quad = Quad {
+            bounds: area,
+            border: border::rounded(KNOB / 2.0).color(line).width(width),
+            shadow: Shadow {
+                color: Color::BLACK.scale_alpha(0.3),
+                offset: Vector::new(0.0, 1.0),
+                blur_radius: 5.0,
+            },
+            snap: false,
+        };
+        renderer.fill_quad(quad, fill);
+        area
     }
 
     fn change(&mut self, value: u32, shell: &mut Shell<'_, M>) {
@@ -68,6 +202,34 @@ impl<'a, M> Dots<'a, M> {
             shell.request_redraw();
         }
     }
+}
+
+/// A colour from its hue in degrees, and how strong and how light it is
+pub fn hsl(hue: f32, saturation: f32, lightness: f32) -> Color {
+    let strength = saturation * lightness.min(1.0 - lightness);
+    let part = |offset: f32| {
+        let place = (offset + hue / 30.0) % 12.0;
+        lightness - strength * (place - 3.0).min(9.0 - place).clamp(-1.0, 1.0)
+    };
+    Color::from_rgb(part(0.0), part(8.0), part(4.0))
+}
+
+/// The hue of a colour in degrees. A grey has none.
+pub fn hue(color: Color) -> Option<f32> {
+    let Color { r, g, b, .. } = color;
+    let (high, low) = (r.max(g).max(b), r.min(g).min(b));
+    let range = high - low;
+    if range < 0.004 {
+        return None;
+    }
+    let sixth = if high == r {
+        ((g - b) / range).rem_euclid(6.0)
+    } else if high == g {
+        (b - r) / range + 2.0
+    } else {
+        (r - g) / range + 4.0
+    };
+    Some(sixth * 60.0)
 }
 
 /// The value at this distance from the start of the line
@@ -150,7 +312,7 @@ impl<M> Widget<M, Theme, Renderer> for Dots<'_, M> {
             Event::Mouse(mouse::Event::CursorMoved { .. })
             | Event::Touch(touch::Event::FingerMoved { .. })
                 if state.dragging => {}
-            Event::Mouse(mouse::Event::WheelScrolled { delta }) if over => {
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) if over && self.wheel => {
                 state.scrolled += match delta {
                     mouse::ScrollDelta::Lines { y, .. } => *y,
                     mouse::ScrollDelta::Pixels { y, .. } => y / 20.0,
@@ -192,6 +354,15 @@ impl<M> Widget<M, Theme, Renderer> for Dots<'_, M> {
     ) {
         let state = tree.state.downcast_ref::<State>();
         let bounds = layout.bounds();
+        match self.look {
+            Look::Bar => {}
+            Look::Hues(knob) => return self.draw_hues(renderer, bounds, knob),
+            Look::Day {
+                light,
+                surface,
+                line,
+            } => return self.draw_day(renderer, bounds, light, (surface, line)),
+        }
         let height = if state.dragging || state.hovered {
             BAR_ACTIVE
         } else {
@@ -292,23 +463,26 @@ impl<'a, M: 'a> From<Mark> for Element<'a, M> {
     }
 }
 
-/// The dotted line that fills while something connects
+/// A dashed line for what can only be read, such as how far something has come
 pub struct Progress {
     pub line: Line,
-    /// A filled dot, and one that isn't yet
+    /// The part that is filled, and the rest
     pub full: Color,
     pub empty: Color,
 }
 
 impl Progress {
-    const COUNT: usize = 30;
-    const HEIGHT: f32 = 6.0;
-    const SMALL: f32 = 3.0;
-    const BIG: f32 = 4.5;
+    /// About how long a dash is. All of them together fill the line.
+    const DASH: f32 = 10.0;
+    const GAP: f32 = 4.0;
+    const HEIGHT: f32 = 3.0;
 
-    /// How much a dot is filled. The one at the front is on its way.
-    fn dot(filled: f32, index: usize) -> f32 {
-        (filled * Self::COUNT as f32 - index as f32).clamp(0.0, 1.0)
+    /// How many dashes fit, and how long each is
+    fn dashes(width: f32) -> (u32, f32) {
+        let count = ((width + Self::GAP) / (Self::DASH + Self::GAP))
+            .round()
+            .max(1.0);
+        (count as u32, (width + Self::GAP) / count - Self::GAP)
     }
 }
 
@@ -332,13 +506,18 @@ impl<M> Widget<M, Theme, Renderer> for Progress {
         _: &Rectangle,
     ) {
         let bounds = layout.bounds();
-        let step = bounds.width / Self::COUNT as f32;
-        for index in 0..Self::COUNT {
-            let full = Self::dot(self.line.filled, index);
-            let size = mix(Self::SMALL, Self::BIG, full);
-            let x = (index as f32 + 0.5) * step - size / 2.0;
-            let color = between(self.empty, self.full, full).scale_alpha(self.line.shown);
-            pill(renderer, bounds, x, Size::new(size, size), color);
+        let (count, dash) = Self::dashes(bounds.width);
+        let filled = self.line.filled * bounds.width;
+        for index in 0..count {
+            let x = index as f32 * (dash + Self::GAP);
+            let full = ((filled - x) / dash).clamp(0.0, 1.0);
+            for (color, width) in [(self.empty, dash), (self.full, dash * full)] {
+                let color = color.scale_alpha(self.line.shown);
+                if width > 0.0 && color.a > 0.0 {
+                    let size = Size::new(width, Self::HEIGHT);
+                    pill(renderer, bounds, x, size, color);
+                }
+            }
         }
     }
 }
@@ -360,6 +539,16 @@ mod tests {
     }
 
     #[test]
+    fn knows_the_hue_of_a_colour() {
+        for degrees in [0.0, 45.0, 120.0, 215.0, 330.0] {
+            let found = hue(hsl(degrees, 0.7, 0.55)).unwrap();
+            assert!((found - degrees).abs() < 0.5, "{found}");
+        }
+        assert_eq!(hue(Color::from_rgb(0.5, 0.5, 0.5)), None);
+        assert_eq!(hsl(0.0, 1.0, 0.5), Color::from_rgb(1.0, 0.0, 0.0));
+    }
+
+    #[test]
     fn dots_fill_only_the_rest_and_stay_put() {
         let short: Vec<f32> = dots(50.0, 200.0).collect();
         let long: Vec<f32> = dots(100.0, 200.0).collect();
@@ -369,14 +558,12 @@ mod tests {
     }
 
     #[test]
-    fn progress_fills_dot_by_dot() {
-        let full = |filled| {
-            (0..30)
-                .filter(|index| Progress::dot(filled, *index) == 1.0)
-                .count()
-        };
-        assert_eq!((full(0.0), full(0.5), full(1.0)), (0, 15, 30));
-        assert_eq!(Progress::dot(0.05, 1), 0.5);
+    fn dashes_fill_the_line() {
+        for width in [5.0, 90.0, 252.0, 509.0] {
+            let (count, dash) = Progress::dashes(width);
+            let all = count as f32 * (dash + Progress::GAP) - Progress::GAP;
+            assert!((all - width).abs() < 0.01, "{width} {all}");
+        }
     }
 
     #[test]

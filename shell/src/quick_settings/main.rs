@@ -7,19 +7,20 @@ mod layout;
 use std::{
     env, io,
     process::{Child, Command},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use bluecosm_shell::{
     bluetooth::Bluetooth,
     config::{DARK_MODE, DO_NOT_DISTURB, Setting},
-    kit::{self, Colors, Corner, End, Icon, SymbolEvents, colors},
+    kit::{self, Colors, Corner, End, Icon, SymbolEvents},
     motion::Motion,
     network::ActiveVpn,
     single,
     sound::{self, Direction, Sound},
     symbol::Symbol,
     system::{self, Change, Details, System},
+    themes,
     wifi::Wifi,
 };
 
@@ -43,6 +44,9 @@ const MOST: usize = 6;
 
 struct Menu {
     dark: bool,
+    look: Colors,
+    /// When the themes last changed
+    themes: [Option<SystemTime>; 5],
     do_not_disturb: bool,
     sound: Sound,
     open: Option<List>,
@@ -150,8 +154,11 @@ fn main() -> Result<(), iced_exwlshell::Error> {
 
 impl Menu {
     fn new() -> (Self, Task<Message>) {
+        let dark = DARK_MODE.read();
         let menu = Self {
-            dark: DARK_MODE.read(),
+            dark,
+            look: themes::look(dark),
+            themes: themes::changed(),
             do_not_disturb: DO_NOT_DISTURB.read(),
             sound: Sound::default(),
             open: None,
@@ -223,7 +230,12 @@ impl Menu {
                 }
             }
             Message::Refresh => {
-                self.dark = DARK_MODE.read();
+                let changed = themes::changed();
+                if changed != self.themes {
+                    self.themes = changed;
+                    self.dark = DARK_MODE.read();
+                    self.look = themes::look(self.dark);
+                }
                 self.do_not_disturb = DO_NOT_DISTURB.read();
                 return self.read_system(false);
             }
@@ -247,7 +259,10 @@ impl Menu {
                 self.changes += 1;
                 return self.read_system(false);
             }
-            Message::DarkMode => flip(DARK_MODE, &mut self.dark),
+            Message::DarkMode => {
+                flip(DARK_MODE, &mut self.dark);
+                self.look = themes::look(self.dark);
+            }
             Message::DoNotDisturb => flip(DO_NOT_DISTURB, &mut self.do_not_disturb),
             Message::Open(command) => {
                 if let Err(why) = Command::new(command[0]).args(&command[1..]).spawn() {
@@ -306,7 +321,7 @@ impl Menu {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let kit = colors(self.dark);
+        let kit = self.look;
         let mut groups: Vec<Element<Message>> = Vec::new();
 
         let available = Cell::ALL.into_iter().filter(|cell| self.has(*cell));
@@ -342,7 +357,7 @@ impl Menu {
         // The top row stays in reach when the rest has to scroll
         let content = column![self.header(kit), kit.scroll(content)];
         let content = container(content).padding([10, 0]);
-        let mut menu = stack![kit.surface(content, 14.0).width(WIDTH)];
+        let mut menu = stack![kit.surface(content, kit.window_radius()).width(WIDTH)];
         if self.options {
             let options = kit.popover([
                 (Icon::Settings, "Add or remove settings", Message::Edit),
