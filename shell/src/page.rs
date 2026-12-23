@@ -139,7 +139,7 @@ fn filled(color: Option<Color>, radius: f32) -> container::Style {
 }
 
 impl Colors {
-    fn strong(self) -> Font {
+    pub(crate) fn strong(self) -> Font {
         Font {
             weight: font::Weight::Semibold,
             ..self.font
@@ -449,7 +449,7 @@ impl Colors {
     pub fn inner_page<'a, M: Clone + 'a>(
         self,
         name: &'a str,
-        value: &'a str,
+        value: impl text::IntoFragment<'a>,
         message: M,
     ) -> Element<'a, M> {
         let end = row![
@@ -954,7 +954,10 @@ impl Colors {
     }
 
     /// The arrow that opens the list of what you can do
-    fn options_button<'a, M: Clone + 'a>(self, options: Option<(M, f32)>) -> Element<'a, M> {
+    pub(crate) fn options_button<'a, M: Clone + 'a>(
+        self,
+        options: Option<(M, f32)>,
+    ) -> Element<'a, M> {
         let Some((message, open)) = options else {
             return space().width(28).into();
         };
@@ -1080,7 +1083,7 @@ impl Colors {
     }
 
     /// A symbol inside a row, which has its own highlight on top of the row's
-    fn small_button<'a, M: Clone + 'a>(
+    pub(crate) fn small_button<'a, M: Clone + 'a>(
         self,
         icon: Element<'a, M>,
         width: f32,

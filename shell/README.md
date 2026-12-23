@@ -21,7 +21,7 @@ remove, the symbol is a tick, and clicking it finishes. Airplane mode and screen
 the grid. Parts your computer doesn't have are left out.
 
 Run `bluecosm-quick-settings` to open it. Run it again, press Escape or click elsewhere to close it.
-To open it with a key, add a custom shortcut for that command in COSMIC Settings.
+To open it with a key, add a custom shortcut for that command on the Keyboard page of the settings.
 
 ## Settings
 
@@ -44,6 +44,8 @@ One window with every page in a quiet sidebar. So far it has these pages:
   needs UPower, and power-profiles-daemon or system76-power for the modes. `bluecosm-saver` saves power by itself
   once the battery is low, if that is turned on. It has to run as long as the session does. Without it, that only
   works while the page is open.
+- Keyboard: input sources, keys with another job, shortcuts, and how held keys repeat. While you type a
+  shortcut, it doesn't do anything. The list of layouts comes from `xkeyboard-config`.
 - Accessibility: pointer size, shake to find, mono audio, magnifier options and the on-screen keyboard
 
 While something connects, a dashed line fills along its row. If it doesn't connect, the row offers to
@@ -59,7 +61,7 @@ pages open COSMIC Settings until they are designed. "Add network", "Add profile"
 a connection open `nm-connection-editor`, which is in the image.
 
 Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network`, `appearance`, `wallpaper`,
-`sound`, `power` or `accessibility` for a page. Quick settings opens it too, if both programs are in the same folder or on the `PATH`.
+`sound`, `power`, `keyboard` or `accessibility` for a page. Quick settings opens it too, if both programs are in the same folder or on the `PATH`.
 
 ## Code
 
@@ -84,6 +86,9 @@ Both programs share these files:
 - `src/sound.rs`: COSMIC's sound service
 - `src/power.rs`: batteries and power modes, and saving power by itself
 - `src/charge.rs`: the controls of the Power & battery page
+- `src/keyboard.rs`, `src/shortcuts.rs`: what keys type, and what they do
+- `src/seat.rs`: the layout in use, and shortcuts that wait while you type them
+- `src/keys.rs`: the controls of the Keyboard page
 - `src/mixer.rs`: the controls of the Sound page
 - `src/listen.rs`: how loud a microphone hears, and the sound that tests an output, through `pw-cat`
 - `src/apps.rs`: the icons of apps

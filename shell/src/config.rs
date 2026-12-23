@@ -9,7 +9,7 @@ pub const DARK_MODE: Setting<bool> = Setting::new("com.system76.CosmicTheme.Mode
 pub const DO_NOT_DISTURB: Setting<bool> =
     Setting::new("com.system76.CosmicNotifications", "do_not_disturb", false);
 
-const COMPOSITOR: &str = "com.system76.CosmicComp";
+pub(crate) const COMPOSITOR: &str = "com.system76.CosmicComp";
 pub const SHAKE_TO_FIND: Setting<bool> = Setting::new(COMPOSITOR, "cursor_shake_to_find", true);
 /// In pixels. None is the size that the system starts with.
 pub const POINTER_SIZE: Setting<Option<u32>> = Setting::new(COMPOSITOR, "cursor_size", None);
@@ -120,6 +120,22 @@ impl<T: Copy + Serialize + DeserializeOwned> Setting<T> {
 fn read_first<T: DeserializeOwned>(files: impl IntoIterator<Item = PathBuf>) -> Option<T> {
     let mut files = files.into_iter();
     files.find_map(|file| ron::from_str(&fs::read_to_string(file).ok()?).ok())
+}
+
+/// A setting that isn't just a number or a choice, from the user or from the system
+pub(crate) fn read<T: DeserializeOwned>(program: &str, name: &str) -> Option<T> {
+    let folders = [user_folder(), "/usr/share".into()];
+    read_first(folders.map(|folder| folder.join("cosmic").join(program).join("v1").join(name)))
+}
+
+pub(crate) fn write<T: Serialize>(program: &str, name: &str, value: &T) -> io::Result<()> {
+    let words = ron::to_string(value).map_err(io::Error::other)?;
+    let file = user_folder()
+        .join("cosmic")
+        .join(program)
+        .join("v1")
+        .join(name);
+    write_whole(file, &words)
 }
 
 /// The set of icons that apps show

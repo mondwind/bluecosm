@@ -2,12 +2,13 @@
 //! COSMIC Settings.
 //!
 //! It can start on a page: `bluecosm-settings wifi`, `bluetooth`, `network`, `appearance`,
-//! `wallpaper`, `sound`, `power` or `accessibility`. With the name of a network after `wifi`, it
-//! asks for that network's password.
+//! `wallpaper`, `sound`, `power`, `keyboard` or `accessibility`. With the name of a network after
+//! `wifi`, it asks for that network's password.
 
 mod accessibility;
 mod appearance;
 mod bluetooth;
+mod keyboard;
 mod network;
 mod power;
 mod sound;
@@ -25,6 +26,8 @@ use bluecosm_shell::{
     motion::{Motion, mix},
     page::{Group, Tint},
     reveal::{reveal, to_top},
+    seat,
+    shortcuts::{self, Category},
     single,
     spread::Spread,
     symbol::Symbol,
@@ -32,7 +35,9 @@ use bluecosm_shell::{
     themes::Mode,
 };
 use iced::{
-    Color, Element, Length, Size, Subscription, Task, Theme, keyboard, mouse, padding,
+    Color, Element, Length, Size, Subscription, Task, Theme,
+    keyboard::{Event as KeyEvent, Key, key::Named, listen},
+    mouse, padding,
     widget::{column, container, mouse_area, operation, row, space, stack},
     window::{self, Direction},
 };
@@ -62,6 +67,9 @@ pub enum Page {
     SoundApps,
     SoundCards,
     Power,
+    Keyboard,
+    Shortcuts,
+    ShortcutGroup(Category),
     Accessibility,
     Magnifier,
     ScreenKeyboard,
@@ -82,6 +90,9 @@ impl Page {
             Self::SoundApps => "Applications",
             Self::SoundCards => "Device profiles",
             Self::Power => "Power & battery",
+            Self::Keyboard => "Keyboard",
+            Self::Shortcuts => "Keyboard shortcuts",
+            Self::ShortcutGroup(category) => category.name(),
             Self::Accessibility => "Accessibility",
             Self::Magnifier => "Magnifier",
             Self::ScreenKeyboard => "On-screen keyboard",
@@ -95,6 +106,8 @@ impl Page {
             Self::BluetoothAdapter => Some(Self::Bluetooth),
             Self::DarkTheme | Self::LightTheme => Some(Self::Appearance),
             Self::SoundApps | Self::SoundCards => Some(Self::Sound),
+            Self::Shortcuts => Some(Self::Keyboard),
+            Self::ShortcutGroup(_) => Some(Self::Shortcuts),
             Self::Wifi
             | Self::Bluetooth
             | Self::Network
@@ -102,8 +115,14 @@ impl Page {
             | Self::Wallpaper
             | Self::Sound
             | Self::Power
+            | Self::Keyboard
             | Self::Accessibility => None,
         }
+    }
+
+    /// The page in the sidebar that this one belongs to
+    fn root(self) -> Self {
+        self.parent().map_or(self, Self::root)
     }
 
     fn is_bluetooth(self) -> bool {
@@ -112,6 +131,10 @@ impl Page {
 
     fn is_sound(self) -> bool {
         matches!(self, Self::Sound | Self::SoundApps | Self::SoundCards)
+    }
+
+    fn is_keyboard(self) -> bool {
+        self.root() == Self::Keyboard
     }
 
     fn is_appearance(self) -> bool {
@@ -211,8 +234,8 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::Keyboard,
             "Keyboard",
-            Place::Cosmic("keyboard"),
-            "layout shortcuts typing",
+            Place::Here(Page::Keyboard),
+            "layout shortcuts typing language input source compose repeat",
         ),
         entry(
             Icon::Mouse,
@@ -288,6 +311,7 @@ pub enum Message {
     Wallpaper(wallpaper::Message),
     Sound(sound::Message),
     Power(power::Message),
+    Keyboard(keyboard::Message),
     Accessibility(accessibility::Message),
     /// This, once there is a picture of the window from before it
     Turn(window::Screenshot, Box<Message>),
@@ -300,6 +324,8 @@ pub enum Message {
     Maximized(bool),
     Resized(Size),
     Opened(window::Id),
+    /// The compositor can give the window the keys of shortcuts
+    Keys(&'static seat::Shortcuts),
     /// The compositor can blur what is behind the window
     Blurs(&'static Frost),
     Close,
@@ -366,6 +392,7 @@ struct Window {
     wallpaper: wallpaper::State,
     sound: sound::State,
     power: power::State,
+    keyboard: keyboard::State,
     /// The circle in which the window turns from light to dark, or back
     spread: Spread,
     accessibility: accessibility::State,
@@ -428,6 +455,7 @@ impl Window {
             Some("wallpaper") => Page::Wallpaper,
             Some("sound") => Page::Sound,
             Some("power") => Page::Power,
+            Some("keyboard") => Page::Keyboard,
             Some("accessibility") => Page::Accessibility,
             _ => Page::Wifi,
         };
@@ -452,6 +480,7 @@ impl Window {
             wallpaper: wallpaper::State::new(),
             sound: sound::State::new(),
             power: power::State::new(),
+            keyboard: keyboard::State::new(),
             spread: Spread::default(),
             accessibility: accessibility::State::read(),
         };
@@ -460,8 +489,10 @@ impl Window {
         let appearance = window.appearance.go(page, window.now);
         let wallpaper = window.wallpaper.go(page, window.now);
         let power = window.power.go(page, window.now);
+        let keyboard = window.keyboard.go(page, window.now);
         let tasks = [
             read,
+            keyboard.map(Message::from),
             power.map(Message::from),
             appearance.map(Message::from),
             wallpaper.map(Message::from),
@@ -480,6 +511,7 @@ impl Window {
             || self.wallpaper.is_moving(self.now)
             || self.sound.is_moving(self.now)
             || self.power.is_moving(self.now)
+            || self.keyboard.is_moving(self.now)
             || self.spread.is_moving(self.now);
         let frames = if moving {
             window::frames().map(|_| Message::Frame)
@@ -497,18 +529,19 @@ impl Window {
             self.wallpaper.subscription().map(Message::from),
             self.sound.subscription().map(Message::from),
             self.power.subscription().map(Message::from),
+            self.keyboard.subscription().map(Message::from),
             window::open_events().map(Message::Opened),
             window::close_requests().map(|_| Message::Close),
             Subscription::run(asked_to_close),
             iced::time::every(Duration::from_secs(2)).map(|_| Message::Refresh),
             window::resize_events().map(|(_, size)| Message::Resized(size)),
-            keyboard::listen().map(|event| match event {
-                keyboard::Event::KeyPressed {
-                    key: keyboard::Key::Named(key),
+            listen().map(|event| match event {
+                KeyEvent::KeyPressed {
+                    key: Key::Named(key),
                     ..
                 } => match key {
-                    keyboard::key::Named::Tab => Message::NextField,
-                    keyboard::key::Named::Escape => Message::Escape,
+                    Named::Tab => Message::NextField,
+                    Named::Escape => Message::Escape,
                     _ => Message::Ignore,
                 },
                 _ => Message::Ignore,
@@ -596,8 +629,10 @@ impl Window {
                     let looks = self.appearance.go(page, self.now).map(Message::from);
                     let wallpaper = self.wallpaper.go(page, self.now).map(Message::from);
                     let power = self.power.go(page, self.now).map(Message::from);
+                    let keyboard = self.keyboard.go(page, self.now).map(Message::from);
                     let read = self.read_system();
-                    return Task::batch([left, looks, wallpaper, power, read, to_top()]);
+                    let all = [left, looks, wallpaper, power, keyboard, read, to_top()];
+                    return Task::batch(all);
                 }
             }
             Message::Cosmic(page) => {
@@ -616,6 +651,7 @@ impl Window {
                 self.accessibility = accessibility::State::read();
                 self.sound.refresh();
                 self.power.refresh();
+                self.keyboard.refresh(self.now);
                 let looks = self.appearance.refresh().map(Message::from);
                 let wallpaper = self.wallpaper.refresh().map(Message::from);
                 return Task::batch([looks, wallpaper, self.read_system()]);
@@ -652,7 +688,8 @@ impl Window {
                     || self.appearance.is_opening(before)
                     || self.wallpaper.is_opening(before)
                     || self.sound.is_opening(before)
-                    || self.power.is_opening(before);
+                    || self.power.is_opening(before)
+                    || self.keyboard.is_opening(before);
                 let reveal = if opening { reveal() } else { Task::none() };
                 return Task::batch(fields).chain(reveal);
             }
@@ -678,11 +715,14 @@ impl Window {
             Message::Power(message) => {
                 return self.power.update(message, self.now).map(Message::from);
             }
+            Message::Keyboard(message) => return self.update_keyboard(message),
             Message::Turn(before, message) => {
                 self.spread.start(before, self.now);
                 return self.apply(*message);
             }
             Message::Accessibility(message) => self.accessibility.update(message),
+            // They can be part of a shortcut that is typed
+            Message::NextField | Message::Escape if self.keyboard.takes_keys() => {}
             Message::NextField => return operation::focus_next(),
             Message::Escape => {
                 self.query.clear();
@@ -692,6 +732,7 @@ impl Window {
                 self.wallpaper.reset(self.now);
                 self.sound.reset(self.now);
                 self.power.reset(self.now);
+                self.keyboard.reset(self.now);
                 return self.bluetooth.reset(self.now);
             }
             Message::Move => return window::latest().and_then(window::drag),
@@ -700,9 +741,13 @@ impl Window {
             }
             Message::Maximize => return window::latest().and_then(window::toggle_maximize),
             Message::Opened(id) => {
-                return window::run(id, Frost::of)
-                    .and_then(|frost| Task::done(Message::Blurs(frost)));
+                let blur =
+                    window::run(id, Frost::of).and_then(|frost| Task::done(Message::Blurs(frost)));
+                let keys = window::run(id, seat::Shortcuts::of)
+                    .and_then(|keys| Task::done(Message::Keys(keys)));
+                return Task::batch([blur, keys]);
             }
+            Message::Keys(keys) => self.keyboard.can_hold(keys),
             Message::Blurs(frost) => {
                 self.frost = Some(frost);
                 self.appearance.blurs = true;
@@ -725,6 +770,18 @@ impl Window {
             _ => {}
         }
         Task::none()
+    }
+
+    fn update_keyboard(&mut self, message: keyboard::Message) -> Task<Message> {
+        // What a combination does can be changed on another page
+        let go = match &message {
+            keyboard::Message::Shortcut(keyboard::ShortcutMessage::Open(category, _)) => {
+                self.apply(Message::Go(Page::ShortcutGroup(*category)))
+            }
+            _ => Task::none(),
+        };
+        let task = self.keyboard.update(message, self.now);
+        Task::batch([go, task.map(Message::from)])
     }
 
     fn update_wallpaper(&mut self, message: wallpaper::Message) -> Task<Message> {
@@ -785,7 +842,7 @@ impl Window {
                 rows = rows.push(kit.side_line());
             }
             rows = rows.extend(group.iter().map(|entry| {
-                let page = self.page.parent().unwrap_or(self.page);
+                let page = self.page.root();
                 let elsewhere = self.pointed == Some(entry.name) && !entry.place.is_here();
                 let here = entry.place == Place::Here(page);
                 let look = (entry.icon, entry.name);
@@ -859,6 +916,9 @@ impl Window {
                 Page::SoundApps => self.sound.view_apps(kit, self.now),
                 Page::SoundCards => self.sound.view_cards(kit, self.now),
                 Page::Power => self.power.view(kit, self.now),
+                Page::Keyboard | Page::Shortcuts | Page::ShortcutGroup(_) => {
+                    self.keyboard.view(kit, self.now)
+                }
                 Page::Accessibility => self.accessibility.view(kit),
                 Page::Magnifier => self.accessibility.magnifier(kit),
                 Page::ScreenKeyboard => self.accessibility.screen_keyboard(kit),
@@ -870,6 +930,7 @@ impl Window {
         let offer = own.map(|own| own.map(Message::from)).or(offer);
         let offer = self.sound.offer_view(kit, self.now).or(offer);
         let offer = self.power.offer_view(kit, self.now).or(offer);
+        let offer = self.keyboard.offer_view(kit, self.now).or(offer);
         column![top, stack![kit.page(page)].push(offer)].into()
     }
 
@@ -913,6 +974,16 @@ impl Window {
                 Place::Here(Page::Power) => {
                     let settings = power::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                }
+                Place::Here(Page::Keyboard) => {
+                    let settings = keyboard::SETTINGS.iter();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                    names.extend(Category::ALL.into_iter().flat_map(|category| {
+                        let actions = category.actions();
+                        let names = actions.iter().map(shortcuts::name).collect::<Vec<_>>();
+                        let page = Page::ShortcutGroup(category);
+                        names.into_iter().map(move |name| (name, page))
+                    }));
                 }
                 Place::Here(Page::Accessibility) => {
                     let settings = accessibility::SETTINGS.iter();

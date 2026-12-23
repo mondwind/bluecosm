@@ -33,7 +33,9 @@ sunrise = "2.1"
 tokio = { version = "1", features = ["net", "process", "sync", "time", "macros", "rt"] }
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+xkb-data = "0.2.2"
+xkbcommon = "0.9"
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
 freedesktop-icons = "0.4"
 freedesktop-desktop-entry = { version = "0.8", default-features = false }
@@ -43,6 +45,16 @@ freedesktop-desktop-entry = { version = "0.8", default-features = false }
 git = "https://github.com/pop-os/cosmic-settings-daemon"
 tag = "epoch-1.12.0"
 features = ["codec"]
+
+# COSMIC's keyboard shortcuts: what they can do, and how it stores them.
+[dependencies.cosmic-settings-config]
+git = "https://github.com/pop-os/cosmic-settings-daemon"
+tag = "epoch-1.12.0"
+
+[dependencies.cosmic-protocols]
+git = "https://github.com/pop-os/cosmic-protocols"
+default-features = false
+features = ["client"]
 
 # COSMIC's themes: how it stores them, and how it works out all colours from a few.
 [dependencies.cosmic-theme-bundle-config]

@@ -29,7 +29,7 @@ use crate::{
 };
 
 const GOOD: Color = color!(0x48a873);
-const LOW: Color = color!(0xe09040);
+pub(crate) const LOW: Color = color!(0xe09040);
 const EMPTY: Color = color!(0xe0645c);
 /// Between two parts of the line for the charge, or of its past
 const GAP: f32 = 3.0;
