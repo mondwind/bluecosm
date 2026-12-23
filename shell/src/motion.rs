@@ -39,6 +39,11 @@ impl Motion {
         }
     }
 
+    /// Is at a value at once.
+    pub fn jump(&mut self, to: f32) {
+        (self.from, self.to) = (to, to);
+    }
+
     /// Starts over from another value.
     pub fn restart(&mut self, from: f32, to: f32, now: Instant) {
         (self.from, self.to, self.start) = (from, to, now);

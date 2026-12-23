@@ -1,5 +1,6 @@
 //! What Bluecosm's own screens share: their look, and the services that COSMIC and Linux run.
 
+pub mod apps;
 pub mod attempt;
 pub mod bluetooth;
 pub mod config;
@@ -10,8 +11,10 @@ pub mod files;
 pub mod frost;
 pub mod gallery;
 pub mod kit;
+pub mod listen;
 pub mod look;
 mod manager;
+pub mod mixer;
 pub mod motion;
 pub mod network;
 pub mod page;

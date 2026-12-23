@@ -1,6 +1,8 @@
 //! The dotted line. As a slider it is a solid bar for what is on, and dots for the rest.
 //! As a mark it is a piece of a line that is solid when it is chosen and dotted when it isn't.
 
+use std::time::{Duration, Instant};
+
 use iced::{
     Background, Color, Degrees, Element, Event, Length, Rectangle, Renderer, Shadow, Size, Theme,
     Vector,
@@ -12,10 +14,15 @@ use iced::{
     },
     border,
     gradient::Linear,
-    touch,
+    touch, window,
 };
 
-use crate::{attempt::Line, kit::Icon};
+use crate::{
+    attempt::Line,
+    kit::Icon,
+    listen::Side,
+    motion::{Motion, mix},
+};
 
 const HEIGHT: f32 = 32.0;
 const BAR: f32 = 5.0;
@@ -30,6 +37,11 @@ const GAP: f32 = 4.0;
 const HANDLE: Size = Size::new(3.0, 18.0);
 /// The round knob of a line of hues, or of a day
 const KNOB: f32 = 18.0;
+/// How long the bar takes to another value, in milliseconds
+const GLIDE: u64 = 450;
+/// How long each ring grows, and how many there are
+const RING: Duration = Duration::from_millis(550);
+const RINGS: u32 = 2;
 
 pub struct Dots<'a, M> {
     value: u32,
@@ -38,6 +50,10 @@ pub struct Dots<'a, M> {
     bar: Color,
     dots: Color,
     handle: Color,
+    /// A place on the line to know about, and the colour of the bar past it
+    mark: Option<(u32, Color)>,
+    /// Rings at one end of the line, since this moment
+    ring: Option<(Side, Instant)>,
     /// Whether the wheel changes it. On a page, that scrolls the page instead.
     wheel: bool,
     on_change: Box<dyn Fn(u32) -> M + 'a>,
@@ -46,6 +62,8 @@ pub struct Dots<'a, M> {
 /// What the line looks like
 enum Look {
     Bar,
+    /// A bar from the middle to either side
+    Balance,
     /// All hues in a row, with a knob in the colour that is chosen
     Hues(Color),
     /// A day that is solid while the sun is up. The knob shows the sun or the moon.
@@ -56,12 +74,14 @@ enum Look {
     },
 }
 
-#[derive(Default)]
 struct State {
     dragging: bool,
     hovered: bool,
     /// Parts of a scroll step, which touchpads send
     scrolled: f32,
+    /// How much of the line is on. It glides when something else changes the value.
+    shown: Motion,
+    now: Instant,
 }
 
 impl<'a, M> Dots<'a, M> {
@@ -80,6 +100,8 @@ impl<'a, M> Dots<'a, M> {
             bar,
             dots,
             handle,
+            mark: None,
+            ring: None,
             wheel: true,
             on_change: Box::new(on_change),
         }
@@ -89,6 +111,30 @@ impl<'a, M> Dots<'a, M> {
     pub fn on_page(mut self) -> Self {
         self.wheel = false;
         self
+    }
+
+    /// Marks a place on the line. The bar has another colour past it.
+    pub fn marked(mut self, value: u32, past: Color) -> Self {
+        self.mark = Some((value, past));
+        self
+    }
+
+    /// A line from one side to the other, with a mark in the middle
+    pub fn balance(self) -> Self {
+        Self {
+            look: Look::Balance,
+            ..self
+        }
+    }
+
+    /// Shows that something comes from this end of the line.
+    pub fn ringing(mut self, ring: Option<(Side, Instant)>) -> Self {
+        self.ring = ring;
+        self
+    }
+
+    fn share(&self) -> f32 {
+        self.value as f32 / self.max as f32
     }
 
     /// A line to choose a hue in degrees. The knob has the colour of the hue.
@@ -195,9 +241,60 @@ impl<'a, M> Dots<'a, M> {
         area
     }
 
-    fn change(&mut self, value: u32, shell: &mut Shell<'_, M>) {
+    fn draw_balance(&self, renderer: &mut Renderer, bounds: Rectangle, share: f32) {
+        const TICK: Size = Size::new(2.0, 14.0);
+        const KNOB: f32 = 12.0;
+        for x in centered_dots(bounds.width) {
+            let x = x - DOT / 2.0;
+            pill(renderer, bounds, x, Size::new(DOT, DOT), self.dots);
+        }
+        let (middle, x) = (bounds.width / 2.0, bounds.width * share);
+        let bar = Size::new((x - middle).abs(), BAR);
+        pill(renderer, bounds, middle.min(x), bar, self.bar);
+        let tick = middle - TICK.width / 2.0;
+        pill(renderer, bounds, tick, TICK, self.dots);
+        let knob = Size::new(KNOB, KNOB);
+        pill(renderer, bounds, x - KNOB / 2.0, knob, self.handle);
+    }
+
+    /// A dot with rings that grow from it
+    fn draw_ring(&self, renderer: &mut Renderer, bounds: Rectangle, now: Instant) {
+        const DOT: f32 = 10.0;
+        let Some((side, start)) = self.ring else {
+            return;
+        };
+        let middle = match side {
+            Side::Left => 0.0,
+            Side::Right => bounds.width,
+        };
+        let dot = Size::new(DOT, DOT);
+        pill(renderer, bounds, middle - DOT / 2.0, dot, self.bar);
+        let passed = now.saturating_duration_since(start).as_secs_f32();
+        let rings = passed / RING.as_secs_f32();
+        if rings >= RINGS as f32 {
+            return;
+        }
+        let size = DOT * mix(1.0, 3.0, rings.fract());
+        let quad = Quad {
+            bounds: Rectangle {
+                x: bounds.x + middle - size / 2.0,
+                y: bounds.center_y() - size / 2.0,
+                width: size,
+                height: size,
+            },
+            border: border::rounded(size / 2.0)
+                .color(self.bar.scale_alpha(1.0 - rings.fract()))
+                .width(2.0),
+            snap: false,
+            ..Quad::default()
+        };
+        renderer.fill_quad(quad, Color::TRANSPARENT);
+    }
+
+    fn change(&mut self, value: u32, state: &mut State, shell: &mut Shell<'_, M>) {
         if value != self.value {
             self.value = value;
+            state.shown.jump(self.share());
             shell.publish((self.on_change)(value));
             shell.request_redraw();
         }
@@ -268,7 +365,13 @@ impl<M> Widget<M, Theme, Renderer> for Dots<'_, M> {
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(State::default())
+        tree::State::new(State {
+            dragging: false,
+            hovered: false,
+            scrolled: 0.0,
+            shown: Motion::new(self.share(), GLIDE),
+            now: Instant::now(),
+        })
     }
 
     fn size(&self) -> Size<Length> {
@@ -294,6 +397,21 @@ impl<M> Widget<M, Theme, Renderer> for Dots<'_, M> {
         let bounds = layout.bounds();
         let over = cursor.is_over(bounds);
         match event {
+            Event::Window(window::Event::RedrawRequested(now)) => {
+                state.now = *now;
+                if state.dragging {
+                    state.shown.jump(self.share());
+                } else {
+                    state.shown.go(self.share(), *now);
+                }
+                let rings = self
+                    .ring
+                    .is_some_and(|(_, start)| now.saturating_duration_since(start) < RING * RINGS);
+                if rings || state.shown.is_moving(*now) {
+                    shell.request_redraw();
+                }
+                return;
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
             | Event::Touch(touch::Event::FingerPressed { .. })
                 if over =>
@@ -321,7 +439,7 @@ impl<M> Widget<M, Theme, Renderer> for Dots<'_, M> {
                 state.scrolled -= steps;
                 let step = (self.max / 20).max(1) as f32;
                 let value = (self.value as f32 + steps * step).clamp(0.0, self.max as f32);
-                self.change(value as u32, shell);
+                self.change(value as u32, state, shell);
                 shell.capture_event();
                 return;
             }
@@ -337,7 +455,7 @@ impl<M> Widget<M, Theme, Renderer> for Dots<'_, M> {
             && let Some(position) = cursor.land().position()
         {
             let value = value_at(position.x - bounds.x, bounds.width, self.max);
-            self.change(value, shell);
+            self.change(value, state, shell);
             shell.capture_event();
         }
     }
@@ -354,8 +472,13 @@ impl<M> Widget<M, Theme, Renderer> for Dots<'_, M> {
     ) {
         let state = tree.state.downcast_ref::<State>();
         let bounds = layout.bounds();
+        let share = state.shown.at(state.now);
         match self.look {
             Look::Bar => {}
+            Look::Balance => {
+                self.draw_balance(renderer, bounds, share);
+                return self.draw_ring(renderer, bounds, state.now);
+            }
             Look::Hues(knob) => return self.draw_hues(renderer, bounds, knob),
             Look::Day {
                 light,
@@ -368,10 +491,10 @@ impl<M> Widget<M, Theme, Renderer> for Dots<'_, M> {
         } else {
             BAR
         };
-        let bar = if self.value == 0 {
+        let bar = if share == 0.0 {
             0.0
         } else {
-            (bounds.width * self.value as f32 / self.max as f32).max(height)
+            (bounds.width * share).max(height)
         };
         for x in dots(bar, bounds.width) {
             let x = x - DOT / 2.0;
@@ -379,6 +502,14 @@ impl<M> Widget<M, Theme, Renderer> for Dots<'_, M> {
         }
         if bar > 0.0 {
             pill(renderer, bounds, 0.0, Size::new(bar, height), self.bar);
+        }
+        if let Some((mark, past)) = self.mark {
+            const TICK: Size = Size::new(2.0, 16.0);
+            let mark = bounds.width * mark as f32 / self.max as f32;
+            if bar > mark {
+                pill(renderer, bounds, mark, Size::new(bar - mark, height), past);
+            }
+            pill(renderer, bounds, mark - TICK.width / 2.0, TICK, self.dots);
         }
         if state.dragging {
             let x = (bar - HANDLE.width / 2.0).clamp(0.0, bounds.width - HANDLE.width);
@@ -469,6 +600,8 @@ pub struct Progress {
     /// The part that is filled, and the rest
     pub full: Color,
     pub empty: Color,
+    /// From where on the line has another colour
+    pub high: Option<(f32, Color)>,
 }
 
 impl Progress {
@@ -511,7 +644,11 @@ impl<M> Widget<M, Theme, Renderer> for Progress {
         for index in 0..count {
             let x = index as f32 * (dash + Self::GAP);
             let full = ((filled - x) / dash).clamp(0.0, 1.0);
-            for (color, width) in [(self.empty, dash), (self.full, dash * full)] {
+            let color = match self.high {
+                Some((high, color)) if x >= high * bounds.width => color,
+                _ => self.full,
+            };
+            for (color, width) in [(self.empty, dash), (color, dash * full)] {
                 let color = color.scale_alpha(self.line.shown);
                 if width > 0.0 && color.a > 0.0 {
                     let size = Size::new(width, Self::HEIGHT);

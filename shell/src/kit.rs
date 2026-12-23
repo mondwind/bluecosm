@@ -217,6 +217,7 @@ icons! {
     Unplugged = "unplug",
     User = "user",
     Volume = "volume-2",
+    VolumeLow = "volume-1",
     Wifi = "wifi",
 }
 

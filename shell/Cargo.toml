@@ -31,6 +31,8 @@ wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
+freedesktop-icons = "0.4"
+freedesktop-desktop-entry = { version = "0.8", default-features = false }
 
 # COSMIC's sound service. It holds no interface code.
 [dependencies.cosmic-settings-audio-client]

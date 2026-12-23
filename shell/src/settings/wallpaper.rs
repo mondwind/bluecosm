@@ -1407,7 +1407,7 @@ impl State {
                 gallery::Offer {
                     words: (*words).to_owned(),
                     dot: None,
-                    action: ("Undo", Message::Undo),
+                    action: Some(("Undo", Message::Undo)),
                     close: None,
                     left: Some((1.0 - passed / UNDO.as_secs_f32()).max(0.0)),
                 }
@@ -1420,7 +1420,7 @@ impl State {
             } => gallery::Offer {
                 words: format!("Use this picture’s {name} as your accent?"),
                 dot: Some(*color),
-                action: ("Use it", Message::UseAccent(*index, *both)),
+                action: Some(("Use it", Message::UseAccent(*index, *both))),
                 close: Some(Message::NoThanks),
                 left: None,
             },

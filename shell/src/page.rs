@@ -395,7 +395,7 @@ impl Colors {
     }
 
     /// A row that takes a click anywhere, with this at its end
-    fn page_row<'a, M: Clone + 'a>(
+    pub(crate) fn page_row<'a, M: Clone + 'a>(
         self,
         content: impl Into<Element<'a, M>>,
         end: impl Into<Element<'a, M>>,
@@ -515,7 +515,7 @@ impl Colors {
     pub fn unfold<'a, M: Clone + 'a>(
         self,
         name: &'a str,
-        value: &'a str,
+        value: impl text::IntoFragment<'a>,
         open: f32,
         message: M,
     ) -> Element<'a, M> {
@@ -529,7 +529,12 @@ impl Colors {
     }
 
     /// One of several choices, with a check mark in front of the one in use
-    pub fn pick<'a, M: Clone + 'a>(self, name: &'a str, on: bool, message: M) -> Element<'a, M> {
+    pub fn pick<'a, M: Clone + 'a>(
+        self,
+        name: impl text::IntoFragment<'a>,
+        on: bool,
+        message: M,
+    ) -> Element<'a, M> {
         let content = row![self.check(on), self.words(name, TEXT, self.text)]
             .spacing(10)
             .align_y(Alignment::Center);
@@ -1057,6 +1062,7 @@ impl Colors {
                     self.accent
                 },
                 empty: self.line,
+                high: None,
             }
             .into(),
             None => space().into(),

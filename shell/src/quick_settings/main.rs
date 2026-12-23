@@ -86,7 +86,7 @@ enum Message {
     Sound(sound::Update),
     Volume(u32),
     Mute(Direction),
-    Device(Direction, u32),
+    Device(u32),
     Show(List),
     /// The menu symbol: the pointer is on it, or holds it down, and lets go
     Point(bool),
@@ -195,7 +195,7 @@ impl Menu {
             Message::Sound(update) => self.sound.apply(update),
             Message::Volume(volume) => self.sound.set_volume(volume),
             Message::Mute(direction) => self.sound.toggle_mute(direction),
-            Message::Device(direction, id) => self.sound.choose(direction, id),
+            Message::Device(id) => self.sound.choose(id),
             Message::Show(list) => {
                 self.open = (self.open != Some(list)).then_some(list);
                 self.now = Instant::now();
@@ -568,10 +568,10 @@ impl Menu {
         direction: Direction,
         progress: f32,
     ) -> Element<'_, Message> {
-        let rows = self.sound.devices(direction).map(|(id, name, chosen)| {
-            kit.choice(name, chosen, End::Empty, Message::Device(direction, id))
-        });
-        let settings = Message::Open(&["cosmic-settings", "sound"]);
+        let devices = self.sound.devices(direction).into_iter();
+        let rows = devices
+            .map(|(id, name, chosen)| kit.choice(&name, chosen, End::Empty, Message::Device(id)));
+        let settings = Message::Settings(vec!["sound".to_owned()]);
         kit.list(rows.collect(), "Sound settings", settings, progress)
     }
 }

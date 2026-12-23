@@ -50,7 +50,7 @@ pub struct Offer<'a, M> {
     pub words: String,
     /// A colour that it is about
     pub dot: Option<Color>,
-    pub action: (&'a str, M),
+    pub action: Option<(&'a str, M)>,
     pub close: Option<M>,
     /// How much of the time is left before it goes, as a dashed line
     pub left: Option<f32>,
@@ -447,7 +447,17 @@ impl Colors {
 
     /// A quiet button with only words
     pub fn text_button<'a, M: Clone + 'a>(self, words: &'a str, message: M) -> Element<'a, M> {
-        button(container(self.words(words, MEDIUM, self.quiet)).center_y(Length::Fill))
+        self.ink_button(words, self.quiet, message)
+    }
+
+    /// The same in another colour
+    pub(crate) fn ink_button<'a, M: Clone + 'a>(
+        self,
+        words: &'a str,
+        ink: Color,
+        message: M,
+    ) -> Element<'a, M> {
+        button(container(self.words(words, MEDIUM, ink)).center_y(Length::Fill))
             .on_press(message)
             .padding([0.0, EDGE])
             .height(28)
@@ -571,8 +581,7 @@ impl Colors {
                         .border(border::rounded(9))
                 })
         });
-        let (name, message) = offer.action;
-        let press =
+        let press = offer.action.map(|(name, message)| {
             button(container(self.words(name, 13.0, fade(self.accent))).center_y(Length::Fill))
                 .on_press(message)
                 .padding([0, 12])
@@ -587,7 +596,8 @@ impl Colors {
                     ),
                     border: border::rounded(14),
                     ..button::Style::default()
-                });
+                })
+        });
         let close = offer.close.map(|message| {
             button(container(self.sized(Icon::Close, fade(self.quiet), 14.0)).center(28))
                 .on_press(message)
@@ -617,6 +627,7 @@ impl Colors {
                 },
                 full: self.accent,
                 empty: self.track,
+                high: None,
             };
             container(line)
                 .align_bottom(40)
@@ -724,6 +735,7 @@ impl Colors {
             },
             full: self.accent,
             empty: self.dots,
+            high: None,
         };
         container(container(column![top, line].spacing(3)).max_width(326))
             .center_x(Length::Fill)

@@ -104,16 +104,25 @@ impl<T: Copy + Serialize + DeserializeOwned> Setting<T> {
     }
 
     pub fn read(self) -> T {
-        [self.user_file(), self.file_in("/usr/share".into())]
-            .into_iter()
-            .find_map(|file| ron::from_str(&fs::read_to_string(file).ok()?).ok())
-            .unwrap_or(self.default)
+        read_first([self.user_file(), self.file_in("/usr/share".into())]).unwrap_or(self.default)
     }
 
     pub fn write(self, value: T) -> io::Result<()> {
         let words = ron::to_string(&value).map_err(io::Error::other)?;
         write_whole(self.user_file(), &words)
     }
+}
+
+fn read_first<T: DeserializeOwned>(files: impl IntoIterator<Item = PathBuf>) -> Option<T> {
+    let mut files = files.into_iter();
+    files.find_map(|file| ron::from_str(&fs::read_to_string(file).ok()?).ok())
+}
+
+/// The set of icons that apps show
+pub fn icon_theme() -> String {
+    let folders = [user_folder(), "/usr/share".into()];
+    let files = folders.map(|folder| folder.join("cosmic/com.system76.CosmicTk/v1/icon_theme"));
+    read_first(files).unwrap_or_else(|| "Cosmic".to_owned())
 }
 
 /// Where programs keep the user's settings

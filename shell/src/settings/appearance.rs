@@ -1587,7 +1587,7 @@ impl State {
         let pill = gallery::Offer {
             words: format!("{} changed", offer.what),
             dot: None,
-            action: ("Undo", Message::Undo),
+            action: Some(("Undo", Message::Undo)),
             close: None,
             left: Some(left),
         };
