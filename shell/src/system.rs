@@ -67,19 +67,6 @@ pub struct Power {
     pub modes: Vec<String>,
 }
 
-pub const BALANCED: &str = "balanced";
-
-impl Power {
-    /// The mode that one click switches to: power saver and back.
-    pub fn other(&self) -> Option<&String> {
-        if self.mode == BALANCED {
-            self.modes.iter().find(|mode| *mode != BALANCED)
-        } else {
-            self.modes.iter().find(|mode| *mode == BALANCED)
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Battery {
     pub percent: u32,
@@ -542,18 +529,5 @@ mod tests {
             networks,
             [network("Home", 40, true), network("Cafe", 80, false)]
         );
-    }
-
-    #[test]
-    fn one_click_saves_power_and_goes_back() {
-        let mut power = Power {
-            mode: BALANCED.into(),
-            modes: ["power-saver", BALANCED, "performance"]
-                .map(str::to_owned)
-                .into(),
-        };
-        assert_eq!(power.other().unwrap(), "power-saver");
-        power.mode = "performance".into();
-        assert_eq!(power.other().unwrap(), BALANCED);
     }
 }

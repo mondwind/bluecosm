@@ -5,6 +5,7 @@
 mod config;
 mod dots;
 mod kit;
+mod layout;
 mod level;
 mod sound;
 mod system;
@@ -23,12 +24,13 @@ use iced_exwlshell::{
 };
 
 use config::{DARK_MODE, DO_NOT_DISTURB, Setting};
-use kit::{Colors, Icon, colors};
+use kit::{Colors, Corner, Icon, colors};
+use layout::{Cell, Hidden};
 use sound::{Direction, Sound};
-use system::{BALANCED, Change, System};
+use system::{Change, System};
 
 const NAME: &str = "bluecosm-quick-settings";
-const WIDTH: f32 = 380.0;
+const WIDTH: f32 = 360.0;
 /// Menus show this many networks or devices. COSMIC Settings has the rest.
 const MOST: usize = 6;
 
@@ -37,6 +39,8 @@ struct Menu {
     do_not_disturb: bool,
     sound: Sound,
     open: Option<Submenu>,
+    hidden: Hidden,
+    editing: bool,
     /// How loud the microphone is, from 0 to 1
     level: f32,
     system: System,
@@ -50,7 +54,6 @@ enum Submenu {
     Outputs,
     Wifi,
     Bluetooth,
-    PowerMode,
     KeyboardLight,
     Microphones,
 }
@@ -65,6 +68,9 @@ enum Message {
     Mute(Direction),
     Device(Direction, u32),
     Show(Submenu),
+    Edit,
+    /// Takes a setting out of the grid, or puts it back
+    Move(Cell),
     Level(f32),
     Refresh,
     System(u64, System),
@@ -129,6 +135,8 @@ impl Menu {
             do_not_disturb: DO_NOT_DISTURB.read(),
             sound: Sound::default(),
             open: None,
+            hidden: Hidden::read(),
+            editing: false,
             level: 0.0,
             system: System::default(),
             changes: 0,
@@ -155,6 +163,16 @@ impl Menu {
             Message::Show(submenu) => {
                 self.open = (self.open != Some(submenu)).then_some(submenu);
                 return self.read_system();
+            }
+            Message::Edit => {
+                self.editing = !self.editing;
+                self.open = None;
+            }
+            Message::Move(cell) => {
+                self.hidden.toggle(cell);
+                if let Err(why) = self.hidden.write() {
+                    eprintln!("The menu's layout wasn't saved: {why}");
+                }
             }
             Message::Level(level) => self.level = level,
             Message::Refresh => {
@@ -190,68 +208,23 @@ impl Menu {
 
     fn view(&self) -> Element<'_, Message> {
         let kit = colors(self.dark);
-        let mut groups: Vec<Element<Message>> = Vec::new();
+        let mut groups: Vec<Element<Message>> = vec![self.header(kit)];
+        groups.extend(self.lines(kit));
 
-        let mut sliders = column![];
-        if let Some(volume) = self.sound.volume() {
-            let muted = self.sound.muted(Direction::Output) == Some(true);
-            let speaker = if muted || volume == 0 {
-                Icon::Muted
-            } else {
-                Icon::Volume
-            };
-            let open = self.open == Some(Submenu::Outputs);
-            let arrow = if open {
-                Icon::ChevronDown
-            } else {
-                Icon::ChevronRight
-            };
-            sliders = sliders.push(kit.slider_row(
-                kit.icon_button(speaker, Message::Mute(Direction::Output)),
-                kit.slider(volume, 100, !muted, Message::Volume),
-                Some(kit.icon_button(arrow, Message::Show(Submenu::Outputs))),
-            ));
-            if open {
-                sliders = sliders.push(self.sound_devices(kit, Direction::Output));
-            }
+        let available = Cell::ALL.into_iter().filter(|cell| self.has(*cell));
+        let (hidden, shown): (Vec<_>, Vec<_>) =
+            available.partition(|cell| self.hidden.contains(*cell));
+        if !shown.is_empty() {
+            groups.push(kit.grid(shown.into_iter().map(|cell| self.cell(kit, cell)).collect()));
         }
-        if let Some(brightness) = self.system.brightness {
-            sliders = sliders.push(kit.slider_row(
-                container(kit.icon(Icon::Brightness)).padding(7).into(),
-                kit.slider(brightness, 100, true, |percent| {
-                    Message::Change(Change::Brightness(percent))
-                }),
-                None,
-            ));
+        if self.editing && !hidden.is_empty() {
+            let spare = hidden.into_iter().map(|cell| {
+                let (icon, _, _) = self.state(cell);
+                (icon, cell.label(), Message::Move(cell))
+            });
+            groups.push(kit.tray(spare));
         }
-        if self.sound.volume().is_some() || self.system.brightness.is_some() {
-            groups.push(sliders.into());
-        }
-        groups.push(kit.grid(self.tiles(kit)));
-
-        let battery = self.system.battery.as_ref().map(|battery| {
-            let icon = if battery.charging {
-                Icon::BatteryCharging
-            } else {
-                Icon::Battery
-            };
-            row![kit.icon(icon), kit.small(format!("{}%", battery.percent))]
-                .spacing(8)
-                .align_y(iced::Center)
-        });
-        groups.push(
-            row![
-                container(battery.map_or_else(|| space().into(), Element::from)).padding([0, 7]),
-                space().width(Length::Fill),
-                kit.icon_button(Icon::Screenshot, Message::Open(&["cosmic-screenshot"])),
-                kit.icon_button(Icon::Settings, Message::Open(&["cosmic-settings"])),
-                kit.icon_button(Icon::Lock, Message::Open(&["loginctl", "lock-session"])),
-                kit.icon_button(Icon::Power, Message::Open(&["cosmic-osd", "shutdown"])),
-            ]
-            .padding([0, 5])
-            .align_y(iced::Center)
-            .into(),
-        );
+        groups.extend(self.submenu(kit));
 
         let mut content = column![];
         for (index, group) in groups.into_iter().enumerate() {
@@ -271,135 +244,192 @@ impl Menu {
         .into()
     }
 
-    /// Every tile, each with its menu if that is open
-    fn tiles<'a>(
-        &'a self,
-        kit: Colors,
-    ) -> Vec<(Element<'a, Message>, Option<Element<'a, Message>>)> {
-        let mut tiles = Vec::new();
-        let menu = |submenu| Some((self.open == Some(submenu), Message::Show(submenu)));
-        let is_open = |submenu| self.open == Some(submenu);
+    fn header(&self, kit: Colors) -> Element<'_, Message> {
+        let battery = self.system.battery.as_ref().map(|battery| {
+            let icon = if battery.charging {
+                Icon::BatteryCharging
+            } else {
+                Icon::Battery
+            };
+            row![kit.icon(icon), kit.small(format!("{}%", battery.percent))]
+                .spacing(8)
+                .align_y(iced::Center)
+        });
+        row![
+            container(battery.map_or_else(|| space().into(), Element::from)).padding([0, 7]),
+            space().width(Length::Fill),
+            kit.word_button(if self.editing { "Done" } else { "Edit" }, Message::Edit),
+            kit.icon_button(Icon::Settings, Message::Open(&["cosmic-settings"])),
+            kit.icon_button(Icon::Lock, Message::Open(&["loginctl", "lock-session"])),
+            kit.icon_button(Icon::Power, Message::Open(&["cosmic-osd", "shutdown"])),
+        ]
+        .spacing(4)
+        .padding([0, 5])
+        .align_y(iced::Center)
+        .into()
+    }
 
-        if let Some(wifi) = &self.system.wifi {
-            let detail = match &wifi.connected {
-                _ if !wifi.on => "Off",
-                Some(name) => name,
-                None => "Not connected",
+    /// Volume, brightness and power mode. None if this computer has none of them.
+    fn lines(&self, kit: Colors) -> Option<Element<'_, Message>> {
+        let mut lines: Vec<Element<Message>> = Vec::new();
+        if let Some(volume) = self.sound.volume() {
+            let muted = self.sound.muted(Direction::Output) == Some(true);
+            let speaker = if muted || volume == 0 {
+                Icon::Muted
+            } else {
+                Icon::Volume
             };
-            let tile = kit.tile(
-                Icon::Wifi,
-                "Wi-Fi",
-                Some(detail),
-                wifi.on,
-                Message::Change(Change::Wifi(!wifi.on)),
-                menu(Submenu::Wifi),
-            );
-            let open = is_open(Submenu::Wifi).then(|| networks(kit, wifi));
-            tiles.push((tile, open));
+            let arrow = if self.open == Some(Submenu::Outputs) {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            };
+            lines.push(kit.slider_row(
+                kit.icon_button(speaker, Message::Mute(Direction::Output)),
+                kit.slider(volume, 100, !muted, Message::Volume),
+                Some(kit.icon_button(arrow, Message::Show(Submenu::Outputs))),
+            ));
         }
-        if let Some(bluetooth) = &self.system.bluetooth {
-            let mut connected = bluetooth.devices.iter().filter(|device| device.connected);
-            let detail = match connected.next() {
-                _ if !bluetooth.on => "Off",
-                Some(device) => &device.name,
-                None => "Not connected",
-            };
-            let tile = kit.tile(
-                Icon::Bluetooth,
-                "Bluetooth",
-                Some(detail),
-                bluetooth.on,
-                Message::Change(Change::Bluetooth(!bluetooth.on)),
-                menu(Submenu::Bluetooth),
-            );
-            let open = is_open(Submenu::Bluetooth).then(|| bluetooth_devices(kit, bluetooth));
-            tiles.push((tile, open));
+        if let Some(brightness) = self.system.brightness {
+            lines.push(kit.slider_row(
+                container(kit.icon(Icon::Brightness)).padding(7).into(),
+                kit.slider(brightness, 100, true, |percent| {
+                    Message::Change(Change::Brightness(percent))
+                }),
+                None,
+            ));
         }
         if let Some(power) = &self.system.power
-            && let Some(other) = power.other()
+            && power.modes.len() > 1
         {
-            let tile = kit.tile(
-                Icon::PowerMode,
-                "Power mode",
-                Some(mode_name(&power.mode)),
-                power.mode != BALANCED,
-                Message::Change(Change::PowerMode(other.clone())),
-                menu(Submenu::PowerMode),
-            );
-            let open = is_open(Submenu::PowerMode).then(|| {
-                column(power.modes.iter().map(|mode| {
-                    let choose = Message::Change(Change::PowerMode(mode.clone()));
-                    kit.choice(mode_name(mode), *mode == power.mode, None, choose)
-                }))
-                .into()
+            let steps = power.modes.iter().map(|mode| {
+                let choose = Message::Change(Change::PowerMode(mode.clone()));
+                kit.step(mode_name(mode), *mode == power.mode, choose)
             });
-            tiles.push((tile, open));
+            lines.push(kit.slider_row(
+                container(kit.icon(Icon::PowerMode)).padding(7).into(),
+                row(steps).spacing(6).into(),
+                None,
+            ));
         }
-        if let Some(keyboard) = self.system.keyboard {
-            let on = keyboard.level > 0;
-            let level = |level| Message::Change(Change::KeyboardLight(level));
-            let tile = kit.tile(
-                Icon::Keyboard,
-                "Keyboard",
-                Some(if on { "On" } else { "Off" }),
-                on,
-                level(if on { 0 } else { keyboard.max }),
-                menu(Submenu::KeyboardLight),
-            );
-            let open = is_open(Submenu::KeyboardLight).then(|| {
-                kit.slider_row(
+        (!lines.is_empty()).then(|| column(lines).into())
+    }
+
+    /// Whether this computer has the setting
+    fn has(&self, cell: Cell) -> bool {
+        match cell {
+            Cell::Wifi => self.system.wifi.is_some(),
+            Cell::Bluetooth => self.system.bluetooth.is_some(),
+            Cell::Keyboard => self.system.keyboard.is_some(),
+            Cell::Microphone => self.sound.muted(Direction::Input).is_some(),
+            Cell::Airplane => self.system.airplane().is_some(),
+            Cell::Quiet | Cell::DarkMode | Cell::Screenshot => true,
+        }
+    }
+
+    /// The icon of a setting, whether it is on, and what a click does
+    fn state(&self, cell: Cell) -> (Icon, Option<bool>, Message) {
+        match cell {
+            Cell::Wifi => {
+                let on = self.system.wifi.as_ref().is_some_and(|wifi| wifi.on);
+                let switch = Message::Change(Change::Wifi(!on));
+                (Icon::Wifi, Some(on), switch)
+            }
+            Cell::Bluetooth => {
+                let on = self.system.bluetooth.as_ref().is_some_and(|radio| radio.on);
+                let switch = Message::Change(Change::Bluetooth(!on));
+                (Icon::Bluetooth, Some(on), switch)
+            }
+            Cell::Keyboard => {
+                let light = self.system.keyboard;
+                let on = light.is_some_and(|light| light.level > 0);
+                let level = if on {
+                    0
+                } else {
+                    light.map_or(0, |light| light.max)
+                };
+                let switch = Message::Change(Change::KeyboardLight(level));
+                (Icon::Keyboard, Some(on), switch)
+            }
+            Cell::Microphone => {
+                let on = self.sound.muted(Direction::Input) == Some(false);
+                let icon = if on {
+                    Icon::Microphone
+                } else {
+                    Icon::MicrophoneOff
+                };
+                (icon, Some(on), Message::Mute(Direction::Input))
+            }
+            Cell::Quiet => {
+                let on = self.do_not_disturb;
+                (Icon::DoNotDisturb, Some(on), Message::DoNotDisturb)
+            }
+            Cell::DarkMode => (Icon::Dark, Some(self.dark), Message::DarkMode),
+            Cell::Airplane => {
+                let on = self.system.airplane() == Some(true);
+                let switch = Message::Change(Change::Airplane(!on));
+                (Icon::Airplane, Some(on), switch)
+            }
+            Cell::Screenshot => {
+                let take = Message::Open(&["cosmic-screenshot"]);
+                (Icon::Screenshot, None, take)
+            }
+        }
+    }
+
+    fn cell(&self, kit: Colors, cell: Cell) -> Element<'_, Message> {
+        let (icon, on, switch) = self.state(cell);
+        let submenu = match cell {
+            Cell::Wifi => Some(Submenu::Wifi),
+            Cell::Bluetooth => Some(Submenu::Bluetooth),
+            Cell::Keyboard => Some(Submenu::KeyboardLight),
+            Cell::Microphone => Some(Submenu::Microphones),
+            _ => None,
+        };
+        if self.editing {
+            return kit.cell(icon, cell.label(), on, Message::Move(cell), Corner::Remove);
+        }
+        let corner = submenu.map_or(Corner::Empty, |submenu| Corner::Menu {
+            open: self.open == Some(submenu),
+            show: Message::Show(submenu),
+        });
+        kit.cell(icon, cell.label(), on, switch, corner)
+    }
+
+    /// The menu that is open, which goes under the grid
+    fn submenu(&self, kit: Colors) -> Option<Element<'_, Message>> {
+        match self.open? {
+            Submenu::Outputs => Some(self.sound_devices(kit, Direction::Output)),
+            Submenu::Wifi => self.system.wifi.as_ref().map(|wifi| networks(kit, wifi)),
+            Submenu::Bluetooth => {
+                let bluetooth = self.system.bluetooth.as_ref()?;
+                Some(bluetooth_devices(kit, bluetooth))
+            }
+            Submenu::KeyboardLight => {
+                let light = self.system.keyboard?;
+                Some(kit.slider_row(
                     container(kit.icon(Icon::Keyboard)).padding(7).into(),
-                    kit.slider(keyboard.level, keyboard.max, true, level),
+                    kit.slider(light.level, light.max, true, |level| {
+                        Message::Change(Change::KeyboardLight(level))
+                    }),
                     None,
-                )
-            });
-            tiles.push((tile, open));
-        }
-        if let Some(muted) = self.sound.muted(Direction::Input) {
-            let (icon, detail) = if muted {
-                (Icon::MicrophoneOff, "Muted")
-            } else {
-                (Icon::Microphone, "On")
-            };
-            let tile = kit.tile(
-                icon,
-                "Microphone",
-                Some(detail),
-                !muted,
-                Message::Mute(Direction::Input),
-                menu(Submenu::Microphones),
-            );
-            let open = is_open(Submenu::Microphones).then(|| {
+                ))
+            }
+            Submenu::Microphones => {
+                let muted = self.sound.muted(Direction::Input)?;
+                let icon = if muted {
+                    Icon::MicrophoneOff
+                } else {
+                    Icon::Microphone
+                };
                 let meter = kit.slider_row(
                     container(kit.icon(icon)).padding(7).into(),
                     kit.meter(if muted { 0.0 } else { self.level }),
                     None,
                 );
-                column![meter, self.sound_devices(kit, Direction::Input)].into()
-            });
-            tiles.push((tile, open));
-        }
-        let switches = [
-            (
-                Icon::DoNotDisturb,
-                "Do not disturb",
-                Some(self.do_not_disturb),
-                Message::DoNotDisturb,
-            ),
-            (Icon::Dark, "Dark mode", Some(self.dark), Message::DarkMode),
-            (
-                Icon::Airplane,
-                "Airplane mode",
-                self.system.airplane(),
-                Message::Change(Change::Airplane(self.system.airplane() != Some(true))),
-            ),
-        ];
-        for (icon, name, on, switch) in switches {
-            if let Some(on) = on {
-                tiles.push((kit.tile(icon, name, None, on, switch, None), None));
+                Some(column![meter, self.sound_devices(kit, Direction::Input)].into())
             }
         }
-        tiles
     }
 
     fn sound_devices(&self, kit: Colors, direction: Direction) -> Element<'_, Message> {
@@ -455,9 +485,9 @@ fn bluetooth_devices(kit: Colors, bluetooth: &system::Bluetooth) -> Element<'_, 
 
 fn mode_name(mode: &str) -> &str {
     match mode {
-        "power-saver" => "Power saver",
-        BALANCED => "Balanced",
-        "performance" => "Performance",
+        "power-saver" => "Saver",
+        "balanced" => "Balanced",
+        "performance" => "Fast",
         other => other,
     }
 }

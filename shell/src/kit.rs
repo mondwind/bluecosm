@@ -5,10 +5,10 @@
 use iced::{
     Alignment, Background, Border, Color, Element, Font, Length, Shadow, Theme, Vector, border,
     color, font,
-    widget::{button, column, container, mouse_area, row, scrollable, space, svg, text},
+    widget::{button, column, container, mouse_area, row, scrollable, space, stack, svg, text},
 };
 
-use crate::dots::{Dots, Meter};
+use crate::dots::{Dots, Mark, Meter};
 
 /// Fedora's interface font, a version of Inter
 pub const FONT: Font = Font::with_name("Adwaita Sans");
@@ -23,8 +23,11 @@ const ICON: f32 = 18.0;
 const RADIUS: f32 = 10.0;
 /// Space from the edge of the surface to the words and lines in it
 const INSET: f32 = 12.0;
-/// The round spot behind the icon of a tile
-const SPOT: f32 = 34.0;
+/// Cells of the grid
+const CELL: f32 = 72.0;
+const CELL_ICON: f32 = 21.0;
+const CELL_WORDS: f32 = 11.5;
+const COLUMNS: usize = 3;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Colors {
@@ -33,25 +36,22 @@ pub struct Colors {
     quiet: Color,
     line: Color,
     hover: Color,
-    /// Behind the icon of something that is off
+    /// Behind the minus that takes a setting away
     off: Color,
     dots: Color,
     accent: Color,
-    /// Icons on the accent colour
-    on_accent: Color,
     shadow: Color,
 }
 
 const LIGHT: Colors = Colors {
     surface: color!(0xfbfaf7),
     text: color!(0x22211f),
-    quiet: color!(0x75726b),
-    line: color!(0xe7e6e2),
+    quiet: color!(0x6c6961),
+    line: color!(0xe5e3de),
     hover: color!(0xf1f0ec),
     off: color!(0xeceae5),
-    dots: color!(0xa9a69e),
-    accent: color!(0x2f6fde),
-    on_accent: color!(0xffffff),
+    dots: color!(0x8f8c84),
+    accent: color!(0x2a66cf),
     shadow: color!(0x000000, 0.16),
 };
 
@@ -64,7 +64,6 @@ const DARK: Colors = Colors {
     off: color!(0x3a3936),
     dots: color!(0x8b887f),
     accent: color!(0x5b92f0),
-    on_accent: color!(0xffffff),
     shadow: color!(0x000000, 0.4),
 };
 
@@ -96,11 +95,13 @@ icons! {
     Brightness = "sun",
     Check = "check",
     ChevronDown = "chevron-down",
+    ChevronUp = "chevron-up",
     ChevronRight = "chevron-right",
     Dark = "moon",
     DoNotDisturb = "bell-off",
     Keyboard = "keyboard",
     Lock = "lock",
+    Minus = "minus",
     Microphone = "mic",
     MicrophoneOff = "mic-off",
     Muted = "volume-x",
@@ -118,9 +119,13 @@ impl Colors {
     }
 
     fn tinted<'a, M: 'a>(self, icon: Icon, tint: Color) -> Element<'a, M> {
+        self.sized(icon, tint, ICON)
+    }
+
+    fn sized<'a, M: 'a>(self, icon: Icon, tint: Color, size: f32) -> Element<'a, M> {
         svg(svg::Handle::from_memory(icon.bytes()))
-            .width(ICON)
-            .height(ICON)
+            .width(size)
+            .height(size)
             .style(move |_: &Theme, _| svg::Style { color: Some(tint) })
             .into()
     }
@@ -135,10 +140,19 @@ impl Colors {
     }
 
     pub fn small<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
+        self.words(words, SMALL, self.quiet)
+    }
+
+    fn words<'a, M: 'a>(
+        self,
+        words: impl text::IntoFragment<'a>,
+        size: f32,
+        tint: Color,
+    ) -> Element<'a, M> {
         text(words)
-            .size(SMALL)
+            .size(size)
             .font(FONT)
-            .color(self.quiet)
+            .color(tint)
             .wrapping(text::Wrapping::None)
             .into()
     }
@@ -204,85 +218,153 @@ impl Colors {
         self.press(self.icon(icon), message).padding(7).into()
     }
 
-    /// A setting that a click switches on or off. If it has a menu, the arrow opens it,
-    /// and so does a right click.
-    pub fn tile<'a, M: Clone + 'a>(
+    /// A quiet button that is only a word
+    pub fn word_button<'a, M: Clone + 'a>(self, word: &'a str, message: M) -> Element<'a, M> {
+        self.press(self.small(word), message).padding([8, 8]).into()
+    }
+
+    fn mark<'a, M: 'a>(self, on: bool, width: impl Into<Length>, height: f32) -> Element<'a, M> {
+        Mark {
+            width: width.into(),
+            height,
+            on,
+            bar: self.accent,
+            dots: self.dots,
+        }
+        .into()
+    }
+
+    /// A setting in the grid. A click switches it. The line under it is solid when it is on and
+    /// dotted when it is off, and missing for something that is neither. If it has a menu, the
+    /// arrow in its corner opens that, and so does a right click.
+    pub fn cell<'a, M: Clone + 'a>(
         self,
         icon: Icon,
         name: &'a str,
-        detail: Option<&str>,
-        on: bool,
+        on: Option<bool>,
         switch: M,
-        menu: Option<(bool, M)>,
+        corner: Corner<M>,
     ) -> Element<'a, M> {
-        let (tint, spot) = if on {
-            (self.on_accent, self.accent)
+        let tint = if on == Some(true) {
+            self.text
         } else {
-            (self.text, self.off)
+            self.quiet
         };
-        let spot = container(self.tinted(icon, tint))
-            .center(SPOT)
-            .style(move |_: &Theme| {
-                container::Style::default()
-                    .background(spot)
-                    .border(border::rounded(SPOT / 2.0))
-            });
-        let words = column![self.body(name)]
-            .push(detail.map(|detail| self.small(shorten(detail))))
-            .spacing(1);
-        let content = row![spot, container(words).width(Length::Fill).clip(true)]
-            .spacing(10)
-            .align_y(Alignment::Center);
-        let tile = self
-            .press(content, switch)
-            .padding([5.0, INSET - 5.0])
-            .width(Length::Fill);
-        let Some((open, menu)) = menu else {
-            return tile.into();
+        let mark = match on {
+            Some(on) => self.mark(on, 24, 3.0),
+            None => space().height(3).into(),
         };
-        let arrow = if open {
-            Icon::ChevronDown
-        } else {
-            Icon::ChevronRight
+        let content = column![
+            self.sized(icon, tint, CELL_ICON),
+            self.words(name, CELL_WORDS, tint),
+            mark
+        ]
+        .spacing(6)
+        .align_x(Alignment::Center);
+        let cell = self
+            .press(container(content).center(Length::Fill), switch)
+            .padding(0)
+            .width(Length::Fill)
+            .height(CELL);
+        let in_corner = |content: Element<'a, M>| {
+            container(content)
+                .width(Length::Fill)
+                .align_x(Alignment::End)
+                .padding(2)
         };
-        let arrow = self
-            .press(self.tinted(arrow, self.quiet), menu.clone())
-            .padding([13, 5]);
-        mouse_area(row![tile, arrow].align_y(Alignment::Center))
-            .on_right_press(menu)
+        match corner {
+            Corner::Empty => cell.into(),
+            Corner::Remove => {
+                // Only a sign: the whole cell takes the click
+                let minus = container(self.sized(Icon::Minus, self.text, 12.0))
+                    .center(16)
+                    .style(move |_: &Theme| {
+                        container::Style::default()
+                            .background(self.off)
+                            .border(border::rounded(8))
+                    });
+                stack![cell, in_corner(container(minus).padding(4).into())].into()
+            }
+            Corner::Menu { open, show } => {
+                let arrow = if open {
+                    Icon::ChevronUp
+                } else {
+                    Icon::ChevronDown
+                };
+                let arrow = self
+                    .press(self.sized(arrow, self.quiet, 14.0), show.clone())
+                    .padding(7);
+                mouse_area(stack![cell, in_corner(arrow.into())])
+                    .on_right_press(show)
+                    .into()
+            }
+        }
+    }
+
+    pub fn grid<'a, M: 'a>(self, cells: Vec<Element<'a, M>>) -> Element<'a, M> {
+        let mut rows = column![];
+        let mut cells = cells.into_iter().peekable();
+        while cells.peek().is_some() {
+            let filler = std::iter::repeat_with(|| space().width(Length::Fill).into());
+            let cells = cells.by_ref().chain(filler).take(COLUMNS);
+            let cells = cells.map(|cell| container(cell).width(Length::Fill).into());
+            rows = rows.push(row(cells.collect::<Vec<_>>()));
+        }
+        container(rows).padding([0, 4]).into()
+    }
+
+    /// One of a few choices on a line: its own piece of the line, with its name under it
+    pub fn step<'a, M: Clone + 'a>(
+        self,
+        name: &'a str,
+        chosen: bool,
+        message: M,
+    ) -> Element<'a, M> {
+        let tint = if chosen { self.text } else { self.quiet };
+        let content = column![
+            self.mark(chosen, Length::Fill, 5.0),
+            self.words(name, 11.0, tint)
+        ]
+        .spacing(5);
+        // Its own pieces show what is chosen, so there is no background under the pointer
+        button(content)
+            .on_press(message)
+            .padding([5, 0])
+            .width(Length::Fill)
+            .style(|_: &Theme, _| button::Style::default())
             .into()
     }
 
-    /// Tiles in two columns. The menu that is open goes under its own row.
-    pub fn grid<'a, M: 'a>(
+    /// Settings that are not in the grid, to put back
+    pub fn tray<'a, M: Clone + 'a>(
         self,
-        tiles: Vec<(Element<'a, M>, Option<Element<'a, M>>)>,
+        spare: impl Iterator<Item = (Icon, &'a str, M)>,
     ) -> Element<'a, M> {
-        let mut rows = column![];
-        let mut tiles = tiles.into_iter();
-        let mut first = true;
-        while let Some((left, left_menu)) = tiles.next() {
-            let (right, right_menu) = tiles
-                .next()
-                .unwrap_or_else(|| (space().width(Length::Fill).into(), None));
-            let line = container(space().width(1).height(24))
-                .style(move |_: &Theme| container::Style::default().background(self.line));
-            let pair = row![
-                container(left).width(Length::Fill),
-                line,
-                container(right).width(Length::Fill)
+        let chips = spare.map(|(icon, name, add)| {
+            let content = row![
+                self.sized(icon, self.quiet, 15.0),
+                self.words(format!("+ {name}"), SMALL, self.text)
             ]
-            .spacing(4)
-            // Lines the arrows up with those of the sliders
-            .padding(iced::padding::right(6))
+            .spacing(7)
             .align_y(Alignment::Center);
-            rows = rows.push((!first).then(|| self.separator())).push(pair);
-            if let Some(menu) = left_menu.or(right_menu) {
-                rows = rows.push(self.separator()).push(menu);
-            }
-            first = false;
-        }
-        rows.into()
+            button(content)
+                .on_press(add)
+                .padding([7, 11])
+                .style(move |_: &Theme, status| button::Style {
+                    background: (status != button::Status::Active).then(|| self.hover.into()),
+                    border: Border {
+                        color: self.dots,
+                        width: 1.0,
+                        radius: 16.0.into(),
+                    },
+                    ..button::Style::default()
+                })
+                .into()
+        });
+        let chips = row(chips.collect::<Vec<_>>()).spacing(8);
+        container(column![self.small("Not in your menu"), chips.wrap()].spacing(8))
+            .padding([4.0, INSET])
+            .into()
     }
 
     /// A row in a menu. The chosen one has a check mark.
@@ -365,24 +447,9 @@ impl Colors {
     }
 }
 
-/// Names of networks and devices can be long, and a tile is small.
-fn shorten(words: &str) -> String {
-    const MOST: usize = 15;
-    if words.chars().count() <= MOST {
-        return words.to_owned();
-    }
-    let start: String = words.chars().take(MOST - 1).collect();
-    format!("{}…", start.trim_end())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shortens_long_names() {
-        assert_eq!(shorten("Fjord"), "Fjord");
-        assert_eq!(shorten("Modern Mobile Mouse"), "Modern Mobile…");
-        assert_eq!(shorten("Gästezimmer Süd"), "Gästezimmer Süd");
-    }
+/// What is in the top right corner of a cell
+pub enum Corner<M> {
+    Empty,
+    Remove,
+    Menu { open: bool, show: M },
 }

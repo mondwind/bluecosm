@@ -13,13 +13,7 @@ pub struct Setting(&'static str, &'static str, bool);
 
 impl Setting {
     fn user_file(self) -> PathBuf {
-        let config = env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .unwrap_or_else(|| {
-                PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".config")
-            });
-        self.file_in(config)
+        self.file_in(user_folder())
     }
 
     fn file_in(self, root: PathBuf) -> PathBuf {
@@ -34,16 +28,24 @@ impl Setting {
     }
 
     pub fn write(self, on: bool) -> io::Result<()> {
-        write_whole(self.user_file(), on)
+        write_whole(self.user_file(), &on.to_string())
     }
 }
 
+/// Where programs keep the user's settings
+pub fn user_folder() -> PathBuf {
+    env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".config"))
+}
+
 /// Replaces the file in one step, so a program that is watching never reads half of it.
-fn write_whole(file: PathBuf, on: bool) -> io::Result<()> {
+pub fn write_whole(file: PathBuf, words: &str) -> io::Result<()> {
     let folder = file.parent().expect("the file is inside a folder");
     fs::create_dir_all(folder)?;
     let new = folder.join(format!(".bluecosm-{}", std::process::id()));
-    fs::write(&new, on.to_string())?;
+    fs::write(&new, words)?;
     fs::rename(new, file)
 }
 
@@ -56,9 +58,9 @@ mod tests {
         let root = env::temp_dir().join(format!("bluecosm-shell-{}", std::process::id()));
         let file = DARK_MODE.file_in(root.clone());
         assert!(file.ends_with("cosmic/com.system76.CosmicTheme.Mode/v1/is_dark"));
-        write_whole(file.clone(), false).unwrap();
+        write_whole(file.clone(), "false").unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "false");
-        write_whole(file.clone(), true).unwrap();
+        write_whole(file.clone(), "true").unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "true");
         assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
         fs::remove_dir_all(root).unwrap();

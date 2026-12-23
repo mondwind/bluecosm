@@ -1,5 +1,5 @@
 //! The dotted line. As a slider it is a solid bar for what is on, and dots for the rest.
-//! As a meter its dots swell with the level.
+//! As a meter its dots swell with the level. As a mark it is solid or dotted, for on or off.
 
 use iced::{
     Color, Element, Event, Length, Rectangle, Renderer, Size, Theme,
@@ -322,6 +322,59 @@ impl<'a, M: 'a> From<Meter> for Element<'a, M> {
     }
 }
 
+/// A short line under a setting: solid when it is on, dotted when it is off.
+pub struct Mark {
+    pub width: Length,
+    pub height: f32,
+    pub on: bool,
+    pub bar: Color,
+    pub dots: Color,
+}
+
+/// Dots for a short line, with the same space left at both ends
+fn centered_dots(width: f32) -> impl Iterator<Item = f32> {
+    let steps = ((width - DOT) / STEP).floor().max(0.0);
+    let start = (width - steps * STEP) / 2.0;
+    (0..=steps as u32).map(move |index| start + index as f32 * STEP)
+}
+
+impl<M> Widget<M, Theme, Renderer> for Mark {
+    fn size(&self) -> Size<Length> {
+        Size::new(self.width, Length::Fixed(self.height))
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::atomic(limits, self.width, self.height)
+    }
+
+    fn draw(
+        &self,
+        _: &Tree,
+        renderer: &mut Renderer,
+        _: &Theme,
+        _: &Style,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        if self.on {
+            pill(renderer, bounds, 0.0, bounds.size(), self.bar);
+            return;
+        }
+        for x in centered_dots(bounds.width) {
+            let x = x - DOT / 2.0;
+            pill(renderer, bounds, x, Size::new(DOT, DOT), self.dots);
+        }
+    }
+}
+
+impl<'a, M: 'a> From<Mark> for Element<'a, M> {
+    fn from(mark: Mark) -> Self {
+        Element::new(mark)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,5 +409,13 @@ mod tests {
         assert!(short.iter().all(|x| *x >= 54.0));
         assert_eq!(long, short[..long.len()]);
         assert_eq!(dots(200.0, 200.0).count(), 0);
+    }
+
+    #[test]
+    fn short_lines_have_their_dots_in_the_middle() {
+        assert_eq!(
+            centered_dots(24.0).collect::<Vec<_>>(),
+            [3.0, 9.0, 15.0, 21.0]
+        );
     }
 }

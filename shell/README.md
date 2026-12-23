@@ -7,12 +7,15 @@ It is a prototype with one part so far, and the system image doesn't include it 
 
 ## Quick settings
 
-One menu in the top right corner. It has sliders for volume and screen brightness, and a tile each
-for Wi-Fi, Bluetooth, power mode, keyboard light, microphone, do not disturb, dark mode and airplane
-mode. Click a tile to switch it. Click its arrow, or right-click the tile, to choose a network, a
-device or a mode. The microphone's menu also shows how loud it is. It listens only while that menu
-is open. Below are the battery, screenshot, settings, lock and power. Parts your computer doesn't
-have are left out.
+One menu in the top right corner. At the top are the battery, settings, lock and power off. Below
+are lines for volume, screen brightness and power mode, and a grid of settings: Wi-Fi, Bluetooth,
+keyboard light, microphone, quiet (do not disturb) and dark mode. The line under a setting is solid
+when it is on and dotted when it is off.
+
+Click a setting to switch it. Click its arrow, or right-click it, for its choices, which open under
+the grid. The microphone's choices also show how loud it is, and it listens only while they are
+open. Edit takes settings out of the grid and puts them back. Airplane mode and screenshot start
+outside it. Parts your computer doesn't have are left out.
 
 Run `bluecosm-quick-settings` to open it. Run it again, press Escape or click elsewhere to close it.
 To open it with a key, add a custom shortcut for that command in COSMIC Settings.
@@ -20,7 +23,8 @@ To open it with a key, add a custom shortcut for that command in COSMIC Settings
 ## Code
 
 - `src/kit.rs`: the design kit. Every colour, size and control is here.
-- `src/dots.rs`: the dotted line, as a slider and as a level meter
+- `src/dots.rs`: the dotted line, as a slider, a level meter and a mark for on and off
+- `src/layout.rs`: which settings are in the grid, saved in `~/.config/bluecosm`
 - `src/level.rs`: how loud the microphone is, while its menu is open
 - `src/main.rs`: the menu
 - `src/sound.rs`: COSMIC's sound service
