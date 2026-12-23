@@ -8,7 +8,7 @@ use iced::{
     widget::{button, column, container, mouse_area, row, scrollable, space, svg, text},
 };
 
-use crate::dots::Dots;
+use crate::dots::{Dots, Meter};
 
 /// Fedora's interface font, a version of Inter
 pub const FONT: Font = Font::with_name("Adwaita Sans");
@@ -335,19 +335,29 @@ impl Colors {
         on_change: impl Fn(u32) -> M + 'a,
     ) -> Element<'a, M> {
         let bar = if active { self.accent } else { self.dots };
-        Dots::new(value, max, bar, self.dots, on_change).into()
+        Dots::new(value, max, bar, self.dots, self.text, on_change).into()
     }
 
-    /// A slider between its icon button and an optional button at the end
+    /// Shows a level from 0 to 1
+    pub fn meter<'a, M: 'a>(self, level: f32) -> Element<'a, M> {
+        Meter {
+            level,
+            loud: self.accent,
+            quiet: self.dots,
+        }
+        .into()
+    }
+
+    /// A slider or meter between its icon button and an optional button at the end
     pub fn slider_row<'a, M: Clone + 'a>(
         self,
         start: Element<'a, M>,
-        slider: Element<'a, M>,
+        line: Element<'a, M>,
         end: Option<Element<'a, M>>,
     ) -> Element<'a, M> {
         let end = end.unwrap_or_else(|| space().width(ICON + 14.0).into());
         // The icon buttons have room around their icons. This lines the icons up with the rows.
-        row![start, slider, end]
+        row![start, line, end]
             .spacing(6)
             .padding([2.0, INSET - 7.0])
             .align_y(Alignment::Center)

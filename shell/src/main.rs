@@ -5,6 +5,7 @@
 mod config;
 mod dots;
 mod kit;
+mod level;
 mod sound;
 mod system;
 
@@ -36,6 +37,8 @@ struct Menu {
     do_not_disturb: bool,
     sound: Sound,
     open: Option<Submenu>,
+    /// How loud the microphone is, from 0 to 1
+    level: f32,
     system: System,
     /// Counts changes, so that an answer from before the last one can't undo it on screen
     changes: u64,
@@ -62,6 +65,7 @@ enum Message {
     Mute(Direction),
     Device(Direction, u32),
     Show(Submenu),
+    Level(f32),
     Refresh,
     System(u64, System),
     Change(Change),
@@ -77,8 +81,17 @@ fn main() -> Result<(), iced_exwlshell::Error> {
         return Ok(());
     }
     application(Menu::new, || NAME.to_owned(), Menu::update, Menu::view)
-        .subscription(|_| {
+        .subscription(|menu| {
+            // Listen only while the level is on screen
+            let listening = menu.open == Some(Submenu::Microphones)
+                && menu.sound.muted(Direction::Input) == Some(false);
+            let level = if listening {
+                Subscription::run(level::follow).map(Message::Level)
+            } else {
+                Subscription::none()
+            };
             Subscription::batch([
+                level,
                 Subscription::run(sound::follow).map(Message::Sound),
                 Subscription::run(close_requests),
                 iced::time::every(Duration::from_secs(2)).map(|_| Message::Refresh),
@@ -116,6 +129,7 @@ impl Menu {
             do_not_disturb: DO_NOT_DISTURB.read(),
             sound: Sound::default(),
             open: None,
+            level: 0.0,
             system: System::default(),
             changes: 0,
         };
@@ -142,6 +156,7 @@ impl Menu {
                 self.open = (self.open != Some(submenu)).then_some(submenu);
                 return self.read_system();
             }
+            Message::Level(level) => self.level = level,
             Message::Refresh => {
                 self.dark = DARK_MODE.read();
                 self.do_not_disturb = DO_NOT_DISTURB.read();
@@ -354,8 +369,14 @@ impl Menu {
                 Message::Mute(Direction::Input),
                 menu(Submenu::Microphones),
             );
-            let open =
-                is_open(Submenu::Microphones).then(|| self.sound_devices(kit, Direction::Input));
+            let open = is_open(Submenu::Microphones).then(|| {
+                let meter = kit.slider_row(
+                    container(kit.icon(icon)).padding(7).into(),
+                    kit.meter(if muted { 0.0 } else { self.level }),
+                    None,
+                );
+                column![meter, self.sound_devices(kit, Direction::Input)].into()
+            });
             tiles.push((tile, open));
         }
         let switches = [
