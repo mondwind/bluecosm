@@ -8,7 +8,6 @@ use std::{
     time::SystemTime,
 };
 
-use cosmic_bg_config::{Context, Entry, Source};
 use cosmic_config::{Config, ConfigGet as _, ConfigSet as _, CosmicConfigEntry};
 use cosmic_theme::{AlphaMap, BlurStrength, FontConfig, Spacing, Theme, ThemeMode};
 pub use cosmic_theme::{Density, Roundness, ThemeBuilder};
@@ -385,11 +384,11 @@ fn space_panels(density: Density) {
 
 // Themes to choose from
 
-fn store() -> Result<Store, String> {
+pub(crate) fn store() -> Result<Store, String> {
     Store::new().map_err(|why| why.to_string())
 }
 
-fn say<T>(result: Result<T, cosmic_theme_bundle_config::Error>) -> Result<T, String> {
+pub(crate) fn say<T>(result: Result<T, cosmic_theme_bundle_config::Error>) -> Result<T, String> {
     result.map_err(|why| why.to_string())
 }
 
@@ -552,36 +551,8 @@ impl Wallpaper {
     pub fn restore(&self, mode: Mode) -> Result<(), String> {
         let store = store()?;
         let background = say(store.display_background(mode))?;
-        self.write(&background).map_err(|why| why.to_string())?;
+        crate::wallpapers::write(&self.0, &background).map_err(|why| why.to_string())?;
         say(store.sync_active_background(mode)).map(drop)
-    }
-
-    fn write(&self, to: &Context) -> Result<(), cosmic_config::Error> {
-        let config = &self.0;
-        to.0.set(cosmic_bg_config::SAME_ON_ALL, config.same_on_all)?;
-        to.0.set(
-            cosmic_bg_config::DEFAULT_BACKGROUND,
-            &config.default_background,
-        )?;
-        for entry in &config.backgrounds {
-            to.0.set(&format!("output.{}", entry.output), entry)?;
-        }
-        let outputs: Vec<&String> = config
-            .backgrounds
-            .iter()
-            .map(|entry| &entry.output)
-            .collect();
-        to.0.set(cosmic_bg_config::BACKGROUNDS, outputs)
-    }
-
-    /// The first picture or colour of it
-    pub fn source(&self) -> &Source {
-        let first = self.0.backgrounds.first();
-        let entry: &Entry = match first {
-            Some(entry) if !self.0.same_on_all => entry,
-            _ => &self.0.default_background,
-        };
-        &entry.source
     }
 }
 

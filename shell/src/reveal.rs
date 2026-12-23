@@ -14,6 +14,8 @@ use iced::{
 /// The names of the page that scrolls, and of what opens on it
 pub(crate) const PAGE: Id = Id::new("page");
 pub(crate) const OPENING: Id = Id::new("opening");
+/// What stays where it is on screen when something above it comes or goes
+pub(crate) const STAYING: Id = Id::new("staying");
 
 /// Scrolls just enough. Nothing happens if it can be seen already.
 pub fn reveal<M: Send + 'static>() -> Task<M> {
@@ -29,6 +31,42 @@ pub fn to_top<M: Send + 'static>() -> Task<M> {
             y: Some(0.0),
         },
     ))
+}
+
+/// How far down on the page the part is that is to stay where it is
+pub fn place() -> Task<f32> {
+    operate(Place(None))
+}
+
+/// Scrolls by as much as that part has moved since it was at this place.
+pub fn stay<M: Send + 'static>(before: f32) -> Task<M> {
+    place().then(move |after| {
+        operate(scroll_by(
+            PAGE,
+            AbsoluteOffset {
+                x: 0.0,
+                y: after - before,
+            },
+        ))
+    })
+}
+
+struct Place(Option<f32>);
+
+impl Operation<f32> for Place {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<f32>)) {
+        operate(self);
+    }
+
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        if id == Some(&STAYING) {
+            self.0 = Some(bounds.y);
+        }
+    }
+
+    fn finish(&self) -> Outcome<f32> {
+        self.0.map_or(Outcome::None, Outcome::Some)
+    }
 }
 
 #[derive(Default)]

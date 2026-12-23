@@ -16,6 +16,7 @@ use bluecosm_shell::{
     look::{color, same, srgb, stock},
     motion::{Motion, Shown},
     page::{Group, Pill},
+    screen::Layer,
     themes::{
         self, Card, Cards, Density, Glass, IconKind, Looks, Mode, Roundness, ThemeBuilder,
         Wallpaper,
@@ -43,6 +44,7 @@ const OWN_HUE: f32 = 265.0;
 const LONG_LIST: usize = 12;
 
 /// Accent colours to choose from, in dark and in light mode. The first one is Bluecosm's own.
+/// The last one is a grey.
 const ACCENTS: [[Color; 2]; 9] = [
     [iced::color!(0x5b92f0), iced::color!(0x2a66cf)],
     [iced::color!(0x8b8cf5), iced::color!(0x4b4dc4)],
@@ -53,6 +55,18 @@ const ACCENTS: [[Color; 2]; 9] = [
     [iced::color!(0xd9b44a), iced::color!(0x8a6a10)],
     [iced::color!(0x76b866), iced::color!(0x3d7a2c)],
     [iced::color!(0xb3aa9d), iced::color!(0x6f665a)],
+];
+
+const ACCENT_NAMES: [&str; 9] = [
+    "blue",
+    "indigo",
+    "purple",
+    "pink",
+    "red",
+    "orange",
+    "yellow",
+    "green",
+    "warm grey",
 ];
 
 /// The settings here, for the search
@@ -184,6 +198,8 @@ pub enum List {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Edit {
     Accent(Color),
+    /// One of the accent colours to choose from, in one mode or in both
+    KnownAccent(usize, bool),
     Hue(Part, u32),
     ResetColor(Part),
     /// Whether the active window gets the accent colour around it
@@ -715,6 +731,14 @@ impl State {
         let mode = self.mode_of(looks);
         match edit {
             Edit::Accent(color) => looks.theme_mut(mode).parts.accent = Some(srgb(color)),
+            Edit::KnownAccent(index, both) => {
+                for other in Mode::ALL {
+                    if both || other == mode {
+                        let color = ACCENTS[index][usize::from(!other.is_dark())];
+                        looks.theme_mut(other).parts.accent = Some(srgb(color));
+                    }
+                }
+            }
             Edit::Hue(part, hue) => {
                 let color = part.color(hue as f32, mode.is_dark());
                 self.put_color(looks, part, Some(color));
@@ -815,6 +839,16 @@ impl State {
         let usual = stock(self.is_dark()).accent.base;
         let accent = self.color(Part::Accent);
         accent.is_none_or(|accent| same(accent, color(usual)))
+    }
+
+    /// The accent colour that is closest to a hue, with its name and place, unless it is in use
+    pub fn accent_near(&self, hue: f32) -> Option<(usize, &'static str, Color)> {
+        let looks = self.looks.as_ref()?;
+        let mode = usize::from(!looks.dark);
+        let nearest = nearest_accent(hue, mode)?;
+        let color = ACCENTS[nearest][mode];
+        let used = self.look_of(Mode::from_is_dark(looks.dark)).accent_color();
+        (!same(color, used)).then_some((nearest, ACCENT_NAMES[nearest], color))
     }
 
     fn offer(&mut self, what: &'static str, back: Back, now: Instant) {
@@ -975,13 +1009,14 @@ impl State {
 
     // The pages
 
-    pub fn view(&self, kit: Colors, now: Instant) -> Element<'_, Message> {
+    /// `wallpaper` is that of the mode whose theme is on the page.
+    pub fn view(&self, kit: Colors, wallpaper: Layer, now: Instant) -> Element<'_, Message> {
         let Some(looks) = &self.looks else {
             return kit.centered(None, "The themes can’t be read.");
         };
         match self.page {
-            Page::DarkTheme => self.theme_page(kit, looks, Mode::Dark, now),
-            Page::LightTheme => self.theme_page(kit, looks, Mode::Light, now),
+            Page::DarkTheme => self.theme_page(kit, looks, Mode::Dark, wallpaper, now),
+            Page::LightTheme => self.theme_page(kit, looks, Mode::Light, wallpaper, now),
             _ => self.main_page(kit, looks, now),
         }
     }
@@ -1367,13 +1402,14 @@ impl State {
         kit: Colors,
         looks: &'a Looks,
         mode: Mode,
+        wallpaper: Layer,
         now: Instant,
     ) -> Element<'a, Message> {
         let mut top = Vec::new();
         if let Some(problem) = self.problem.as_deref().filter(|_| !self.is_asking()) {
             top.push(kit.issue(problem, None));
         }
-        top.push(kit.elsewhere("Change wallpaper", Message::Wallpaper));
+        top.push(kit.wallpaper_row("Change wallpaper", wallpaper, Message::Wallpaper));
 
         let parts = &looks.theme(mode).parts;
         let style = Style::of(parts);
@@ -1548,9 +1584,14 @@ impl State {
         let offer = self.offer.as_ref()?;
         let passed = now.saturating_duration_since(offer.since).as_secs_f32();
         let left = (1.0 - passed / OFFER.as_secs_f32()).max(0.0);
-        let words = format!("{} changed", offer.what);
-        let undo = ("Undo", Message::Undo);
-        Some(kit.offer(words, undo, left, offer.shown.at(now)))
+        let pill = gallery::Offer {
+            words: format!("{} changed", offer.what),
+            dot: None,
+            action: ("Undo", Message::Undo),
+            close: None,
+            left: Some(left),
+        };
+        Some(kit.offer(pill, offer.shown.at(now)))
     }
 }
 
@@ -1578,7 +1619,7 @@ impl Edit {
     /// What it changes, for the way back
     fn name(&self) -> &'static str {
         match self {
-            Self::Accent(_) => Part::Accent.name(),
+            Self::Accent(_) | Self::KnownAccent(..) => Part::Accent.name(),
             Self::Hue(part, _) | Self::ResetColor(part) => part.name(),
             Self::HintLikeAccent(_) => Part::Hint.name(),
             Self::Style(_) => "Style",
@@ -1690,6 +1731,20 @@ impl Frosted {
     }
 }
 
+/// The accent colour that is closest to a hue, if one is close at all. The grey one has none.
+fn nearest_accent(near: f32, mode: usize) -> Option<usize> {
+    const FURTHEST: f32 = 35.0;
+    let colors = &ACCENTS[..ACCENTS.len() - 1];
+    let distances = colors.iter().enumerate().filter_map(|(index, colors)| {
+        let apart = (hue(colors[mode])? - near).rem_euclid(360.0);
+        Some((index, apart.min(360.0 - apart)))
+    });
+    distances
+        .filter(|(_, apart)| *apart < FURTHEST)
+        .min_by(|(_, a), (_, b)| a.total_cmp(b))
+        .map(|(index, _)| index)
+}
+
 /// Bluecosm's accent colour
 fn own_blue(mode: Mode) -> Color {
     ACCENTS[0][usize::from(!mode.is_dark())]
@@ -1705,13 +1760,13 @@ fn shown_name(name: &str) -> &str {
 }
 
 /// "#5B92F0"
-fn color_words(color: Color) -> String {
+pub fn color_words(color: Color) -> String {
     let [red, green, blue, _] = color.into_rgba8();
     format!("#{red:02X}{green:02X}{blue:02X}")
 }
 
 /// The colour that someone typed, with or without the sign in front. None until it is whole.
-fn read_color(words: &str) -> Option<Color> {
+pub fn read_color(words: &str) -> Option<Color> {
     let digits = words.trim().trim_start_matches('#');
     if digits.len() != 6 || !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
         return None;
@@ -1734,6 +1789,22 @@ mod tests {
         assert_eq!(read_color("#5b92"), None);
         assert_eq!(read_color("+5b92f"), None);
         assert_eq!(read_color("grün"), None);
+    }
+
+    #[test]
+    fn finds_the_accent_for_a_picture() {
+        for (hue, name) in [
+            (215.0, "blue"),
+            (355.0, "red"),
+            (2.0, "red"),
+            (110.0, "green"),
+        ] {
+            for mode in [0, 1] {
+                let found = nearest_accent(hue, mode).map(|index| ACCENT_NAMES[index]);
+                assert_eq!(found, Some(name), "{hue} {mode}");
+            }
+        }
+        assert_eq!(nearest_accent(168.0, 0), None);
     }
 
     #[test]

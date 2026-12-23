@@ -14,7 +14,9 @@ use crate::{
     dots::{Dots, Progress, hsl},
     drawing::Drawing,
     kit::{Colors, Icon},
-    page::{EDGE, MEDIUM, START, TEXT, Tint},
+    page::{EDGE, MEDIUM, Pill, SMALL, START, TEXT, Tint},
+    reveal::STAYING,
+    screen::{Layer, Screen, Thumb, Tile},
     switch::between,
 };
 
@@ -41,6 +43,25 @@ pub struct Dot<M> {
 pub enum Chip {
     Color(Color),
     Auto,
+}
+
+/// What a pill at the bottom of the window says, and what to do about it
+pub struct Offer<'a, M> {
+    pub words: String,
+    /// A colour that it is about
+    pub dot: Option<Color>,
+    pub action: (&'a str, M),
+    pub close: Option<M>,
+    /// How much of the time is left before it goes, as a dashed line
+    pub left: Option<f32>,
+}
+
+/// One of the kinds to choose from
+pub struct Kind<'a, M> {
+    pub name: &'a str,
+    pub is_folder: bool,
+    pub on: bool,
+    pub press: M,
 }
 
 /// How round the corners in a picture are: the picture, the window in it and its buttons
@@ -536,17 +557,21 @@ impl Colors {
             .into()
     }
 
-    /// What has just changed, at the bottom of the window, with a way to undo it. The dashed line
-    /// runs down meanwhile. `shown` brings it up from below.
-    pub fn offer<'a, M: Clone + 'a>(
-        self,
-        words: String,
-        action: (&'a str, M),
-        left: f32,
-        shown: f32,
-    ) -> Element<'a, M> {
+    /// Words at the bottom of the window, with something to do about them. `shown` brings them up
+    /// from below.
+    pub fn offer<'a, M: Clone + 'a>(self, offer: Offer<'a, M>, shown: f32) -> Element<'a, M> {
         let fade = move |color: Color| color.scale_alpha(shown);
-        let (name, message) = action;
+        let dot = offer.dot.map(|color| {
+            container(space())
+                .width(18)
+                .height(18)
+                .style(move |_: &Theme| {
+                    container::Style::default()
+                        .background(fade(color))
+                        .border(border::rounded(9))
+                })
+        });
+        let (name, message) = offer.action;
         let press =
             button(container(self.words(name, 13.0, fade(self.accent))).center_y(Length::Fill))
                 .on_press(message)
@@ -563,26 +588,42 @@ impl Colors {
                     border: border::rounded(14),
                     ..button::Style::default()
                 });
-        let content = row![self.words(words, 13.0, fade(self.text)), press]
-            .spacing(14)
+        let close = offer.close.map(|message| {
+            button(container(self.sized(Icon::Close, fade(self.quiet), 14.0)).center(28))
+                .on_press(message)
+                .padding(0)
+                .style(move |_: &Theme, status| button::Style {
+                    background: (status != button::Status::Active).then(|| fade(self.hover).into()),
+                    border: border::rounded(14),
+                    ..button::Style::default()
+                })
+        });
+        let content = row![]
+            .push(dot)
+            .push(self.words(offer.words, 13.0, fade(self.text)))
+            .push(press)
+            .push(close)
+            .spacing(if offer.left.is_some() { 14 } else { 12 })
             .align_y(Alignment::Center);
         let content = container(content)
             .center_y(40)
             .padding(iced::padding::left(18).right(8));
-        let line = Progress {
-            line: Line {
-                filled: left,
-                shown,
-                failed: false,
-            },
-            full: self.accent,
-            empty: self.track,
-        };
-        let line = container(line)
-            .align_bottom(40)
-            .width(Length::Fill)
-            .padding(iced::padding::horizontal(self.round + 2.0).bottom(2));
-        let pill = container(iced::widget::stack![content, line]).style(move |_: &Theme| {
+        let line = offer.left.map(|left| {
+            let line = Progress {
+                line: Line {
+                    filled: left,
+                    shown,
+                    failed: false,
+                },
+                full: self.accent,
+                empty: self.track,
+            };
+            container(line)
+                .align_bottom(40)
+                .width(Length::Fill)
+                .padding(iced::padding::horizontal(self.round + 2.0).bottom(2))
+        });
+        let pill = container(iced::widget::stack![content].push(line)).style(move |_: &Theme| {
             container::Style {
                 background: Some(fade(self.surface).into()),
                 border: Border {
@@ -602,6 +643,219 @@ impl Colors {
             .center_x(Length::Fill)
             .align_bottom(Length::Fill)
             .padding(iced::padding::bottom(6.0 + 10.0 * shown))
+            .into()
+    }
+
+    /// Displays next to each other, as wide as their part of the row, with their names
+    pub fn screens<'a, M: Clone + 'a>(
+        self,
+        screens: Vec<(Screen<'a, M>, &'a str)>,
+        height: f32,
+    ) -> Element<'a, M> {
+        const GAP: f32 = 14.0;
+        const WIDEST: f32 = 320.0;
+        const MOST: f32 = 510.0;
+        let count = screens.len() as f32;
+        let widths = screens
+            .iter()
+            .map(|(screen, _)| (screen.shape * height).min(WIDEST) + 10.0);
+        let all = widths.clone().sum::<f32>();
+        let room = MOST - GAP * (count - 1.0).max(0.0);
+        let widths: Vec<f32> = widths.map(|width| width * (room / all).min(1.0)).collect();
+        let whole = widths.iter().sum::<f32>() + GAP * (count - 1.0).max(0.0);
+        let screens = screens
+            .into_iter()
+            .zip(widths)
+            .map(|((screen, name), width)| {
+                let ink = if screen.ring.is_some() {
+                    self.text
+                } else {
+                    self.quiet
+                };
+                let name = self.words(self.fit(name, SMALL, width), SMALL, ink);
+                column![screen, name]
+                    .spacing(6)
+                    .align_x(Alignment::Center)
+                    .width(Length::FillPortion(width as u16))
+                    .into()
+            });
+        let screens = row(screens).spacing(GAP).align_y(Alignment::End);
+        container(container(screens).max_width(whole))
+            .center_x(Length::Fill)
+            .padding(iced::padding::top(2).horizontal(EDGE).bottom(6))
+            .into()
+    }
+
+    /// When a slideshow goes on, and a way to do so now. `left` is how much of the time is left.
+    pub fn next_picture<'a, M: Clone + 'a>(
+        self,
+        words: String,
+        left: f32,
+        next: M,
+    ) -> Element<'a, M> {
+        let button = {
+            let words = row![
+                self.words("Next now", MEDIUM, self.accent),
+                self.sized(Icon::Next, self.accent, 13.0)
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center);
+            button(container(words).center_y(Length::Fill))
+                .on_press(next)
+                .padding([0.0, EDGE])
+                .height(26)
+                .style(move |_: &Theme, status| button::Style {
+                    background: (status != button::Status::Active).then(|| self.hover.into()),
+                    border: border::rounded(13),
+                    ..button::Style::default()
+                })
+        };
+        let top = row![
+            container(self.words(words, MEDIUM, self.quiet)).width(Length::Fill),
+            button
+        ]
+        .height(28)
+        .align_y(Alignment::Center);
+        let line = Progress {
+            line: Line {
+                filled: left,
+                shown: 1.0,
+                failed: false,
+            },
+            full: self.accent,
+            empty: self.dots,
+        };
+        container(container(column![top, line].spacing(3)).max_width(326))
+            .center_x(Length::Fill)
+            .padding(iced::padding::horizontal(4).bottom(8))
+            .into()
+    }
+
+    /// Kinds of things to choose from, and a way to add one at the end
+    pub fn kinds<'a, M: Clone + 'a>(
+        self,
+        kinds: impl IntoIterator<Item = Kind<'a, M>>,
+        add: Option<(&'a str, M)>,
+    ) -> Element<'a, M> {
+        let kinds = kinds.into_iter().map(|kind| {
+            let ink = if kind.on { self.text } else { self.quiet };
+            let icon = kind
+                .is_folder
+                .then(|| self.sized(Icon::Folder, self.quiet, 13.0));
+            let content = row![]
+                .push(icon)
+                .push(self.words(self.fit(kind.name, 13.0, 150.0), 13.0, ink))
+                .spacing(6)
+                .align_y(Alignment::Center);
+            button(container(content).center_y(Length::Fill))
+                .on_press(kind.press)
+                .padding([0, 12])
+                .height(30)
+                .style(move |_: &Theme, status| button::Style {
+                    background: match status {
+                        _ if kind.on => Some(self.tint.into()),
+                        button::Status::Active => None,
+                        _ => Some(self.hover.into()),
+                    },
+                    border: border::rounded(self.round),
+                    ..button::Style::default()
+                })
+                .into()
+        });
+        let add = add.map(|(name, message)| {
+            let content = row![
+                self.sized(Icon::Plus, self.accent, 14.0),
+                self.words(name, 13.0, self.accent)
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center);
+            button(container(content).center_y(Length::Fill))
+                .on_press(message)
+                .padding([0, 6])
+                .height(30)
+                .style(|_: &Theme, _| button::Style::default())
+        });
+        let kinds = row(kinds).spacing(4).wrap().vertical_spacing(4);
+        row![container(kinds).width(Length::Fill)]
+            .push(add)
+            .spacing(4)
+            .padding(
+                iced::padding::top(4)
+                    .right(EDGE)
+                    .bottom(6)
+                    .left(START - 4.0),
+            )
+            .into()
+    }
+
+    /// Pictures and colours to choose from, three in a row
+    pub fn tiles<'a, M: Clone + 'a>(self, tiles: Vec<Tile<'a, M>>) -> Element<'a, M> {
+        const ACROSS: usize = 3;
+        let mut rows = column![].spacing(8);
+        let mut tiles = tiles.into_iter().peekable();
+        while tiles.peek().is_some() {
+            let mut cells: Vec<Element<'a, M>> =
+                tiles.by_ref().take(ACROSS).map(Element::from).collect();
+            // The last row keeps its columns
+            cells.resize_with(ACROSS, || space().width(Length::Fill).into());
+            rows = rows.push(row(cells).spacing(8));
+        }
+        container(rows)
+            .id(STAYING)
+            .padding(
+                iced::padding::top(2)
+                    .right(EDGE)
+                    .bottom(8)
+                    .left(START - 3.0),
+            )
+            .into()
+    }
+
+    /// A line of hues to make a new colour, which can be typed too
+    pub fn new_color<'a, M: Clone + 'a>(
+        self,
+        title: &'a str,
+        (hue, color): (f32, Color),
+        words: &'a str,
+        on_hue: impl Fn(u32) -> M + 'a,
+        on_words: impl Fn(String) -> M + 'a,
+        (cancel, add): (M, Option<M>),
+    ) -> Element<'a, M> {
+        let line = Dots::hues(hue.round() as u32 % 360, color, on_hue);
+        let words = container(self.field("Colour", words).on_change(on_words)).width(104);
+        let bottom = row![
+            words,
+            space().width(Length::Fill),
+            self.pill("Cancel", Pill::Plain, Some(cancel)),
+            self.pill("Add", Pill::Main, add),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        self.under(column![self.question(title), line, bottom].spacing(8))
+    }
+
+    /// The wallpaper in use, as the way to the page that changes it
+    pub fn wallpaper_row<'a, M: Clone + 'a>(
+        self,
+        name: &'a str,
+        layer: Layer,
+        message: M,
+    ) -> Element<'a, M> {
+        let picture = Thumb {
+            layer,
+            radius: self.radius,
+            back: self.hover,
+        };
+        let content = row![
+            container(picture).width(96).height(58),
+            container(self.words(name, TEXT, self.text)).width(Length::Fill),
+            self.sized(Icon::ChevronRight, self.quiet, 14.0),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center);
+        self.press(content, message)
+            .padding(iced::padding::vertical(6).left(START).right(EDGE))
+            .width(Length::Fill)
             .into()
     }
 }

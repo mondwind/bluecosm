@@ -17,8 +17,10 @@ path = "src/settings/main.rs"
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 futures = "0.3"
-iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "svg", "wayland", "advanced"] }
+iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "svg", "image-without-codecs", "wayland", "advanced"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 iced_exwlshell = { version = "0.21", default-features = false, features = ["macros"] }
+jxl-image-rs-integration = "0.8"
 qrcode = { version = "0.14", default-features = false }
 raw-window-handle = "0.6"
 ron = "0.12"

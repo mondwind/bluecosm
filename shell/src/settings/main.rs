@@ -1,13 +1,14 @@
 //! Bluecosm's settings: one window with a quiet sidebar. Pages that it doesn't have yet open in
 //! COSMIC Settings.
 //!
-//! It can start on a page: `bluecosm-settings wifi`, `bluetooth`, `network`, `appearance` or
-//! `accessibility`. With the name of a network after `wifi`, it asks for that network's password.
+//! It can start on a page: `bluecosm-settings wifi`, `bluetooth`, `network`, `appearance`,
+//! `wallpaper` or `accessibility`. With the name of a network after `wifi`, it asks for that network's password.
 
 mod accessibility;
 mod appearance;
 mod bluetooth;
 mod network;
+mod wallpaper;
 mod wifi;
 
 use std::{
@@ -53,6 +54,7 @@ pub enum Page {
     Appearance,
     DarkTheme,
     LightTheme,
+    Wallpaper,
     Accessibility,
     Magnifier,
     ScreenKeyboard,
@@ -68,6 +70,7 @@ impl Page {
             Self::Appearance => "Appearance",
             Self::DarkTheme => "Dark theme",
             Self::LightTheme => "Light theme",
+            Self::Wallpaper => "Wallpaper",
             Self::Accessibility => "Accessibility",
             Self::Magnifier => "Magnifier",
             Self::ScreenKeyboard => "On-screen keyboard",
@@ -84,6 +87,7 @@ impl Page {
             | Self::Bluetooth
             | Self::Network
             | Self::Appearance
+            | Self::Wallpaper
             | Self::Accessibility => None,
         }
     }
@@ -157,8 +161,8 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::Picture,
             "Wallpaper",
-            Place::Cosmic("wallpaper"),
-            "background picture",
+            Place::Here(Page::Wallpaper),
+            "background picture slideshow colors colours",
         ),
         entry(
             Icon::Desktop,
@@ -263,6 +267,7 @@ pub enum Message {
     Bluetooth(bluetooth::Message),
     Network(network::Message),
     Appearance(appearance::Message),
+    Wallpaper(wallpaper::Message),
     Accessibility(accessibility::Message),
     /// This, once there is a picture of the window from before it
     Turn(window::Screenshot, Box<Message>),
@@ -304,6 +309,12 @@ impl From<appearance::Message> for Message {
     }
 }
 
+impl From<wallpaper::Message> for Message {
+    fn from(message: wallpaper::Message) -> Self {
+        Self::Wallpaper(message)
+    }
+}
+
 impl From<accessibility::Message> for Message {
     fn from(message: accessibility::Message) -> Self {
         Self::Accessibility(message)
@@ -332,6 +343,7 @@ struct Window {
     bluetooth: bluetooth::State,
     network: network::State,
     appearance: appearance::State,
+    wallpaper: wallpaper::State,
     /// The circle in which the window turns from light to dark, or back
     spread: Spread,
     accessibility: accessibility::State,
@@ -391,6 +403,7 @@ impl Window {
             Some("bluetooth") => Page::Bluetooth,
             Some("network") => Page::Network,
             Some("appearance") => Page::Appearance,
+            Some("wallpaper") => Page::Wallpaper,
             Some("accessibility") => Page::Accessibility,
             _ => Page::Wifi,
         };
@@ -412,12 +425,19 @@ impl Window {
             bluetooth: bluetooth::State::new(),
             network: network::State::new(),
             appearance: appearance::State::read(),
+            wallpaper: wallpaper::State::new(),
             spread: Spread::default(),
             accessibility: accessibility::State::read(),
         };
         let read = window.read_system();
         let appearance = window.appearance.go(page, window.now);
-        (window, Task::batch([read, appearance.map(Message::from)]))
+        let wallpaper = window.wallpaper.go(page, window.now);
+        let tasks = [
+            read,
+            appearance.map(Message::from),
+            wallpaper.map(Message::from),
+        ];
+        (window, Task::batch(tasks))
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -428,6 +448,7 @@ impl Window {
             || self.bluetooth.is_moving(self.now)
             || self.network.is_moving(self.now)
             || self.appearance.is_moving(self.now)
+            || self.wallpaper.is_moving(self.now)
             || self.spread.is_moving(self.now);
         let frames = if moving {
             window::frames().map(|_| Message::Frame)
@@ -442,6 +463,7 @@ impl Window {
         Subscription::batch([
             frames,
             session,
+            self.wallpaper.subscription().map(Message::from),
             window::open_events().map(Message::Opened),
             window::close_requests().map(|_| Message::Close),
             Subscription::run(asked_to_close),
@@ -538,7 +560,8 @@ impl Window {
                     self.wifi.leave(self.now);
                     self.network.leave(self.now);
                     let looks = self.appearance.go(page, self.now).map(Message::from);
-                    return Task::batch([left, looks, self.read_system(), to_top()]);
+                    let wallpaper = self.wallpaper.go(page, self.now).map(Message::from);
+                    return Task::batch([left, looks, wallpaper, self.read_system(), to_top()]);
                 }
             }
             Message::Cosmic(page) => {
@@ -556,7 +579,8 @@ impl Window {
             Message::Refresh => {
                 self.accessibility = accessibility::State::read();
                 let looks = self.appearance.refresh().map(Message::from);
-                return Task::batch([looks, self.read_system()]);
+                let wallpaper = self.wallpaper.refresh().map(Message::from);
+                return Task::batch([looks, wallpaper, self.read_system()]);
             }
             Message::System(changes, mut system) if changes == self.changes => {
                 let wifi = system.wifi.take();
@@ -577,6 +601,7 @@ impl Window {
             }
             Message::Frame => {
                 self.spread.finish(self.now);
+                self.wallpaper.frame(self.now);
                 let fields = [
                     self.appearance.frame(self.now).map(Message::from),
                     self.wifi.focus_new_field(),
@@ -586,7 +611,8 @@ impl Window {
                 let opening = self.wifi.is_opening(before)
                     || self.bluetooth.is_opening(before)
                     || self.network.is_opening(before)
-                    || self.appearance.is_opening(before);
+                    || self.appearance.is_opening(before)
+                    || self.wallpaper.is_opening(before);
                 let reveal = if opening { reveal() } else { Task::none() };
                 return Task::batch(fields).chain(reveal);
             }
@@ -600,11 +626,12 @@ impl Window {
             Message::Bluetooth(message) => return self.bluetooth.update(message, self.now),
             Message::Network(message) => return self.network.update(message, self.now),
             Message::Appearance(appearance::Message::Wallpaper) => {
-                return self.apply(Message::Cosmic("wallpaper"));
+                return self.apply(Message::Go(Page::Wallpaper));
             }
             Message::Appearance(message) => {
                 return self.appearance.update(message, self.now).map(Message::from);
             }
+            Message::Wallpaper(message) => return self.update_wallpaper(message),
             Message::Turn(before, message) => {
                 self.spread.start(before, self.now);
                 return self.apply(*message);
@@ -616,6 +643,7 @@ impl Window {
                 self.wifi.reset(self.now);
                 self.network.reset(self.now);
                 self.appearance.reset(self.now);
+                self.wallpaper.reset(self.now);
                 return self.bluetooth.reset(self.now);
             }
             Message::Move => return window::latest().and_then(window::drag),
@@ -649,6 +677,25 @@ impl Window {
             _ => {}
         }
         Task::none()
+    }
+
+    fn update_wallpaper(&mut self, message: wallpaper::Message) -> Task<Message> {
+        let accent = match &message {
+            wallpaper::Message::UseAccent(index, both) => {
+                let accent = appearance::Edit::KnownAccent(*index, *both);
+                let set = appearance::Message::Set(accent);
+                self.appearance.update(set, self.now).map(Message::from)
+            }
+            _ => Task::none(),
+        };
+        let task = self.wallpaper.update(message, self.now);
+        // A picture may go well with another accent colour
+        if let Some((hue, both)) = self.wallpaper.picked.take()
+            && let Some(accent) = self.appearance.accent_near(hue)
+        {
+            self.wallpaper.offer_accent(accent, both, self.now);
+        }
+        Task::batch([accent, task.map(Message::from)])
     }
 
     fn view(&self) -> Element<'_, Message> {
@@ -754,8 +801,12 @@ impl Window {
                 Page::BluetoothAdapter => self.bluetooth.view_adapter(kit, self.now),
                 Page::Network => self.network.view(kit, self.now),
                 Page::Appearance | Page::DarkTheme | Page::LightTheme => {
-                    self.appearance.view(kit, self.now).map(Message::from)
+                    let mode = Mode::from_is_dark(self.page != Page::LightTheme);
+                    let wallpaper = self.wallpaper.thumb(mode, self.now);
+                    let page = self.appearance.view(kit, wallpaper, self.now);
+                    page.map(Message::from)
                 }
+                Page::Wallpaper => self.wallpaper.view(kit, self.now).map(Message::from),
                 Page::Accessibility => self.accessibility.view(kit),
                 Page::Magnifier => self.accessibility.magnifier(kit),
                 Page::ScreenKeyboard => self.accessibility.screen_keyboard(kit),
@@ -763,6 +814,8 @@ impl Window {
         };
         let offer = self.appearance.offer_view(kit, self.now);
         let offer = offer.map(|offer| offer.map(Message::from));
+        let own = self.wallpaper.offer_view(kit, self.now);
+        let offer = own.map(|own| own.map(Message::from)).or(offer);
         column![top, stack![kit.page(page)].push(offer)].into()
     }
 
@@ -793,6 +846,10 @@ impl Window {
                 }
                 Place::Here(Page::Appearance) => {
                     let settings = appearance::SETTINGS.iter();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                }
+                Place::Here(Page::Wallpaper) => {
+                    let settings = wallpaper::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
                 Place::Here(Page::Accessibility) => {

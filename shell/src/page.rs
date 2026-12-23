@@ -561,26 +561,25 @@ impl Colors {
             .into()
     }
 
-    /// A setting with a few choices on a line
+    /// A setting with a few choices on a line. The note can be empty.
     pub fn steps<'a, M: Clone + 'a>(
         self,
         name: &'a str,
         note: &'a str,
         choices: impl IntoIterator<Item = (&'a str, bool, M)>,
     ) -> Element<'a, M> {
-        let words = column![
-            self.words(name, TEXT, self.text),
-            self.words(note, SMALL, self.quiet)
-        ]
-        .spacing(2)
-        .width(LABEL);
+        let note = (!note.is_empty()).then(|| self.words(note, SMALL, self.quiet));
+        let words = column![self.words(name, TEXT, self.text)]
+            .push(note)
+            .spacing(2)
+            .width(LABEL);
         let choices = choices
             .into_iter()
             .map(|(name, on, message)| self.step(name, on, message));
         row![words, row(choices).spacing(4)]
             .spacing(10)
             .align_y(Alignment::Center)
-            .padding(iced::padding::top(4).bottom(4).left(START).right(EDGE))
+            .padding(iced::padding::vertical(4).left(START).right(EDGE))
             .into()
     }
 

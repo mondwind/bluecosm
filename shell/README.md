@@ -34,6 +34,8 @@ One window with every page in a quiet sidebar. So far it has these pages:
   OpenVPN also needs `NetworkManager-openvpn`.
 - Appearance: light and dark mode, themes, density, frosted glass and window gaps. "Customize" changes
   a theme's colours, corners, fonts and icons. A change shows at once and can be undone for a moment.
+- Wallpaper: pictures, colours and slideshows, for all displays or one by one, and a second picture for
+  dark mode. Small copies of the pictures are kept in `~/.cache/bluecosm/wallpapers`.
 - Accessibility: pointer size, shake to find, mono audio, magnifier options and the on-screen keyboard
 
 While something connects, a dashed line fills along its row. If it doesn't connect, the row offers to
@@ -48,7 +50,7 @@ The sidebar folds to its icons with the menu symbol, and on its own in a small w
 pages open COSMIC Settings until they are designed. "Add network", "Add profile" and the "Settings" of
 a connection open `nm-connection-editor`, which is in the image.
 
-Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network`, `appearance` or
+Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network`, `appearance`, `wallpaper` or
 `accessibility` for a page. Quick settings opens it too, if both programs are in the same folder or on the `PATH`.
 
 ## Code

@@ -9,23 +9,39 @@ use zbus::{Connection, OwnedVariant, Proxy, Variant};
 pub type Kind = (&'static str, &'static [&'static str]);
 
 /// Asks for a file to open. None if the window was closed.
-pub async fn open(title: &str, (name, patterns): Kind) -> zbus::Result<Option<PathBuf>> {
-    let patterns: Vec<(u32, &str)> = patterns.iter().map(|pattern| (0, *pattern)).collect();
-    let options = HashMap::from([("filters", vec![(name, patterns)].into())]);
+pub async fn open(title: &str, kind: Kind) -> zbus::Result<Option<PathBuf>> {
+    let options = HashMap::from([("filters", filters(kind))]);
+    Ok(ask("OpenFile", title, options).await?.into_iter().next())
+}
+
+/// Asks for any number of files to open. There are none if the window was closed.
+pub async fn open_several(title: &str, kind: Kind) -> zbus::Result<Vec<PathBuf>> {
+    let options = HashMap::from([("filters", filters(kind)), ("multiple", true.into())]);
     ask("OpenFile", title, options).await
+}
+
+/// Asks for a folder. None if the window was closed.
+pub async fn open_folder(title: &str) -> zbus::Result<Option<PathBuf>> {
+    let options = HashMap::from([("directory", true.into())]);
+    Ok(ask("OpenFile", title, options).await?.into_iter().next())
+}
+
+fn filters((name, patterns): Kind) -> Variant<'static> {
+    let patterns: Vec<(u32, &str)> = patterns.iter().map(|pattern| (0, *pattern)).collect();
+    vec![(name, patterns)].into()
 }
 
 /// Asks where to save a file. None if the window was closed.
 pub async fn save(title: &str, name: &str) -> zbus::Result<Option<PathBuf>> {
     let options = HashMap::from([("current_name", name.into())]);
-    ask("SaveFile", title, options).await
+    Ok(ask("SaveFile", title, options).await?.into_iter().next())
 }
 
 async fn ask(
     what: &str,
     title: &str,
     mut options: HashMap<&str, Variant<'_>>,
-) -> zbus::Result<Option<PathBuf>> {
+) -> zbus::Result<Vec<PathBuf>> {
     const PORTAL: &str = "org.freedesktop.portal.Desktop";
     const TOKEN: &str = "bluecosm";
     let bus = Connection::session().await?;
@@ -43,15 +59,15 @@ async fn ask(
     options.insert("handle_token", TOKEN.into());
     chooser.call_method(what, &("", title, options)).await?;
     let Some(response) = responses.next().await else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let body = response.body();
     let (_, mut results): (u32, HashMap<String, OwnedVariant>) = body.deserialize()?;
     let files: Vec<String> = match results.remove("uris") {
         Some(files) => files.try_into()?,
-        None => return Ok(None),
+        None => return Ok(Vec::new()),
     };
-    Ok(files.first().and_then(|file| path_of(file)))
+    Ok(files.iter().filter_map(|file| path_of(file)).collect())
 }
 
 /// The path in a `file://` address

@@ -90,7 +90,7 @@ impl<T: Copy + Serialize + DeserializeOwned> Setting<T> {
 
     fn user_file(self) -> PathBuf {
         self.file_in(if self.local {
-            folder("XDG_STATE_HOME", ".local/state")
+            state_folder()
         } else {
             user_folder()
         })
@@ -119,6 +119,16 @@ impl<T: Copy + Serialize + DeserializeOwned> Setting<T> {
 /// Where programs keep the user's settings
 pub fn user_folder() -> PathBuf {
     folder("XDG_CONFIG_HOME", ".config")
+}
+
+/// Where programs keep what is only true for this computer
+pub fn state_folder() -> PathBuf {
+    folder("XDG_STATE_HOME", ".local/state")
+}
+
+/// Where programs keep what they can make again
+pub fn cache_folder() -> PathBuf {
+    folder("XDG_CACHE_HOME", ".cache")
 }
 
 fn folder(variable: &str, usual: &str) -> PathBuf {
