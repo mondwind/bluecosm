@@ -39,7 +39,7 @@ const ABOVE: f32 = 30.0;
 /// The line that shows where an applet goes
 const MARK: Size = Size::new(2.0, 22.0);
 /// How far the pointer moves before it drags something
-const DRAG: f32 = 5.0;
+pub(crate) const DRAG: f32 = 5.0;
 
 /// A place, with what is in it
 pub struct Lane<'a, M> {
@@ -96,11 +96,12 @@ struct Spot {
     from: Vector,
 }
 
+/// Whether the keyboard is on something that a widget draws itself
 #[derive(Default)]
-struct Focus {
-    is_focused: bool,
+pub(crate) struct Focus {
+    pub is_focused: bool,
     /// Only the keyboard needs to show it
-    shows: bool,
+    pub shows: bool,
 }
 
 impl Focusable for Focus {
