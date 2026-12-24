@@ -73,13 +73,15 @@ A password for a VPN is asked for each time, unless it is saved with the VPN, an
 
 A page grows with the window, and has two columns once there is room. The window can be as small as 400 by
 300. The sidebar folds to its icons with the menu symbol, and on its own in a small window. There it opens
-over the page. The other
-pages open COSMIC Settings until they are designed. "Add network", "Add profile" and the "Settings" of
-a connection open `nm-connection-editor`, which is in the image.
+over the page.
+
+The other pages open COSMIC Settings until they are here. "Add network", "Add profile" and the "Settings"
+of a connection open `nm-connection-editor`, which is in the image.
 
 Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network`, `appearance`, `wallpaper`,
 `sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`, `notifications`,
-`apps`, `time`, `language` or `accessibility` for a page. Quick settings opens it too, if both programs are in the same folder or on the `PATH`.
+`apps`, `time`, `language` or `accessibility` for a page. Quick settings opens it too, if both programs
+are in the same folder or on the `PATH`.
 
 ## Code
 
@@ -97,6 +99,7 @@ Both programs share these files:
 - `src/spread.rs`: the circle in which a window turns from light to dark
 - `src/frost.rs`: asks the compositor to blur what is behind a window
 - `src/reveal.rs`: scrolls to what opens on a page
+- `src/short.rs`: words that end in "…" if there isn't enough room
 - `src/single.rs`: keeps one copy of a program open
 - `src/config.rs`: COSMIC's settings files
 - `src/themes.rs`: COSMIC's themes, and `src/look.rs` for the colours that follow from one
