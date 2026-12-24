@@ -3,7 +3,17 @@
 Bluecosm's own desktop interface, in Rust on standard [iced](https://iced.rs). It replaces what you
 see of COSMIC, and keeps COSMIC's window manager and background services underneath.
 
-It is a prototype with two parts so far, and the system image doesn't include it yet.
+It is a prototype. The system image includes it, switched off:
+
+- `ujust install-bluecosm-desktop` turns all of it on for your account: the panel with its quick menu,
+  `bluecosm-saver` in the background, and the settings, which "Settings" in the app library and the
+  dock then opens. COSMIC's own panel goes, and its dock stays.
+- `ujust uninstall-bluecosm-desktop` turns all of it off again and brings COSMIC's panel and settings back.
+
+If the panel keeps crashing, COSMIC's own comes back by itself until you log in again.
+
+Going back to a system version without these programs doesn't bring COSMIC's panel back, so turn the
+desktop off first.
 
 ## Quick settings
 
