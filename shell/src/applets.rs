@@ -9,6 +9,7 @@ use iced::{
 
 use crate::{
     apps::Picture,
+    clips::Clip,
     islands::Paint,
     kit::{CHECK, Colors, Icon},
     panel::Edge,
@@ -485,6 +486,40 @@ impl Colors {
         let press = self
             .press(content, show)
             .padding(iced::padding::all(8).right(4))
+            .width(Length::Fill);
+        container(press).padding([0, 8]).into()
+    }
+
+    /// Something that was copied, and whether a paste would give it now
+    pub fn menu_clip<'a, M: Clone + 'a>(
+        self,
+        clip: &Clip,
+        is_current: bool,
+        copy: M,
+        clear: M,
+    ) -> Element<'a, M> {
+        const ROOM: f32 = 230.0;
+        let mark: Element<'a, M> = if is_current {
+            self.sized(Icon::Check, self.accent, CHECK)
+        } else {
+            space().width(CHECK).into()
+        };
+        let content = match &clip.picture {
+            Some(Picture::Image(handle)) => iced::widget::image(handle.clone())
+                .height(48)
+                .border_radius(4)
+                .into(),
+            _ => self.words(self.fit(&clip.words, BODY, ROOM), BODY, self.text),
+        };
+        let clear = self
+            .press(self.sized(Icon::Close, self.quiet, 14.0), clear)
+            .padding(3);
+        let content = row![mark, container(content).width(ROOM), clear]
+            .spacing(10)
+            .align_y(Alignment::Center);
+        let press = self
+            .press(content, copy)
+            .padding(iced::padding::all(7).left(8).right(4))
             .width(Length::Fill);
         container(press).padding([0, 8]).into()
     }

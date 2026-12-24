@@ -4,6 +4,7 @@
 //! right click lets everything be arranged. Running it a second time closes it.
 
 mod arrange;
+mod clips;
 mod faces;
 mod inbox;
 mod menus;
@@ -121,6 +122,7 @@ struct Bar {
     awake: Option<status::Awake>,
     tray: tray::Tray,
     notes: inbox::Notes,
+    copied: clips::Copied,
     /// The size of islands, and how square they are at the edge
     gap: Motion,
     square: Motion,
@@ -159,6 +161,7 @@ enum Message {
     Awake,
     Tray(tray::Message),
     Inbox(inbox::Message),
+    Clips(clips::Message),
     Volume(i32),
     Mute,
     Start(&'static [&'static str]),
@@ -242,6 +245,7 @@ impl Bar {
             awake: None,
             tray: tray::Tray::default(),
             notes: inbox::Notes::default(),
+            copied: clips::Copied::default(),
             gap: Motion::new(gap(&panel), 320),
             square: Motion::new(square(&panel), 320),
             volume: None,
@@ -282,8 +286,15 @@ impl Bar {
             } => Some(Message::CloseMenu),
             _ => None,
         });
+        let clips = if self.panel.place_of(Applet::Clipboard).is_some() {
+            Subscription::run(bluecosm_shell::clips::follow)
+                .map(|update| Message::Clips(clips::Message::Update(update)))
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
             frames,
+            clips,
             shell,
             escape,
             self.quick
@@ -343,7 +354,9 @@ impl Bar {
     fn update(&mut self, message: Message) -> Task<Message> {
         self.now = Instant::now();
         let task = self.act(message);
-        Task::batch([task, self.settle(), self.forget_cleared()])
+        let settle = self.settle();
+        self.forget_clips();
+        Task::batch([task, settle, self.forget_cleared()])
     }
 
     fn act(&mut self, message: Message) -> Task<Message> {
@@ -430,6 +443,7 @@ impl Bar {
             }
             Message::Tray(message) => return self.update_tray(message),
             Message::Inbox(message) => return self.update_inbox(message),
+            Message::Clips(message) => self.update_clips(message),
             Message::Volume(by) => {
                 if let Some(volume) = self.quick.sound.volume() {
                     let volume = volume.saturating_add_signed(by).min(100);
