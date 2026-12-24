@@ -26,7 +26,7 @@ To open it with a key, add a custom shortcut for that command on the Keyboard pa
 ## Panel
 
 `bluecosm-panel` is a panel for COSMIC, made of islands at the edge of the screen. It runs for as long
-as the session.
+as the session. Run it a second time to close it.
 
 - On the left are the workspaces. The one in use shows a line for each of its windows, as wide as the
   window and at its height. Click a line to go to its window, or turn the wheel to change workspaces.

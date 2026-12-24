@@ -1,7 +1,7 @@
 //! The panel: islands at the edge of the screen for workspaces, Centre, the quick menu and applets.
 //!
 //! It runs for as long as the session. A click on an applet opens its menu inside its island, and a
-//! right click lets everything be arranged.
+//! right click lets everything be arranged. Running it a second time closes it.
 
 mod arrange;
 mod faces;
@@ -169,6 +169,7 @@ enum Message {
     Reset,
     Done(Result<(), String>),
     Nothing,
+    Quit,
 }
 
 fn main() -> Result<(), iced_exwlshell::Error> {
@@ -280,6 +281,7 @@ impl Bar {
             self.quick
                 .subscription(self.shows(Applet::QuickMenu))
                 .map(Message::Quick),
+            Subscription::run(asked_to_close),
             Subscription::run(desk::follow).map(Message::Desk),
             Subscription::run(seat::layout).map(Message::Source),
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Second),
@@ -360,6 +362,7 @@ impl Bar {
             Message::CloseMenu if self.arranges => return self.act(Message::Arrange(false)),
             Message::CloseMenu => self.close(),
             Message::Frame | Message::Nothing => {}
+            Message::Quit => return iced::exit(),
             Message::Second => return self.each_second(),
             Message::Slow => {
                 self.sources = Typing::read().sources();
@@ -780,6 +783,18 @@ impl Bar {
             .on_exit(Message::Point(window, false))
             .into()
     }
+}
+
+/// Closes the panel when it is started a second time.
+fn asked_to_close() -> impl futures::Stream<Item = Message> {
+    let asked = futures::stream::once(single::asked_to_close(NAME));
+    futures::StreamExt::filter_map(asked, async |asked| match asked {
+        Ok(()) => Some(Message::Quit),
+        Err(why) => {
+            eprintln!("Starting this again won't close the panel: {why}");
+            None
+        }
+    })
 }
 
 /// Between the islands and the edge of the screen
