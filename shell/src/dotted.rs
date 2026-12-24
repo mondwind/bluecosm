@@ -42,6 +42,29 @@ fn along(size: Size, mut way: f32) -> Point {
     on_end(radius, PI + (way - straight) / radius)
 }
 
+/// Draws the dots around this area.
+pub(crate) fn draw(renderer: &mut Renderer, bounds: Rectangle, color: Color) {
+    let size = Size::new(bounds.width - DOT, bounds.height - DOT);
+    let radius = size.height.min(size.width) / 2.0;
+    let all = 2.0 * (size.width - 2.0 * radius) + 2.0 * PI * radius;
+    let count = (all / STEP).round().max(1.0);
+    for index in 0..count as usize {
+        let at = along(size, all * index as f32 / count);
+        let quad = Quad {
+            bounds: Rectangle {
+                x: bounds.x + at.x,
+                y: bounds.y + at.y,
+                width: DOT,
+                height: DOT,
+            },
+            border: border::rounded(DOT / 2.0),
+            snap: false,
+            ..Quad::default()
+        };
+        renderer.fill_quad(quad, color);
+    }
+}
+
 impl<M> Widget<M, Theme, Renderer> for Dotted {
     fn size(&self) -> Size<Length> {
         Size::new(Length::Fill, Length::Fill)
@@ -61,26 +84,7 @@ impl<M> Widget<M, Theme, Renderer> for Dotted {
         _: mouse::Cursor,
         _: &Rectangle,
     ) {
-        let bounds = layout.bounds();
-        let size = Size::new(bounds.width - DOT, bounds.height - DOT);
-        let radius = size.height.min(size.width) / 2.0;
-        let all = 2.0 * (size.width - 2.0 * radius) + 2.0 * PI * radius;
-        let count = (all / STEP).round().max(1.0);
-        for index in 0..count as usize {
-            let at = along(size, all * index as f32 / count);
-            let quad = Quad {
-                bounds: Rectangle {
-                    x: bounds.x + at.x,
-                    y: bounds.y + at.y,
-                    width: DOT,
-                    height: DOT,
-                },
-                border: border::rounded(DOT / 2.0),
-                snap: false,
-                ..Quad::default()
-            };
-            renderer.fill_quad(quad, self.color);
-        }
+        draw(renderer, layout.bounds(), self.color);
     }
 }
 

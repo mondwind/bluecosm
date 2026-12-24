@@ -773,7 +773,7 @@ impl Colors {
     }
 
     /// A dashed pill, for something that isn't there yet
-    fn dashes<'a, M: 'a>(self, width: f32, height: f32) -> Element<'a, M> {
+    pub(crate) fn dashes<'a, M: 'a>(self, width: f32, height: f32) -> Element<'a, M> {
         let (inner_width, inner_height) = (width - 1.0, height - 1.0);
         let radius = inner_height / 2.0;
         let drawing = format!(

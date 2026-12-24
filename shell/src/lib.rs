@@ -29,6 +29,7 @@ pub mod islands;
 pub mod keyboard;
 pub mod keys;
 pub mod kit;
+pub mod lanes;
 pub mod listen;
 pub mod look;
 pub mod machine;

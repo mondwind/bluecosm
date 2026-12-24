@@ -207,17 +207,30 @@ impl Colors {
         self,
         name: &'a str,
         value: String,
+        places: [u32; 2],
+        usual: Option<u32>,
+        on_change: impl Fn(u32) -> M + 'a,
+    ) -> Element<'a, M> {
+        self.amount_for((name, 132.0), (value, ""), places, usual, on_change)
+    }
+
+    /// The same with this much room for the name, and enough for a value that may be longer
+    pub fn amount_for<'a, M: 'a>(
+        self,
+        name: (&'a str, f32),
+        (value, longest): (String, &str),
         [at, most]: [u32; 2],
         usual: Option<u32>,
         on_change: impl Fn(u32) -> M + 'a,
     ) -> Element<'a, M> {
+        let room = self.width(longest, MEDIUM).ceil().max(54.0);
         let line = Dots::new(at, most, self.accent, self.dots, self.text, on_change).on_page();
         let line = match usual {
             Some(usual) => line.marked(usual, self.accent),
             None => line,
         };
-        let value = container(self.words(value, MEDIUM, self.quiet)).align_right(54);
-        self.line_row(None, (name, 132.0), row![line, value], 40.0)
+        let value = container(self.words(value, MEDIUM, self.quiet)).align_right(room);
+        self.line_row(None, name, row![line, value], 40.0)
     }
 
     /// Something about the row above, which slides open with what is under it

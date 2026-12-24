@@ -1,6 +1,9 @@
 //! The quick menu in the top right corner, where the panel doesn't run.
 //!
 //! Running it opens the menu. Running it again, pressing Escape or clicking elsewhere closes it.
+//! `bluecosm-quick-settings edit` opens it to choose which settings are in it.
+
+use std::env;
 
 use bluecosm_shell::{
     kit,
@@ -64,7 +67,12 @@ fn main() -> Result<(), iced_exwlshell::Error> {
 }
 
 fn new() -> (Menu, Task<Message>) {
-    let (menu, task) = Menu::new();
+    let (mut menu, task) = Menu::new();
+    let task = if env::args().nth(1).as_deref() == Some("edit") {
+        Task::batch([task, menu.update(quick_menu::Message::Edit)])
+    } else {
+        task
+    };
     (menu, task.map(Message::Menu))
 }
 

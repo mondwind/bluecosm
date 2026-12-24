@@ -338,7 +338,12 @@ impl Colors {
         let rows = choices
             .into_iter()
             .map(|(name, on, message)| self.pick_under(name, on, message));
-        container(column![].push(about).extend(rows))
+        self.picks_in_line(about.map(Into::into).into_iter().chain(rows).collect())
+    }
+
+    /// Rows that open under another one, in line with its words
+    pub fn picks_in_line<'a, M: 'a>(self, rows: Vec<Element<'a, M>>) -> Element<'a, M> {
+        container(column(rows))
             .padding(iced::padding::bottom(6).left(START - EDGE))
             .into()
     }
