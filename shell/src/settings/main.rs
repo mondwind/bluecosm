@@ -3,7 +3,7 @@
 //!
 //! It can start on a page: `bluecosm-settings wifi`, `bluetooth`, `network`, `appearance`,
 //! `wallpaper`, `sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`,
-//! `notifications`, `apps`, `time`, `language` or `accessibility`. With
+//! `notifications`, `apps`, `time`, `language`, `users` or `accessibility`. With
 //! the name of a network after `wifi`, it asks for that network's password.
 
 mod accessibility;
@@ -17,6 +17,7 @@ mod notifications;
 mod power;
 mod sound;
 mod time;
+mod users;
 mod wallpaper;
 mod wifi;
 
@@ -92,6 +93,7 @@ pub enum Page {
     AllApps,
     X11,
     Time(time::Tab),
+    Users,
     Accessibility,
     Magnifier,
     ScreenKeyboard,
@@ -119,6 +121,7 @@ impl Page {
             Self::Notifications => "Notifications",
             Self::Apps => "Apps",
             Self::Time(_) => "Time & language",
+            Self::Users => "Users",
             Self::AllApps => "All apps",
             Self::X11 => "X11 applications compatibility",
             Self::Accessibility => "Accessibility",
@@ -149,6 +152,7 @@ impl Page {
             | Self::Notifications
             | Self::Apps
             | Self::Time(_)
+            | Self::Users
             | Self::Accessibility => None,
         }
     }
@@ -173,6 +177,7 @@ impl Page {
                 | Self::AllApps
                 | Self::ScreenKeyboard
                 | Self::Magnifier
+                | Self::Users
         )
     }
 
@@ -323,8 +328,8 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::User,
             "Users",
-            Place::Cosmic("users"),
-            "account password",
+            Place::Here(Page::Users),
+            "account password login people profile picture",
         ),
         entry(
             Icon::Info,
@@ -368,6 +373,7 @@ pub enum Message {
     Notifications(notifications::Message),
     Apps(apps::Message),
     Time(time::Message),
+    Users(users::Message),
     Accessibility(accessibility::Message),
     /// This, once there is a picture of the window from before it
     Turn(window::Screenshot, Box<Message>),
@@ -453,6 +459,7 @@ struct Window {
     notifications: notifications::State,
     apps: apps::State,
     time: time::State,
+    users: users::State,
     /// The circle in which the window turns from light to dark, or back
     spread: Spread,
     accessibility: accessibility::State,
@@ -523,6 +530,7 @@ impl Window {
             Some("apps") => Page::Apps,
             Some("time") => Page::Time(time::Tab::Date),
             Some("language") => Page::Time(time::Tab::Region),
+            Some("users") => Page::Users,
             Some("accessibility") => Page::Accessibility,
             _ => Page::Wifi,
         };
@@ -552,6 +560,7 @@ impl Window {
             notifications: notifications::State::new(),
             apps: apps::State::new(),
             time: time::State::new(),
+            users: users::State::new(),
             spread: Spread::default(),
             accessibility: accessibility::State::read(),
         };
@@ -565,6 +574,7 @@ impl Window {
         let notifications = window.notifications.go(page, window.now);
         let apps = window.apps.go(page, window.now);
         let time = window.time.go(page, window.now);
+        let users = window.users.go(page, window.now);
         let tasks = [
             read,
             keyboard.map(Message::from),
@@ -572,6 +582,7 @@ impl Window {
             notifications.map(Message::from),
             apps.map(Message::from),
             time.map(Message::from),
+            users.map(Message::from),
             power.map(Message::from),
             appearance.map(Message::from),
             wallpaper.map(Message::from),
@@ -595,6 +606,7 @@ impl Window {
             || self.notifications.is_moving(self.now)
             || self.apps.is_moving(self.now)
             || self.time.is_moving(self.now)
+            || self.users.is_moving(self.now)
             || self.spread.is_moving(self.now);
         let frames = if moving {
             window::frames().map(|_| Message::Frame)
@@ -720,6 +732,7 @@ impl Window {
                     let notifications = self.notifications.go(page, self.now);
                     let apps = self.apps.go(page, self.now).map(Message::from);
                     let time = self.time.go(page, self.now).map(Message::from);
+                    let users = self.users.go(page, self.now).map(Message::from);
                     let read = self.read_system();
                     let all = [
                         left,
@@ -731,6 +744,7 @@ impl Window {
                         notifications.map(Message::from),
                         apps,
                         time,
+                        users,
                         read,
                         to_top(),
                     ];
@@ -762,8 +776,9 @@ impl Window {
                 self.time.refresh();
                 let notifications = self.notifications.refresh(self.now);
                 let notifications = notifications.map(Message::from);
+                let users = self.users.refresh().map(Message::from);
                 let system = self.read_system();
-                return Task::batch([looks, wallpaper, mouse, notifications, system]);
+                return Task::batch([looks, wallpaper, mouse, notifications, users, system]);
             }
             Message::System(changes, mut system) if changes == self.changes => {
                 let wifi = system.wifi.take();
@@ -801,7 +816,8 @@ impl Window {
                     || self.keyboard.is_opening(before)
                     || self.mouse.is_opening(before)
                     || self.apps.is_opening(before)
-                    || self.time.is_opening(before);
+                    || self.time.is_opening(before)
+                    || self.users.is_opening(before);
                 let reveal = if opening { reveal() } else { Task::none() };
                 return Task::batch(fields).chain(reveal);
             }
@@ -837,6 +853,9 @@ impl Window {
             Message::Time(message) => {
                 return self.time.update(message, self.now).map(Message::from);
             }
+            Message::Users(message) => {
+                return self.users.update(message, self.now).map(Message::from);
+            }
             Message::Notifications(message) => {
                 let task = self.notifications.update(message, self.now);
                 return task.map(Message::from);
@@ -866,6 +885,7 @@ impl Window {
                 self.notifications.reset(self.now);
                 self.apps.reset(self.now);
                 self.time.reset(self.now);
+                self.users.reset(self.now);
                 return self.bluetooth.reset(self.now);
             }
             Message::Move => return window::latest().and_then(window::drag),
@@ -1100,6 +1120,7 @@ impl Window {
                 Page::Notifications => self.notifications.view(kit, self.now),
                 Page::Apps => self.apps.view(kit, self.now),
                 Page::Time(_) => self.time.view(kit, self.now),
+                Page::Users => self.users.view(kit, self.now),
                 Page::AllApps => self.apps.view_all(kit, self.now),
                 Page::X11 => self.apps.view_x11(kit, self.now),
                 Page::Accessibility => self.accessibility.view(kit),
@@ -1118,11 +1139,13 @@ impl Window {
         let offer = self.notifications.offer_view(kit, self.now).or(offer);
         let offer = self.apps.offer_view(kit, self.now).or(offer);
         let offer = self.time.offer_view(kit, self.now).or(offer);
+        let offer = self.users.offer_view(kit, self.now).or(offer);
         let picture = match self.page {
             _ if searching => None,
             Page::Mouse(_) => Some(self.mouse.picture(kit, width, self.now)),
             Page::Notifications => Some(self.notifications.picture(kit, width, self.now)),
             Page::Time(_) => Some(self.time.picture(kit, width)),
+            Page::Users => Some(self.users.picture(kit, width, self.now)),
             _ => None,
         };
         let (above, page) = if self.size.height < ROOMY_HEIGHT {
@@ -1202,6 +1225,10 @@ impl Window {
                 }
                 Place::Here(Page::Time(_)) => {
                     let settings = time::State::settings();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                }
+                Place::Here(Page::Users) => {
+                    let settings = self.users.settings();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
                 Place::Here(Page::Apps) => names.extend(apps::State::settings()),

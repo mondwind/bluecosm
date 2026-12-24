@@ -87,8 +87,18 @@ pub fn dark_half(paint: Half<'_>, size: (u32, u32), fits: bool) -> Handle {
     handle(half(paint, size, fits))
 }
 
-fn handle(picture: RgbaImage) -> Handle {
+pub(crate) fn handle(picture: RgbaImage) -> Handle {
     Handle::from_rgba(picture.width(), picture.height(), picture.into_raw())
+}
+
+/// The middle of a picture as a square that is at most this big
+pub(crate) fn square(path: &Path, most: u32) -> image::ImageResult<RgbImage> {
+    let mut picture = decode(path)?;
+    let (width, height) = picture.dimensions();
+    let side = width.min(height);
+    let (left, top) = ((width - side) / 2, (height - side) / 2);
+    let square = image::imageops::crop(&mut picture, left, top, side, side).to_image();
+    Ok(shrink(square, Size::new(most, most)))
 }
 
 /// The large picture that was kept, or a new one
@@ -132,7 +142,7 @@ fn decode(path: &Path) -> image::ImageResult<RgbImage> {
 }
 
 /// Makes a picture just big enough to cover this area.
-fn shrink(picture: RgbImage, area: Size<u32>) -> RgbImage {
+pub(crate) fn shrink(picture: RgbImage, area: Size<u32>) -> RgbImage {
     let (width, height) = picture.dimensions();
     let scale = (area.width as f32 / width as f32).max(area.height as f32 / height as f32);
     if scale >= 1.0 {
