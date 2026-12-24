@@ -29,6 +29,7 @@ pub mod keys;
 pub mod kit;
 pub mod listen;
 pub mod look;
+pub mod machine;
 mod manager;
 pub mod mixer;
 pub mod motion;

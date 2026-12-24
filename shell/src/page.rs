@@ -13,6 +13,7 @@ use iced::{
 
 use crate::{
     attempt::Line,
+    charge::LOW,
     columns::Columns,
     dots::Progress,
     kit::{CHECK, Colors, Icon},
@@ -605,6 +606,55 @@ impl Colors {
         container(content)
             .center_y(self.row)
             .padding(iced::padding::left(START).right(EDGE))
+            .into()
+    }
+
+    /// A row that tells something which can be long, such as the name of a processor. That takes
+    /// more lines then, and goes under its name where there is little room.
+    pub fn fact<'a, M: 'a>(self, name: &'a str, value: String) -> Element<'a, M> {
+        let name = self.words(name, TEXT, self.text);
+        let value = text(value).size(MEDIUM).font(self.font).color(self.quiet);
+        let content: Element<'a, M> = if self.is_narrow {
+            column![name, value].spacing(2).into()
+        } else {
+            let value = value.width(Length::Fill).align_x(Alignment::End);
+            row![name, value]
+                .spacing(20)
+                .align_y(Alignment::Center)
+                .into()
+        };
+        container(content)
+            .padding(iced::padding::vertical(9).left(START).right(EDGE))
+            .into()
+    }
+
+    /// A field with its name and a note in front of it. What is wrong shows instead of the note, and
+    /// takes as much room.
+    pub fn named_field<'a, M: Clone + 'a>(
+        self,
+        name: &'a str,
+        note: &'a str,
+        wrong: Option<&'a str>,
+        field: Field<'a, M>,
+    ) -> Element<'a, M> {
+        let small = |words, ink| text(words).size(SMALL).font(self.font).color(ink);
+        let ink = if wrong.is_some() {
+            Color::TRANSPARENT
+        } else {
+            self.quiet
+        };
+        let note = stack![small(note, ink)].push(wrong.map(|wrong| small(wrong, LOW)));
+        let words = column![self.words(name, TEXT, self.text), note].spacing(2);
+        let content: Element<'a, M> = if self.is_narrow {
+            column![words, field].spacing(8).into()
+        } else {
+            row![words.width(Length::Fill), container(field).width(200)]
+                .spacing(16)
+                .align_y(Alignment::Center)
+                .into()
+        };
+        container(content)
+            .padding(iced::padding::vertical(6).left(START).right(EDGE))
             .into()
     }
 
