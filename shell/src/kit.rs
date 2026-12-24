@@ -60,7 +60,7 @@ pub struct Colors {
     /// For what takes something away, and behind it
     pub(crate) danger: Color,
     pub(crate) danger_tint: Color,
-    shadow: Color,
+    pub(crate) shadow: Color,
     /// Behind the sidebar, if it has a colour of its own
     pub(crate) sidebar: Option<Color>,
     /// How much of what is behind a window shows. 1 is nothing.
@@ -162,21 +162,28 @@ macro_rules! icons {
 
 icons! {
     Accessibility = "accessibility",
+    Activity = "activity",
     Airplane = "plane",
+    AppList = "panels-top-left",
     Apps = "layout-grid",
     Back = "arrow-left",
     Battery = "battery-medium",
+    BatteryCharging = "battery-charging",
+    BatteryLow = "battery-low",
     Bell = "bell",
     Bin = "trash-2",
     Bluetooth = "bluetooth",
     Brightness = "sun",
+    Calendar = "calendar",
     Car = "car",
     Check = "check",
     ChevronDown = "chevron-down",
     ChevronRight = "chevron-right",
+    Clipboard = "clipboard",
     Clock = "clock",
     Close = "x",
     Code = "qr-code",
+    Coffee = "coffee",
     Copy = "copy",
     Dark = "moon",
     Desktop = "layout-dashboard",
@@ -191,11 +198,17 @@ icons! {
     Gamepad = "gamepad-2",
     Globe = "globe",
     Headphones = "headphones",
+    House = "house",
     Info = "info",
     Keyboard = "keyboard",
+    Languages = "languages",
     Laptop = "laptop",
+    Layers = "layers",
     Leaf = "leaf",
     Lock = "lock",
+    LogOut = "log-out",
+    Maximize = "maximize-2",
+    Minimize = "minimize-2",
     Minus = "minus",
     Microphone = "mic",
     MicrophoneOff = "mic-off",
@@ -203,6 +216,7 @@ icons! {
     Muted = "volume-x",
     Next = "skip-forward",
     Palette = "palette",
+    Panel = "panel-top",
     Pencil = "pencil",
     Phone = "smartphone",
     Picture = "image",
@@ -212,20 +226,26 @@ icons! {
     Power = "power",
     PowerMode = "gauge",
     Printer = "printer",
+    Restart = "rotate-ccw",
     Scale = "scale",
     Screenshot = "camera",
     Search = "search",
     Settings = "settings",
     Shield = "shield",
     ShieldOn = "shield-check",
+    Sliders = "sliders-horizontal",
     Speaker = "speaker",
     Tablet = "tablet",
+    Tiled = "columns-2",
     Touchpad = "touchpad",
+    Tray = "inbox",
     Unplugged = "unplug",
     User = "user",
     Volume = "volume-2",
     VolumeLow = "volume-1",
     Wifi = "wifi",
+    WifiOff = "wifi-off",
+    Window = "app-window",
     Zap = "zap",
 }
 
@@ -295,6 +315,11 @@ impl Colors {
     /// Behind everything, for a picture of it
     pub fn surface_color(self) -> Color {
         self.surface
+    }
+
+    /// Under what floats above everything else
+    pub fn shadow_color(self) -> Color {
+        self.shadow
     }
 
     pub fn accent_color(self) -> Color {
@@ -583,13 +608,14 @@ impl Colors {
         rows.into()
     }
 
-    /// A list that slides open: a line, its rows, and a link to all the settings
+    /// A list that slides open: a line, its rows, and a link to all the settings. Without progress it
+    /// is always open, and has no line above it.
     pub fn list<'a, M: Clone + 'a>(
         self,
         rows: Vec<Element<'a, M>>,
         settings: &'a str,
         open_settings: M,
-        progress: f32,
+        progress: Option<f32>,
     ) -> Element<'a, M> {
         let line = container(space().width(Length::Fill).height(1))
             .style(move |_: &Theme| container::Style::default().background(self.line));
@@ -606,12 +632,11 @@ impl Colors {
         let rows = column(rows)
             .push(container(line).padding(iced::padding::all(4).right(8).left(names)))
             .push(link);
-        Slide::new(
-            column![self.separator(), container(rows).padding([0, 8])],
-            progress,
-            self.surface,
-        )
-        .into()
+        let rows = container(rows).padding([0, 8]);
+        let Some(progress) = progress else {
+            return rows.into();
+        };
+        Slide::new(column![self.separator(), rows], progress, self.surface).into()
     }
 
     /// A row in a list, with a check mark if it is in use, and what a click does if that isn't
@@ -710,6 +735,15 @@ impl Colors {
         self,
         spare: impl Iterator<Item = (Icon, &'a str, M)>,
     ) -> Element<'a, M> {
+        self.spare("Not in your menu", spare)
+    }
+
+    /// The same under another title
+    pub fn spare<'a, M: Clone + 'a>(
+        self,
+        title: &'a str,
+        spare: impl Iterator<Item = (Icon, &'a str, M)>,
+    ) -> Element<'a, M> {
         let chips = spare.map(|(icon, name, add)| {
             let words = format!("+ {name}");
             let width = (10.0 + 15.0 + 7.0 + self.width(&words, SMALL) + 12.0).ceil();
@@ -732,7 +766,7 @@ impl Colors {
             stack![chip, self.dashes(width, 32.0)].into()
         });
         let chips = row(chips.collect::<Vec<_>>()).spacing(8);
-        let title = self.words("Not in your menu", TINY, self.quiet);
+        let title = self.words(title, TINY, self.quiet);
         container(column![title, chips.wrap()].spacing(8))
             .padding([2.0, INSET])
             .into()

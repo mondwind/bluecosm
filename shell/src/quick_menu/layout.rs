@@ -2,7 +2,7 @@
 
 use std::{fs, io, path::PathBuf};
 
-use bluecosm_shell::config;
+use crate::config;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Cell {

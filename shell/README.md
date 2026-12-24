@@ -23,6 +23,25 @@ the grid. Parts your computer doesn't have are left out.
 Run `bluecosm-quick-settings` to open it. Run it again, press Escape or click elsewhere to close it.
 To open it with a key, add a custom shortcut for that command on the Keyboard page of the settings.
 
+## Panel
+
+`bluecosm-panel` is a panel for COSMIC, made of islands at the edge of the screen. It runs for as long
+as the session. Run it a second time to close it.
+
+- On the left are the workspaces. The one in use shows a line for each of its windows, as wide as the
+  window and at its height. Click a line to go to its window, or turn the wheel to change workspaces.
+- In the middle are date and time with a calendar, until Centre takes that place. A change of the
+  volume shows there too.
+- On the right are applets and the quick menu. A menu opens inside its island, and other applets slide
+  in next to its symbols.
+
+Right-click the panel to arrange it: drag applets to another place, or away from the panel to remove
+them. It can also be notches or one line, which it becomes by itself while a window is maximized, and
+it can hide. All of this is in `~/.config/bluecosm/panel.ron`.
+
+COSMIC's own panel should not run at the same edge. Clipboard, status area and on-screen keyboard are
+in the list of applets, but they show nothing yet. "Show keys while Super is held" has no effect yet.
+
 ## Settings
 
 One window with every page in a quiet sidebar. So far it has these pages:
@@ -89,7 +108,7 @@ are in the same folder or on the `PATH`.
 
 ## Code
 
-Both programs share these files:
+All programs share these files:
 
 - `src/kit.rs`: the design kit. Every colour and size is here, and the controls of the menu.
 - `src/page.rs`: the controls of settings pages
@@ -144,8 +163,14 @@ Both programs share these files:
 
 And each has its own:
 
-- `src/quick_settings/`: the menu, and `layout.rs` for which settings are in the grid, saved in
-  `~/.config/bluecosm`
+- `src/quick_menu.rs`: the quick menu, and `quick_menu/layout.rs` for which settings are in the grid,
+  saved in `~/.config/bluecosm`. `src/quick_settings/` is the program that shows only that.
+- `src/bar/`: the panel. `faces.rs` has what each applet shows, `menus.rs` their menus, and
+  `arrange.rs` how it is arranged.
+- `src/panel.rs`: what is in the panel and where
+- `src/islands.rs`: the islands, how they grow for a menu, and dragging applets
+- `src/applets.rs`, `src/window_lines.rs` and `src/dotted.rs`: what applets are made of
+- `src/desk.rs`: workspaces and windows, as the compositor tells
 - `src/settings/`: the settings window, with a file for each page
 
 - `icons/`: from [Lucide](https://lucide.dev), under the licence in that folder

@@ -294,6 +294,7 @@ dependencies = [
  "futures",
  "iced",
  "iced_exwlshell",
+ "iced_wayland_subscriber",
  "icu_calendar",
  "icu_datetime",
  "icu_decimal",

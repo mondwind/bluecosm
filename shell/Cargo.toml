@@ -15,6 +15,10 @@ name = "bluecosm-settings"
 path = "src/settings/main.rs"
 
 [[bin]]
+name = "bluecosm-panel"
+path = "src/bar/main.rs"
+
+[[bin]]
 name = "bluecosm-saver"
 path = "src/saver/main.rs"
 
@@ -28,6 +32,7 @@ futures = "0.3"
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "svg", "image-without-codecs", "wayland", "advanced"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 iced_exwlshell = { version = "0.21", default-features = false, features = ["macros"] }
+iced_wayland_subscriber = "0.21"
 jxl-image-rs-integration = "0.8"
 qrcode = { version = "0.14", default-features = false }
 raw-window-handle = "0.6"

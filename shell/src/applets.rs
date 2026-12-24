@@ -1,0 +1,412 @@
+//! What applets in the panel are made of: their buttons, workspaces, and the rows of their menus.
+
+use iced::{
+    Alignment, Background, Border, Color, Element, Length, Theme, border, color,
+    widget::{button, column, container, mouse_area, row, space, stack, text},
+};
+
+use crate::{
+    apps::Picture,
+    islands::Paint,
+    kit::{Colors, Icon},
+    panel::Edge,
+    window_lines::{Line, WindowLines},
+};
+
+const BODY: f32 = 13.0;
+const SMALL: f32 = 12.0;
+const TINY: f32 = 11.5;
+/// The words of applets
+const WORDS: f32 = 12.5;
+const SYMBOL: f32 = 16.0;
+/// How high applets are, and their round ends
+const HEIGHT: f32 = 26.0;
+const LEAST: f32 = 30.0;
+/// From the edge of a menu to its lines and icons, as in the quick menu
+const INSET: f32 = 16.0;
+const ROW: f32 = 34.0;
+/// What a program from elsewhere shows is this large
+const FOREIGN: f32 = 16.0;
+
+/// A workspace in the switcher
+pub struct Space<M> {
+    pub name: String,
+    pub is_active: bool,
+    pub is_urgent: bool,
+    pub is_empty: bool,
+    /// Its windows, if it shows them
+    pub lines: Vec<Line<M>>,
+    pub press: M,
+}
+
+/// What an applet shows
+pub enum Sign<'a> {
+    Icon(Icon),
+    /// Such as "de"
+    Words(String),
+    /// Of a program from elsewhere
+    Picture(&'a Picture),
+}
+
+impl Colors {
+    /// The colours of Centre, which is dark in every look
+    pub fn on_centre(self) -> Self {
+        Self {
+            surface: color!(0x0c0c0e),
+            line: color!(0x26262a),
+            hover: color!(0x222226),
+            tint: color!(0x2c2c31),
+            off: color!(0x2c2c31),
+            text: Color::WHITE,
+            quiet: color!(0xa5a5ab),
+            dots: color!(0x8b887f),
+            accent: Color::WHITE,
+            track: color!(0x3c3c42),
+            shadow: color!(0x000000, 0.4),
+            ..self
+        }
+    }
+
+    /// The same, for an island
+    pub fn paint(self, cover: f32, radius: f32) -> Paint {
+        Paint {
+            surface: self.surface,
+            line: self.line,
+            cover,
+            radius,
+        }
+    }
+
+    /// The button of an applet. Its middle button and wheel can do something too.
+    pub fn applet<'a, M: Clone + 'a>(
+        self,
+        content: impl Into<Element<'a, M>>,
+        on: bool,
+        message: M,
+    ) -> Element<'a, M> {
+        let content = container(content).center_y(Length::Fill);
+        let held = row![space().height(HEIGHT), content].align_y(Alignment::Center);
+        let inside = container(held).center_x(Length::Shrink);
+        button(inside)
+            .on_press(message)
+            .padding([0, 7])
+            .height(HEIGHT)
+            .style(move |_: &Theme, status| button::Style {
+                background: match status {
+                    _ if on => Some(Background::Color(self.tint)),
+                    button::Status::Active | button::Status::Disabled => None,
+                    _ => Some(Background::Color(self.hover)),
+                },
+                border: border::rounded(HEIGHT / 2.0),
+                text_color: self.text,
+                ..button::Style::default()
+            })
+            .into()
+    }
+
+    /// Symbols and words next to each other
+    pub fn signs<'a, M: 'a>(self, signs: Vec<Sign<'a>>, ink: Color) -> Element<'a, M> {
+        let is_alone = signs.len() == 1;
+        let signs = signs.into_iter().map(|sign| match sign {
+            Sign::Icon(icon) if is_alone => container(self.sized(icon, ink, SYMBOL))
+                .center_x(LEAST - 14.0)
+                .into(),
+            Sign::Icon(icon) => self.sized(icon, ink, SYMBOL),
+            Sign::Words(words) => self.words(words, WORDS, ink),
+            Sign::Picture(picture) => shown(picture, FOREIGN),
+        });
+        row(signs).spacing(7).align_y(Alignment::Center).into()
+    }
+
+    /// The words of an applet, cut off where there is no more room
+    pub fn shortened(self, words: &str, room: f32) -> String {
+        self.fit(words, WORDS, room)
+    }
+
+    pub fn accent_ink(self, on: bool) -> Color {
+        if on { self.accent } else { self.text }
+    }
+
+    pub fn dots_color(self) -> Color {
+        self.dots
+    }
+
+    pub fn quiet_color(self) -> Color {
+        self.quiet
+    }
+
+    pub fn danger_color(self) -> Color {
+        self.danger
+    }
+
+    /// A line around an applet that can be dragged, or that is selected
+    pub fn draggable<'a, M: 'a>(self, content: Element<'a, M>, is_chosen: bool) -> Element<'a, M> {
+        if is_chosen {
+            let ring = container(space().width(Length::Fill).height(Length::Fill)).style(
+                move |_: &Theme| container::Style {
+                    border: Border {
+                        color: self.accent,
+                        width: 1.0,
+                        radius: (HEIGHT / 2.0).into(),
+                    },
+                    ..container::Style::default()
+                },
+            );
+            return container(stack![content, ring]).padding([0, 2]).into();
+        }
+        let ring = crate::dotted::Dotted { color: self.dots };
+        container(stack![content, ring]).padding([0, 2]).into()
+    }
+
+    /// The workspaces of a display. The one in use has a map of its windows.
+    pub fn spaces<'a, M: Clone + 'a>(self, spaces: Vec<Space<M>>) -> Element<'a, M> {
+        let spaces = spaces.into_iter().map(|space| {
+            let ink = match () {
+                () if space.is_active => self.accent,
+                () if space.is_urgent => self.danger,
+                () if space.is_empty => self.quiet,
+                () => self.text,
+            };
+            let font = if space.is_empty && !space.is_active {
+                self.font
+            } else {
+                self.strong()
+            };
+            let name = text(space.name).size(WORDS).font(font).color(ink);
+            let name = name.wrapping(text::Wrapping::None);
+            let number = button(container(name).center_y(Length::Fill))
+                .on_press(space.press)
+                .padding([0, 9])
+                .height(HEIGHT)
+                .style(move |_: &Theme, status| button::Style {
+                    background: (status != button::Status::Active && !space.is_active)
+                        .then(|| self.hover.into()),
+                    border: border::rounded(HEIGHT / 2.0),
+                    ..button::Style::default()
+                });
+            if !space.is_active {
+                return number.into();
+            }
+            let map = (!space.lines.is_empty()).then(|| {
+                let lines = WindowLines {
+                    lines: space.lines,
+                    accent: self.accent,
+                    dots: self.dots,
+                };
+                container(lines).padding(iced::padding::right(8))
+            });
+            container(row![number].push(map))
+                .style(move |_: &Theme| container::Style {
+                    background: Some(self.tint.into()),
+                    border: border::rounded(HEIGHT / 2.0),
+                    ..container::Style::default()
+                })
+                .into()
+        });
+        row(spaces).spacing(1).into()
+    }
+
+    /// The name of a part of a menu
+    pub fn menu_title<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
+        container(self.words(words, SMALL, self.quiet))
+            .padding(iced::padding::top(4).bottom(2).left(INSET).right(INSET))
+            .into()
+    }
+
+    /// A row with a symbol, and something at its end
+    pub fn menu_row<'a, M: Clone + 'a>(
+        self,
+        icon: Icon,
+        words: impl text::IntoFragment<'a>,
+        end: Option<Element<'a, M>>,
+        message: M,
+    ) -> Element<'a, M> {
+        let content = row![
+            self.sized(icon, self.quiet, SYMBOL),
+            self.words(words, BODY, self.text),
+            space().width(Length::Fill),
+        ]
+        .push(end)
+        .spacing(10)
+        .align_y(Alignment::Center);
+        let press = self
+            .press(container(content).center_y(Length::Fill), message)
+            .padding([0, 8])
+            .width(Length::Fill)
+            .height(ROW);
+        container(press).padding([0, 8]).into()
+    }
+
+    /// Something that is only told, with a value at the end
+    pub fn menu_told<'a, M: 'a>(
+        self,
+        icon: Icon,
+        words: impl text::IntoFragment<'a>,
+        value: impl text::IntoFragment<'a>,
+    ) -> Element<'a, M> {
+        let content = row![
+            self.sized(icon, self.quiet, SYMBOL),
+            self.words(words, BODY, self.text),
+            space().width(Length::Fill),
+            self.words(value, SMALL, self.quiet),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        container(content)
+            .center_y(ROW)
+            .padding([0.0, INSET])
+            .into()
+    }
+
+    /// Words at the end of a row
+    pub fn menu_end<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
+        self.words(words, SMALL, self.quiet)
+    }
+
+    /// A row of a window, with its app
+    pub fn menu_window<'a, M: Clone + 'a>(
+        self,
+        picture: Option<&'a Picture>,
+        title: &str,
+        message: M,
+    ) -> Element<'a, M> {
+        let picture = match picture {
+            Some(picture) => shown(picture, 20.0),
+            None => self.sized(Icon::Window, self.quiet, 20.0),
+        };
+        let content = row![
+            picture,
+            self.words(self.fit(title, BODY, 220.0), BODY, self.text)
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        let press = self
+            .press(container(content).center_y(Length::Fill), message)
+            .padding([0, 8])
+            .width(Length::Fill)
+            .height(ROW);
+        container(press).padding([0, 8]).into()
+    }
+
+    /// All of a menu, with room at the end that is away from the applets
+    pub fn menu<'a, M: 'a>(self, rows: Vec<Element<'a, M>>, edge: Edge) -> Element<'a, M> {
+        let padding = match edge {
+            Edge::Top => iced::padding::bottom(8),
+            Edge::Bottom => iced::padding::top(8),
+        };
+        container(column(rows))
+            .padding(padding)
+            .width(Length::Fill)
+            .into()
+    }
+
+    /// A line of a menu that shows a part of something
+    pub fn menu_part<'a, M: 'a>(self, part: f32) -> Element<'a, M> {
+        let line = self.under_amount(part.clamp(0.0, 1.0));
+        container(line)
+            .padding(iced::padding::left(INSET + 26.0).right(INSET).bottom(8))
+            .into()
+    }
+
+    fn under_amount<'a, M: 'a>(self, part: f32) -> Element<'a, M> {
+        let filled = ((part * 1000.0) as u16).max(1);
+        let rest = 1000 - filled.min(999);
+        row![
+            self.mark(true, Length::FillPortion(filled), 5.0),
+            self.mark(false, Length::FillPortion(rest), 5.0)
+        ]
+        .spacing(3)
+        .into()
+    }
+
+    /// The panel below, while applets are arranged
+    pub fn arranging<'a, M: Clone + 'a>(
+        self,
+        title: Element<'a, M>,
+        done: M,
+        parts: Vec<Element<'a, M>>,
+    ) -> Element<'a, M> {
+        let done = button(container(self.words("Done", SMALL, self.accent)).center_y(28))
+            .on_press(done)
+            .padding([0, 12])
+            .style(move |_: &Theme, status| button::Style {
+                background: (status != button::Status::Active).then(|| self.hover.into()),
+                border: border::rounded(14),
+                ..button::Style::default()
+            });
+        let top = row![title, space().width(Length::Fill), done].align_y(Alignment::Center);
+        let top = container(top).padding(iced::padding::left(INSET).right(6));
+        let content = parts.into_iter().fold(column![top], |content, part| {
+            content.push(self.separator()).push(part)
+        });
+        self.surface(container(content).padding([8, 0]), 14.0)
+            .width(640)
+            .into()
+    }
+
+    /// The name of an applet that is being changed, or what can be done
+    pub fn arranging_title<'a, M: 'a>(self, words: &'a str, note: &'a str) -> Element<'a, M> {
+        row![
+            text(words).size(BODY).font(self.strong()).color(self.text),
+            self.words(note, SMALL, self.quiet)
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .into()
+    }
+
+    /// Choices on a line, each with its name under it
+    pub fn arranging_steps<'a, M: 'a>(self, steps: Vec<Element<'a, M>>) -> Element<'a, M> {
+        container(row(steps).spacing(4))
+            .padding([2.0, INSET])
+            .into()
+    }
+
+    /// A volume that shows for a moment, next to its symbol
+    pub fn amount_in_centre<'a, M: 'a>(self, icon: Icon, percent: u32) -> Element<'a, M> {
+        let line = self.under_amount(percent.min(100) as f32 / 100.0);
+        row![
+            self.sized(icon, self.text, SYMBOL),
+            container(line).width(112),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into()
+    }
+
+    /// A small remark in a menu, which can take several lines
+    pub fn menu_remark<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
+        let words = text(words).size(TINY).font(self.font).color(self.quiet);
+        container(words)
+            .padding(iced::padding::top(4).bottom(4).left(INSET).right(INSET))
+            .into()
+    }
+}
+
+/// What the wheel and the other buttons do on something
+pub fn with_wheel<'a, M: Clone + 'a>(
+    content: impl Into<Element<'a, M>>,
+    turn: impl Fn(f32) -> M + 'a,
+) -> Element<'a, M> {
+    mouse_area(content)
+        .on_scroll(move |delta| {
+            turn(match delta {
+                iced::mouse::ScrollDelta::Lines { y, .. } => y,
+                iced::mouse::ScrollDelta::Pixels { y, .. } => y / 40.0,
+            })
+        })
+        .into()
+}
+
+fn shown<'a, M: 'a>(picture: &Picture, size: f32) -> Element<'a, M> {
+    match picture {
+        Picture::Svg(handle) => iced::widget::svg(handle.clone())
+            .width(size)
+            .height(size)
+            .into(),
+        Picture::Image(handle) => iced::widget::image(handle.clone())
+            .width(size)
+            .height(size)
+            .into(),
+    }
+}
