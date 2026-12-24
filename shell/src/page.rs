@@ -227,7 +227,6 @@ impl Colors {
             })
     }
 
-    /// The line between the sidebar and the page
     /// The sidebar over a page, which is darker meanwhile. A press next to it closes it.
     pub fn over<'a, M: Clone + 'a>(
         self,
@@ -257,6 +256,7 @@ impl Colors {
         opaque(row![side, shade])
     }
 
+    /// The line between the sidebar and the page
     pub fn divider<'a, M: 'a>(self) -> Element<'a, M> {
         self.hairline(1, Length::Fill)
     }
