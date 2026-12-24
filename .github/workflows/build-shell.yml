@@ -1,0 +1,45 @@
+---
+name: Build shell
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'shell/**'
+      - '.github/workflows/build-shell.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'shell/**'
+      - '.github/workflows/build-shell.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build shell
+    runs-on: ubuntu-24.04
+    container: registry.fedoraproject.org/fedora:45
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Install what it needs
+        run: >-
+          dnf5 install -y cargo clippy rustfmt gcc git-core pkgconf-pkg-config
+          libxkbcommon-devel wayland-devel
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Check
+        working-directory: shell
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- --deny warnings
+          cargo test --locked
