@@ -29,6 +29,7 @@ pub mod motion;
 pub mod network;
 pub mod notices;
 pub mod page;
+pub mod panel;
 pub mod paper;
 pub mod pen;
 pub mod pictures;
