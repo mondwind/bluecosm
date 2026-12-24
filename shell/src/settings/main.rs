@@ -3,8 +3,8 @@
 //!
 //! It can start on a page: `bluecosm-settings wifi`, `bluetooth`, `network`, `appearance`,
 //! `wallpaper`, `sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`,
-//! `notifications`, `apps`, `time`, `language`, `users`, `about` or `accessibility`. With
-//! the name of a network after `wifi`, it asks for that network's password.
+//! `notifications`, `apps`, `time`, `language`, `users`, `about`, `panel` or
+//! `accessibility`. With the name of a network after `wifi`, it asks for that network's password.
 
 mod about;
 mod accessibility;
@@ -15,6 +15,7 @@ mod keyboard;
 mod mouse;
 mod network;
 mod notifications;
+mod panel;
 mod power;
 mod sound;
 mod time;
@@ -53,6 +54,7 @@ use iced::{
 };
 
 const NAME: &str = "bluecosm-settings";
+const QUICK_MENU: &str = "bluecosm-quick-settings";
 const SIZE: Size = Size::new(900.0, 684.0);
 const SMALLEST: Size = Size::new(400.0, 300.0);
 /// The sidebar with the names of the pages, and without
@@ -96,6 +98,7 @@ pub enum Page {
     Time(time::Tab),
     Users,
     About,
+    Panel,
     Accessibility,
     Magnifier,
     ScreenKeyboard,
@@ -125,6 +128,7 @@ impl Page {
             Self::Time(_) => "Time & language",
             Self::Users => "Users",
             Self::About => "About",
+            Self::Panel => "Panel",
             Self::AllApps => "All apps",
             Self::X11 => "X11 applications compatibility",
             Self::Accessibility => "Accessibility",
@@ -157,6 +161,7 @@ impl Page {
             | Self::Time(_)
             | Self::Users
             | Self::About
+            | Self::Panel
             | Self::Accessibility => None,
         }
     }
@@ -266,10 +271,10 @@ const SIDEBAR: [&[Entry]; 4] = [
             "background picture slideshow colors colours",
         ),
         entry(
-            Icon::Desktop,
-            "Panel & dock",
-            Place::Cosmic("desktop"),
-            "workspaces top bar dock",
+            Icon::Panel,
+            "Panel",
+            Place::Here(Page::Panel),
+            "workspaces top bar dock applets islands notches",
         ),
     ],
     &[
@@ -379,6 +384,9 @@ pub enum Message {
     Time(time::Message),
     Users(users::Message),
     About(about::Message),
+    Panel(panel::Message),
+    /// Opens the quick menu to choose what is in it
+    QuickMenu,
     Accessibility(accessibility::Message),
     /// This, once there is a picture of the window from before it
     Turn(window::Screenshot, Box<Message>),
@@ -466,6 +474,7 @@ struct Window {
     time: time::State,
     users: users::State,
     about: about::State,
+    panel: panel::State,
     /// The circle in which the window turns from light to dark, or back
     spread: Spread,
     accessibility: accessibility::State,
@@ -508,7 +517,10 @@ fn main() -> iced::Result {
 /// Starts another program, and waits for it so that it doesn't linger once it has ended.
 pub fn run(program: &'static str, arguments: Vec<String>) -> Task<Message> {
     let work = async move {
-        let ended = tokio::process::Command::new(program)
+        // Next to this program first, so that a version that isn't installed opens its own
+        let beside = env::current_exe().map(|path| path.with_file_name(program));
+        let path = beside.ok().filter(|path| path.exists());
+        let ended = tokio::process::Command::new(path.unwrap_or_else(|| program.into()))
             .args(arguments)
             .status();
         if let Err(why) = ended.await {
@@ -538,6 +550,7 @@ impl Window {
             Some("language") => Page::Time(time::Tab::Region),
             Some("users") => Page::Users,
             Some("about") => Page::About,
+            Some("panel") => Page::Panel,
             Some("accessibility") => Page::Accessibility,
             _ => Page::Wifi,
         };
@@ -569,6 +582,7 @@ impl Window {
             time: time::State::new(),
             users: users::State::new(),
             about: about::State::new(),
+            panel: panel::State::new(),
             spread: Spread::default(),
             accessibility: accessibility::State::read(),
         };
@@ -584,6 +598,7 @@ impl Window {
         let time = window.time.go(page, window.now);
         let users = window.users.go(page, window.now);
         let about = window.about.go(page, window.now);
+        let panel = window.panel.go(page, window.now);
         let tasks = [
             read,
             keyboard.map(Message::from),
@@ -593,6 +608,7 @@ impl Window {
             time.map(Message::from),
             users.map(Message::from),
             about.map(Message::from),
+            panel.map(Message::from),
             power.map(Message::from),
             appearance.map(Message::from),
             wallpaper.map(Message::from),
@@ -618,6 +634,7 @@ impl Window {
             || self.time.is_moving(self.now)
             || self.users.is_moving(self.now)
             || self.about.is_moving(self.now)
+            || self.panel.is_moving(self.now)
             || self.spread.is_moving(self.now);
         let frames = if moving {
             window::frames().map(|_| Message::Frame)
@@ -745,6 +762,7 @@ impl Window {
                     let time = self.time.go(page, self.now).map(Message::from);
                     let users = self.users.go(page, self.now).map(Message::from);
                     let about = self.about.go(page, self.now).map(Message::from);
+                    let panel = self.panel.go(page, self.now).map(Message::from);
                     let read = self.read_system();
                     let all = [
                         left,
@@ -758,6 +776,7 @@ impl Window {
                         time,
                         users,
                         about,
+                        panel,
                         read,
                         to_top(),
                     ];
@@ -787,6 +806,7 @@ impl Window {
                 let mouse = self.mouse.refresh(self.now).map(Message::from);
                 self.apps.refresh(self.now);
                 self.time.refresh();
+                self.panel.refresh();
                 let notifications = self.notifications.refresh(self.now);
                 let notifications = notifications.map(Message::from);
                 let users = self.users.refresh().map(Message::from);
@@ -831,7 +851,8 @@ impl Window {
                     || self.mouse.is_opening(before)
                     || self.apps.is_opening(before)
                     || self.time.is_opening(before)
-                    || self.users.is_opening(before);
+                    || self.users.is_opening(before)
+                    || self.panel.is_opening(before);
                 let reveal = if opening { reveal() } else { Task::none() };
                 return Task::batch(fields).chain(reveal);
             }
@@ -870,6 +891,10 @@ impl Window {
             Message::Users(message) => {
                 return self.users.update(message, self.now).map(Message::from);
             }
+            Message::Panel(message) => {
+                return self.panel.update(message, self.now).map(Message::from);
+            }
+            Message::QuickMenu => return run(QUICK_MENU, vec!["edit".to_owned()]),
             Message::About(message) => {
                 return self.about.update(message, self.now).map(Message::from);
             }
@@ -904,6 +929,7 @@ impl Window {
                 self.time.reset(self.now);
                 self.users.reset(self.now);
                 self.about.reset(self.now);
+                self.panel.reset(self.now);
                 return self.bluetooth.reset(self.now);
             }
             Message::Move => return window::latest().and_then(window::drag),
@@ -1140,6 +1166,7 @@ impl Window {
                 Page::Time(_) => self.time.view(kit, self.now),
                 Page::Users => self.users.view(kit, self.now),
                 Page::About => self.about.view(kit),
+                Page::Panel => self.panel.view(kit, self.now),
                 Page::AllApps => self.apps.view_all(kit, self.now),
                 Page::X11 => self.apps.view_x11(kit, self.now),
                 Page::Accessibility => self.accessibility.view(kit),
@@ -1160,6 +1187,7 @@ impl Window {
         let offer = self.time.offer_view(kit, self.now).or(offer);
         let offer = self.users.offer_view(kit, self.now).or(offer);
         let offer = self.about.offer_view(kit, self.now).or(offer);
+        let offer = self.panel.offer_view(kit, self.now).or(offer);
         let picture = match self.page {
             _ if searching => None,
             Page::Mouse(_) => Some(self.mouse.picture(kit, width, self.now)),
@@ -1249,6 +1277,10 @@ impl Window {
                 }
                 Place::Here(Page::Users) => {
                     let settings = self.users.settings();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                }
+                Place::Here(Page::Panel) => {
+                    let settings = panel::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
                 Place::Here(Page::About) => {

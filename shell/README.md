@@ -80,6 +80,9 @@ One window with every page in a quiet sidebar. So far it has these pages:
   asks the system's location service, GeoClue. It needs `system/geoclue.conf`, and `system/time-zone.rules`
   to do that without a password. `bluecosm-saver` looks again every half hour. COSMIC 1.12 doesn't tell apps
   which language comes second, so this page writes the order to `~/.i18n`, which Fedora reads at login.
+- Panel: the shape of `bluecosm-panel`, its applets and where they are, and how it looks. Drag an applet to
+  another place, or move it with the arrow keys. A click shows what else it can do. The dock stays in COSMIC
+  Settings.
 - Users: names, pictures and passwords, who is an administrator, who logs in without a password, and adding
   and removing people. It needs AccountsService. Logging in automatically is a setting of the login screen,
   `/etc/greetd/cosmic-greeter.toml`, which `bluecosm-auto-login` writes. That program belongs in
@@ -105,8 +108,8 @@ of a connection open `nm-connection-editor`, which is in the image.
 
 Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network`, `appearance`, `wallpaper`,
 `sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`, `notifications`,
-`apps`, `time`, `language`, `users`, `about` or `accessibility` for a page. Quick settings opens it too, if
-both programs are in the same folder or on the `PATH`.
+`apps`, `time`, `language`, `users`, `about`, `panel` or `accessibility` for a page. Quick settings opens it
+too, if both programs are in the same folder or on the `PATH`.
 
 ## Code
 
@@ -143,6 +146,7 @@ All programs share these files:
 - `src/banners.rs`: COSMIC's settings for banners, and a real one to try them
 - `src/notices.rs`: the controls of the Notifications page
 - `src/mixer.rs`: the controls of the Sound page
+- `src/lanes.rs`: the controls of the Panel page, with applets that can be dragged
 - `src/listen.rs`: how loud a microphone hears, and the sound that tests an output, through `pw-cat`
 - `src/apps.rs`: the apps that are installed, their icons, and those that start when you log in
 - `src/defaults.rs`: which app opens what, in `mimeapps.list`

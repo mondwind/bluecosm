@@ -33,6 +33,8 @@ const MARGIN: f32 = 24.0;
 /// Where a row starts, and where its words start
 pub(crate) const EDGE: f32 = 10.0;
 pub(crate) const START: f32 = EDGE + CHECK + 10.0;
+/// How long the name of a switch can be for one line where there is little room
+const SHORT: f32 = 190.0;
 /// The words in front of a line of choices
 const LABEL: f32 = 120.0;
 
@@ -561,10 +563,14 @@ impl Colors {
         end: Element<'a, M>,
         message: M,
     ) -> Element<'a, M> {
-        let name = self.words(name, TEXT, self.text);
         let Some(note) = note else {
-            return self.page_row(name, end, self.row, message);
+            if self.is_narrow && self.width(name, TEXT) > SHORT {
+                let name = text(name).size(TEXT).font(self.font).color(self.text);
+                return self.page_row(name, end, self.row + 8.0, message);
+            }
+            return self.page_row(self.words(name, TEXT, self.text), end, self.row, message);
         };
+        let name = text(name).size(TEXT).font(self.font).color(self.text);
         // The note takes more lines in a narrow window, and the row grows with it
         let note = text(note).size(SMALL).font(self.font).color(self.quiet);
         let words = column![name, note].spacing(2).width(Length::Fill);
