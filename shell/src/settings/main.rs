@@ -11,6 +11,7 @@ mod accessibility;
 mod appearance;
 mod apps;
 mod bluetooth;
+mod displays;
 mod keyboard;
 mod mouse;
 mod network;
@@ -68,6 +69,8 @@ const ROOMY: f32 = 660.0;
 const TIGHT: f32 = 450.0;
 /// So much room there has to be for the long names of tabs next to the title
 const ROOM_FOR_TABS: f32 = 540.0;
+/// The same for the whole names of two displays
+const ROOM_FOR_NAMES: f32 = 580.0;
 /// From this height a picture stays above its page when that scrolls
 const ROOMY_HEIGHT: f32 = 480.0;
 
@@ -99,6 +102,7 @@ pub enum Page {
     Users,
     About,
     Panel,
+    Displays,
     Accessibility,
     Magnifier,
     ScreenKeyboard,
@@ -129,6 +133,7 @@ impl Page {
             Self::Users => "Users",
             Self::About => "About",
             Self::Panel => "Panel",
+            Self::Displays => "Displays",
             Self::AllApps => "All apps",
             Self::X11 => "X11 applications compatibility",
             Self::Accessibility => "Accessibility",
@@ -162,6 +167,7 @@ impl Page {
             | Self::Users
             | Self::About
             | Self::Panel
+            | Self::Displays
             | Self::Accessibility => None,
         }
     }
@@ -210,27 +216,19 @@ impl Page {
 /// A setting that the search can find, and the page it is on
 pub struct Found(pub Page, pub &'static str);
 
-/// Where a row of the sidebar leads
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Place {
-    Here(Page),
-    /// This page of COSMIC Settings
-    Cosmic(&'static str),
-}
-
 struct Entry {
     icon: Icon,
     name: &'static str,
-    place: Place,
+    page: Page,
     /// Other words that the search finds it by
     words: &'static str,
 }
 
-const fn entry(icon: Icon, name: &'static str, place: Place, words: &'static str) -> Entry {
+const fn entry(icon: Icon, name: &'static str, page: Page, words: &'static str) -> Entry {
     Entry {
         icon,
         name,
-        place,
+        page,
         words,
     }
 }
@@ -241,19 +239,19 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::Wifi,
             "Wi-Fi",
-            Place::Here(Page::Wifi),
+            Page::Wifi,
             "network internet wireless password",
         ),
         entry(
             Icon::Bluetooth,
             "Bluetooth",
-            Place::Here(Page::Bluetooth),
+            Page::Bluetooth,
             "devices pair headphones mouse",
         ),
         entry(
             Icon::Globe,
             "Network",
-            Place::Here(Page::Network),
+            Page::Network,
             "wired vpn ethernet cable internet address wireguard openvpn",
         ),
     ],
@@ -261,19 +259,19 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::Palette,
             "Appearance",
-            Place::Here(Page::Appearance),
+            Page::Appearance,
             "dark light mode theme accent color colour font icons cursor glass density",
         ),
         entry(
             Icon::Picture,
             "Wallpaper",
-            Place::Here(Page::Wallpaper),
+            Page::Wallpaper,
             "background picture slideshow colors colours",
         ),
         entry(
             Icon::Panel,
             "Panel",
-            Place::Here(Page::Panel),
+            Page::Panel,
             "workspaces top bar dock applets islands notches",
         ),
     ],
@@ -281,31 +279,31 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::Display,
             "Displays",
-            Place::Cosmic("displays"),
-            "screen brightness scale resolution",
+            Page::Displays,
+            "screen monitor brightness scale resolution mirroring orientation refresh rate",
         ),
         entry(
             Icon::Volume,
             "Sound",
-            Place::Here(Page::Sound),
+            Page::Sound,
             "volume output input microphone speakers headphones audio applications profiles",
         ),
         entry(
             Icon::Battery,
             "Power & battery",
-            Place::Here(Page::Power),
+            Page::Power,
             "battery saver sleep charge suspend screen mode performance led",
         ),
         entry(
             Icon::Keyboard,
             "Keyboard",
-            Place::Here(Page::Keyboard),
+            Page::Keyboard,
             "layout shortcuts typing language input source compose repeat",
         ),
         entry(
             Icon::Mouse,
             "Mouse & touchpad",
-            Place::Here(Page::Mouse(Tab::Mouse)),
+            Page::Mouse(Tab::Mouse),
             "pointer speed scroll tap click gestures drawing tablet pen",
         ),
     ],
@@ -313,37 +311,37 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::Bell,
             "Notifications",
-            Place::Here(Page::Notifications),
+            Page::Notifications,
             "quiet do not disturb banners",
         ),
         entry(
             Icon::Apps,
             "Apps",
-            Place::Here(Page::Apps),
+            Page::Apps,
             "default startup autostart flatpak permissions x11",
         ),
         entry(
             Icon::Accessibility,
             "Accessibility",
-            Place::Here(Page::Accessibility),
+            Page::Accessibility,
             "zoom contrast reader",
         ),
         entry(
             Icon::Clock,
             "Time & language",
-            Place::Here(Page::Time(time::Tab::Date)),
+            Page::Time(time::Tab::Date),
             "date zone region format locale clock calendar world",
         ),
         entry(
             Icon::User,
             "Users",
-            Place::Here(Page::Users),
+            Page::Users,
             "account password login people profile picture",
         ),
         entry(
             Icon::Info,
             "About",
-            Place::Here(Page::About),
+            Page::About,
             "device name version hostname computer information",
         ),
     ],
@@ -355,8 +353,6 @@ pub enum Message {
     /// Opens a page of COSMIC Settings
     Cosmic(&'static str),
     Search(String),
-    /// The pointer is on this row of the sidebar, or on none
-    Point(Option<&'static str>),
     /// The menu symbol: the pointer is on it, or holds it down, and lets go
     PointAtSymbol(bool),
     Hold,
@@ -385,6 +381,7 @@ pub enum Message {
     Users(users::Message),
     About(about::Message),
     Panel(panel::Message),
+    Displays(displays::Message),
     /// Opens the quick menu to choose what is in it
     QuickMenu,
     Accessibility(accessibility::Message),
@@ -445,7 +442,6 @@ impl From<accessibility::Message> for Message {
 struct Window {
     page: Page,
     query: String,
-    pointed: Option<&'static str>,
     symbol: Symbol,
     /// 1 when the sidebar shows names
     names: Motion,
@@ -475,6 +471,7 @@ struct Window {
     users: users::State,
     about: about::State,
     panel: panel::State,
+    displays: displays::State,
     /// The circle in which the window turns from light to dark, or back
     spread: Spread,
     accessibility: accessibility::State,
@@ -551,13 +548,13 @@ impl Window {
             Some("users") => Page::Users,
             Some("about") => Page::About,
             Some("panel") => Page::Panel,
+            Some("displays") => Page::Displays,
             Some("accessibility") => Page::Accessibility,
             _ => Page::Wifi,
         };
         let mut window = Self {
             page,
             query: String::new(),
-            pointed: None,
             symbol: Symbol::default(),
             names: Motion::new(1.0, 240),
             wide: true,
@@ -583,6 +580,7 @@ impl Window {
             users: users::State::new(),
             about: about::State::new(),
             panel: panel::State::new(),
+            displays: displays::State::new(),
             spread: Spread::default(),
             accessibility: accessibility::State::read(),
         };
@@ -599,6 +597,7 @@ impl Window {
         let users = window.users.go(page, window.now);
         let about = window.about.go(page, window.now);
         let panel = window.panel.go(page, window.now);
+        let displays = window.displays.go(page, window.now);
         let tasks = [
             read,
             keyboard.map(Message::from),
@@ -609,6 +608,7 @@ impl Window {
             users.map(Message::from),
             about.map(Message::from),
             panel.map(Message::from),
+            displays.map(Message::from),
             power.map(Message::from),
             appearance.map(Message::from),
             wallpaper.map(Message::from),
@@ -635,6 +635,7 @@ impl Window {
             || self.users.is_moving(self.now)
             || self.about.is_moving(self.now)
             || self.panel.is_moving(self.now)
+            || self.displays.is_moving(self.now)
             || self.spread.is_moving(self.now);
         let frames = if moving {
             window::frames().map(|_| Message::Frame)
@@ -763,6 +764,7 @@ impl Window {
                     let users = self.users.go(page, self.now).map(Message::from);
                     let about = self.about.go(page, self.now).map(Message::from);
                     let panel = self.panel.go(page, self.now).map(Message::from);
+                    let displays = self.displays.go(page, self.now).map(Message::from);
                     let read = self.read_system();
                     let all = [
                         left,
@@ -777,6 +779,7 @@ impl Window {
                         users,
                         about,
                         panel,
+                        displays,
                         read,
                         to_top(),
                     ];
@@ -788,7 +791,6 @@ impl Window {
                 return run("cosmic-settings", page.into_iter().collect());
             }
             Message::Search(query) => self.query = query,
-            Message::Point(name) => self.pointed = name,
             Message::PointAtSymbol(on) => self.symbol.hover(on, self.now),
             Message::Hold => self.symbol.press(true, self.now),
             Message::Release if self.symbol.pressed => {
@@ -811,8 +813,18 @@ impl Window {
                 let notifications = notifications.map(Message::from);
                 let users = self.users.refresh().map(Message::from);
                 let about = self.about.refresh().map(Message::from);
+                let displays = self.displays.refresh().map(Message::from);
                 let system = self.read_system();
-                return Task::batch([looks, wallpaper, mouse, notifications, users, about, system]);
+                return Task::batch([
+                    looks,
+                    wallpaper,
+                    mouse,
+                    notifications,
+                    users,
+                    about,
+                    displays,
+                    system,
+                ]);
             }
             Message::System(changes, mut system) if changes == self.changes => {
                 let wifi = system.wifi.take();
@@ -852,7 +864,8 @@ impl Window {
                     || self.apps.is_opening(before)
                     || self.time.is_opening(before)
                     || self.users.is_opening(before)
-                    || self.panel.is_opening(before);
+                    || self.panel.is_opening(before)
+                    || self.displays.is_opening(before);
                 let reveal = if opening { reveal() } else { Task::none() };
                 return Task::batch(fields).chain(reveal);
             }
@@ -894,6 +907,7 @@ impl Window {
             Message::Panel(message) => {
                 return self.panel.update(message, self.now).map(Message::from);
             }
+            Message::Displays(message) => return self.displays.update(message, self.now),
             Message::QuickMenu => return run(QUICK_MENU, vec!["edit".to_owned()]),
             Message::About(message) => {
                 return self.about.update(message, self.now).map(Message::from);
@@ -930,7 +944,8 @@ impl Window {
                 self.users.reset(self.now);
                 self.about.reset(self.now);
                 self.panel.reset(self.now);
-                return self.bluetooth.reset(self.now);
+                let displays = self.displays.reset(self.now).map(Message::from);
+                return Task::batch([displays, self.bluetooth.reset(self.now)]);
             }
             Message::Move => return window::latest().and_then(window::drag),
             Message::Resize(direction) => {
@@ -965,7 +980,11 @@ impl Window {
             }
             Message::Maximized(maximized) => self.maximized = maximized,
             // Others shouldn't see this computer any more once the window is gone
-            Message::Close => return self.bluetooth.leave(self.now).chain(iced::exit()),
+            Message::Close => {
+                let displays = self.displays.leave().map(Message::from);
+                let leave = Task::batch([displays, self.bluetooth.leave(self.now)]);
+                return leave.chain(iced::exit());
+            }
             _ => {}
         }
         Task::none()
@@ -1025,7 +1044,9 @@ impl Window {
         };
         let window = kit.window(content, self.maximized);
         let edges = (!self.maximized).then(edges);
+        let question = self.displays.question(kit, self.maximized, self.now);
         stack![window, self.spread.view(self.now)]
+            .push(question)
             .push(edges)
             .into()
     }
@@ -1067,14 +1088,8 @@ impl Window {
             }
             rows = rows.extend(group.iter().map(|entry| {
                 let page = self.page.root();
-                let elsewhere = self.pointed == Some(entry.name) && !entry.place.is_here();
-                let here = entry.place == Place::Here(page);
                 let look = (entry.icon, entry.name);
-                let row = kit.side_row(look, here, names, elsewhere, entry.place.open());
-                mouse_area(row)
-                    .on_enter(Message::Point(Some(entry.name)))
-                    .on_exit(Message::Point(None))
-                    .into()
+                kit.side_row(look, entry.page == page, names, Message::Go(entry.page))
             }));
         }
         let rows: Element<'_, Message> = if self.has_sidebar_over() && !self.query.trim().is_empty()
@@ -1126,6 +1141,7 @@ impl Window {
             Page::BluetoothAdapter => self.bluetooth.main_switch(kit, self.bluetooth.adapter()),
             Page::Mouse(_) if room >= TIGHT => Some(self.mouse.tabs(kit)),
             Page::Time(_) if room >= ROOM_FOR_TABS => Some(self.time.tabs(kit)),
+            Page::Displays if room >= TIGHT => self.displays.tabs(kit, room >= ROOM_FOR_NAMES),
             _ => None,
         };
         let title = row![start, title, space().width(Length::Fill)]
@@ -1167,6 +1183,7 @@ impl Window {
                 Page::Users => self.users.view(kit, self.now),
                 Page::About => self.about.view(kit),
                 Page::Panel => self.panel.view(kit, self.now),
+                Page::Displays => self.displays.view(kit, &self.system, self.now),
                 Page::AllApps => self.apps.view_all(kit, self.now),
                 Page::X11 => self.apps.view_x11(kit, self.now),
                 Page::Accessibility => self.accessibility.view(kit),
@@ -1188,12 +1205,14 @@ impl Window {
         let offer = self.users.offer_view(kit, self.now).or(offer);
         let offer = self.about.offer_view(kit, self.now).or(offer);
         let offer = self.panel.offer_view(kit, self.now).or(offer);
+        let offer = self.displays.offer_view(kit, self.now).or(offer);
         let picture = match self.page {
             _ if searching => None,
             Page::Mouse(_) => Some(self.mouse.picture(kit, width, self.now)),
             Page::Notifications => Some(self.notifications.picture(kit, width, self.now)),
             Page::Time(_) => Some(self.time.picture(kit, width)),
             Page::Users => Some(self.users.picture(kit, width, self.now)),
+            Page::Displays => self.displays.picture(kit, width),
             _ => None,
         };
         let (above, page) = if self.size.height < ROOMY_HEIGHT {
@@ -1206,6 +1225,7 @@ impl Window {
             _ if searching => None,
             Page::Mouse(_) if room < TIGHT => Some(self.mouse.tabs(kit)),
             Page::Time(_) if room < ROOM_FOR_TABS => Some(self.time.tabs(kit)),
+            Page::Displays if room < TIGHT => self.displays.tabs(kit, false),
             _ => None,
         };
         let tabs = tabs.map(|tabs| container(tabs).padding(padding::left(46).bottom(6)));
@@ -1223,41 +1243,41 @@ impl Window {
         let mut rows = Vec::new();
         for entry in SIDEBAR.into_iter().flatten() {
             let mut names: Vec<(String, Page)> = Vec::new();
-            match entry.place {
-                Place::Here(Page::Wifi) => {
+            match entry.page {
+                Page::Wifi => {
                     let settings = ["Wi-Fi on or off", "Add network"].map(str::to_owned);
                     let networks = self.wifi.names().map(str::to_owned);
                     let all = settings.into_iter().chain(networks);
                     names.extend(all.map(|name| (name, Page::Wifi)));
                 }
-                Place::Here(Page::Bluetooth) => {
+                Page::Bluetooth => {
                     let devices = self.bluetooth.names().map(str::to_owned);
                     let all = std::iter::once("Bluetooth on or off".to_owned()).chain(devices);
                     names.extend(all.map(|name| (name, Page::Bluetooth)));
                 }
-                Place::Here(Page::Network) => {
+                Page::Network => {
                     let settings = ["Add profile", "Add VPN"].map(str::to_owned);
                     let connections = self.network.names().map(str::to_owned);
                     let all = settings.into_iter().chain(connections);
                     names.extend(all.map(|name| (name, Page::Network)));
                 }
-                Place::Here(Page::Appearance) => {
+                Page::Appearance => {
                     let settings = appearance::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
-                Place::Here(Page::Wallpaper) => {
+                Page::Wallpaper => {
                     let settings = wallpaper::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
-                Place::Here(Page::Sound) => {
+                Page::Sound => {
                     let settings = sound::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
-                Place::Here(Page::Power) => {
+                Page::Power => {
                     let settings = power::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
-                Place::Here(Page::Keyboard) => {
+                Page::Keyboard => {
                     let settings = keyboard::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                     names.extend(Category::ALL.into_iter().flat_map(|category| {
@@ -1267,32 +1287,36 @@ impl Window {
                         names.into_iter().map(move |name| (name, page))
                     }));
                 }
-                Place::Here(Page::Mouse(Tab::Mouse)) => {
+                Page::Mouse(Tab::Mouse) => {
                     let settings = self.mouse.settings();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
-                Place::Here(Page::Time(_)) => {
+                Page::Time(_) => {
                     let settings = time::State::settings();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
-                Place::Here(Page::Users) => {
+                Page::Users => {
                     let settings = self.users.settings();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
-                Place::Here(Page::Panel) => {
+                Page::Displays => {
+                    let settings = displays::SETTINGS.iter();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                }
+                Page::Panel => {
                     let settings = panel::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
-                Place::Here(Page::About) => {
+                Page::About => {
                     let settings = about::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
-                Place::Here(Page::Apps) => names.extend(apps::State::settings()),
-                Place::Here(Page::Notifications) => {
+                Page::Apps => names.extend(apps::State::settings()),
+                Page::Notifications => {
                     let settings = notifications::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
-                Place::Here(Page::Accessibility) => {
+                Page::Accessibility => {
                     let settings = accessibility::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
@@ -1302,31 +1326,19 @@ impl Window {
                 matches(name) || (page.parent().is_some() && matches(page.title()))
             });
             if names.is_empty() && (matches(entry.name) || matches(entry.words)) {
-                let elsewhere = !entry.place.is_here();
                 let name = entry.name.to_owned();
-                rows.push(kit.result(entry.icon, name, "", elsewhere, entry.place.open()));
+                rows.push(kit.result(entry.icon, name, "", Message::Go(entry.page)));
             }
-            rows.extend(names.into_iter().map(|(name, page)| {
-                kit.result(entry.icon, name, page.title(), false, Message::Go(page))
-            }));
+            rows.extend(
+                names.into_iter().map(|(name, page)| {
+                    kit.result(entry.icon, name, page.title(), Message::Go(page))
+                }),
+            );
         }
         if rows.is_empty() {
             rows.push(kit.centered(None, "No setting matches that."));
         }
         kit.groups([Group { title: None, rows }])
-    }
-}
-
-impl Place {
-    fn is_here(self) -> bool {
-        matches!(self, Self::Here(_))
-    }
-
-    fn open(self) -> Message {
-        match self {
-            Self::Here(page) => Message::Go(page),
-            Self::Cosmic(page) => Message::Cosmic(page),
-        }
     }
 }
 

@@ -219,12 +219,26 @@ impl Colors {
         self,
         name: (&'a str, f32),
         (value, longest): (String, &str),
-        [at, most]: [u32; 2],
+        places: [u32; 2],
         usual: Option<u32>,
         on_change: impl Fn(u32) -> M + 'a,
     ) -> Element<'a, M> {
+        self.amount_until(name, (value, longest), places, usual, on_change, None)
+    }
+
+    /// The same for something that only changes once the line is let go
+    pub fn amount_until<'a, M: 'a>(
+        self,
+        name: (&'a str, f32),
+        (value, longest): (String, &str),
+        [at, most]: [u32; 2],
+        usual: Option<u32>,
+        on_change: impl Fn(u32) -> M + 'a,
+        on_release: Option<M>,
+    ) -> Element<'a, M> {
         let room = self.width(longest, MEDIUM).ceil().max(54.0);
         let line = Dots::new(at, most, self.accent, self.dots, self.text, on_change).on_page();
+        let line = line.released(on_release);
         let line = match usual {
             Some(usual) => line.marked(usual, self.accent),
             None => line,

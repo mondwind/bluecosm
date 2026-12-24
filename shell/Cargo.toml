@@ -19,6 +19,10 @@ name = "bluecosm-panel"
 path = "src/bar/main.rs"
 
 [[bin]]
+name = "bluecosm-display-numbers"
+path = "src/display_numbers/main.rs"
+
+[[bin]]
 name = "bluecosm-saver"
 path = "src/saver/main.rs"
 

@@ -4,7 +4,8 @@
 use std::borrow::Cow;
 
 use iced::{
-    Alignment, Background, Border, Color, Element, Font, Length, Theme, border, font,
+    Alignment, Background, Border, Color, Element, Font, Length, Shadow, Theme, Vector, border,
+    font,
     widget::{
         Row, button, column, container, mouse_area, opaque, row, scrollable, space, stack, svg,
         text, text_input,
@@ -48,6 +49,8 @@ pub struct Group<'a, M> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Pill {
     Plain,
+    /// One of two answers, but not the main one
+    Other,
     /// What you most likely want
     Main,
     /// Takes something away
@@ -259,6 +262,71 @@ impl Colors {
         opaque(row![side, shade])
     }
 
+    /// A question over the whole window, which has to be answered before the line has run out.
+    /// The last answer is the one you most likely want.
+    pub fn timed_question<'a, M: Clone + 'a>(
+        self,
+        (question, words): (&'a str, String),
+        left: f32,
+        answers: [(&'a str, M); 2],
+        maximized: bool,
+        shown: f32,
+    ) -> Element<'a, M> {
+        let line = Progress {
+            line: Line {
+                filled: left,
+                shown: 1.0,
+                failed: false,
+            },
+            full: self.accent,
+            empty: self.off,
+            high: None,
+        };
+        let [other, main] = answers.map(|(words, message)| (words, Some(message)));
+        let answers = vec![
+            self.pill(other.0, Pill::Other, other.1),
+            self.pill(main.0, Pill::Main, main.1),
+        ];
+        let content = column![
+            text(question).size(15).font(self.strong()).color(self.text),
+            self.explain(words),
+            line,
+            container(self.answers(answers)).padding(iced::padding::top(4)),
+        ]
+        .spacing(10);
+        let card = container(content)
+            .padding(iced::padding::horizontal(20).top(18).bottom(14))
+            .max_width(390)
+            .style(move |_: &Theme| container::Style {
+                background: Some(
+                    Color {
+                        a: 1.0,
+                        ..self.surface
+                    }
+                    .into(),
+                ),
+                border: border::rounded(self.window_radius + 2.0)
+                    .color(self.line)
+                    .width(1),
+                shadow: Shadow {
+                    color: Color::BLACK.scale_alpha(0.4 * shown),
+                    offset: Vector::new(0.0, 18.0),
+                    blur_radius: 50.0,
+                },
+                ..container::Style::default()
+            });
+        let radius = if maximized { 0.0 } else { self.window_radius };
+        let shade = container(card)
+            .center(Length::Fill)
+            .padding(MARGIN)
+            .style(move |_: &Theme| {
+                container::Style::default()
+                    .background(Color::BLACK.scale_alpha(0.38 * shown))
+                    .border(border::rounded(radius))
+            });
+        opaque(shade)
+    }
+
     /// The line between the sidebar and the page
     pub fn divider<'a, M: 'a>(self) -> Element<'a, M> {
         self.hairline(1, Length::Fill)
@@ -277,7 +345,6 @@ impl Colors {
         (icon, name): (Icon, &'a str),
         here: bool,
         names: bool,
-        elsewhere: bool,
         message: M,
     ) -> Element<'a, M> {
         let tint = if here { self.accent } else { self.quiet };
@@ -288,9 +355,6 @@ impl Colors {
             content = content
                 .push(self.words(name, 13.0, self.text))
                 .push(space().width(Length::Fill));
-            if elsewhere {
-                content = content.push(self.sized(Icon::Elsewhere, self.quiet, 13.0));
-            }
         }
         button(container(content).center_y(Length::Fill))
             .on_press(message)
@@ -930,6 +994,7 @@ impl Colors {
     ) -> Element<'a, M> {
         let (tint, background) = match look {
             Pill::Plain => (self.text, None),
+            Pill::Other => (self.text, Some(self.off)),
             Pill::Main => (self.text, Some(self.tint)),
             Pill::Danger => (self.danger, Some(self.danger_tint)),
         };
@@ -1370,10 +1435,8 @@ impl Colors {
         icon: Icon,
         name: String,
         page: &'a str,
-        elsewhere: bool,
         message: M,
     ) -> Element<'a, M> {
-        let icon_there = elsewhere.then(|| self.sized(Icon::Elsewhere, self.quiet, 13.0));
         let content = row![
             self.sized(icon, self.quiet, 16.0),
             space().width(0),
@@ -1381,7 +1444,6 @@ impl Colors {
             space().width(Length::Fill),
         ]
         .push((!self.is_narrow).then(|| self.words(page, SMALL, self.quiet)))
-        .push(icon_there)
         .spacing(10)
         .align_y(Alignment::Center);
         self.press(container(content).center_y(Length::Fill), message)

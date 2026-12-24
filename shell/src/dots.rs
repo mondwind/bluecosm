@@ -57,6 +57,8 @@ pub struct Dots<'a, M> {
     /// Whether the wheel changes it. On a page, that scrolls the page instead.
     wheel: bool,
     on_change: Box<dyn Fn(u32) -> M + 'a>,
+    /// When it is let go
+    on_release: Option<M>,
 }
 
 /// What the line looks like
@@ -104,7 +106,12 @@ impl<'a, M> Dots<'a, M> {
             ring: None,
             wheel: true,
             on_change: Box::new(on_change),
+            on_release: None,
         }
+    }
+
+    pub fn released(self, on_release: Option<M>) -> Self {
+        Self { on_release, ..self }
     }
 
     /// For a page that scrolls
@@ -425,6 +432,9 @@ impl<M> Widget<M, Theme, Renderer> for Dots<'_, M> {
                 if state.dragging =>
             {
                 state.dragging = false;
+                if let Some(message) = self.on_release.take() {
+                    shell.publish(message);
+                }
                 shell.request_redraw();
             }
             Event::Mouse(mouse::Event::CursorMoved { .. })
