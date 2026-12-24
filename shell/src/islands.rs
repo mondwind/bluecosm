@@ -45,6 +45,9 @@ const SPARE: f32 = 64.0;
 /// What stays of a panel that is hidden, for the pointer to find
 const EDGE: f32 = 2.0;
 
+/// Tells menus apart. One applet can have several.
+pub type MenuId = (Applet, usize);
+
 pub struct Item<'a, M> {
     pub applet: Applet,
     pub content: Element<'a, M>,
@@ -58,7 +61,7 @@ pub struct Island<'a, M> {
     /// Those that slide in with the menu
     pub extras: Vec<Item<'a, M>>,
     /// The menu, which one it is, and how wide it wants to be
-    pub menu: Option<(Element<'a, M>, Applet, f32)>,
+    pub menu: Option<(Element<'a, M>, MenuId, f32)>,
     /// How far it is open
     pub open: f32,
     pub paint: Paint,
@@ -115,7 +118,7 @@ struct State {
 }
 
 struct Refit {
-    applet: Option<Applet>,
+    menu: Option<MenuId>,
     from: Size,
     /// The size at the last layout
     last: Size,
@@ -268,7 +271,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
 
     fn state(&self) -> tree::State {
         let refit = || Refit {
-            applet: None,
+            menu: None,
             from: Size::ZERO,
             last: Size::ZERO,
             progress: Motion::new(1.0, REFIT),
@@ -336,7 +339,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
             } else {
                 None
             };
-            if let Some(((content, applet, width), tree)) = island.menu.as_mut().zip(menu_tree) {
+            if let Some(((content, id, width), tree)) = island.menu.as_mut().zip(menu_tree) {
                 let width = width.max(row_width + extra_width);
                 let room = screen.height - setting.gap - HEIGHT - GAP;
                 let limits =
@@ -344,13 +347,13 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
                 let node = content.as_widget_mut().layout(tree, renderer, &limits);
                 full = Size::new(width, node.size().height);
                 menu = Some(node);
-                if refit.applet != Some(*applet) {
+                if refit.menu != Some(*id) {
                     // Another menu in the same island: go on from the size of the one before
-                    if refit.applet.is_some() && island.open >= 1.0 {
+                    if refit.menu.is_some() && island.open >= 1.0 {
                         refit.from = refit.last;
                         refit.progress.restart(0.0, 1.0, Instant::now());
                     }
-                    refit.applet = Some(*applet);
+                    refit.menu = Some(*id);
                 }
                 let progress = refit.progress.at(state.now);
                 refit.laid = progress;
@@ -359,7 +362,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
                     mix(refit.from.height, full.height, progress),
                 );
             } else {
-                refit.applet = None;
+                refit.menu = None;
                 refit.progress.jump(1.0);
                 refit.laid = 1.0;
             }

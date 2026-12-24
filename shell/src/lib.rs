@@ -59,6 +59,7 @@ pub mod switch;
 pub mod symbol;
 pub mod system;
 pub mod themes;
+pub mod tray;
 pub mod wallpapers;
 pub mod wifi;
 pub mod window_lines;

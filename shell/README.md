@@ -39,8 +39,11 @@ Right-click the panel to arrange it: drag applets to another place, or away from
 them. It can also be notches or one line, which it becomes by itself while a window is maximized, and
 it can hide. All of this is in `~/.config/bluecosm/panel.ron`.
 
-COSMIC's own panel should not run at the same edge. Clipboard, status area and on-screen keyboard are
-in the list of applets, but they show nothing yet. "Show keys while Super is held" has no effect yet.
+The status area has the icons of programs that run in the background. A click does what the program
+wants, and a right click opens its menu inside the island.
+
+COSMIC's own panel should not run at the same edge. Clipboard and on-screen keyboard are in the list
+of applets, but they show nothing yet. "Show keys while Super is held" has no effect yet.
 
 ## Settings
 
@@ -170,6 +173,7 @@ And each has its own:
 - `src/panel.rs`: what is in the panel and where
 - `src/islands.rs`: the islands, how they grow for a menu, and dragging applets
 - `src/applets.rs`, `src/window_lines.rs` and `src/dotted.rs`: what applets are made of
+- `src/tray.rs`: the icons and menus of the status area
 - `src/desk.rs`: workspaces and windows, as the compositor tells
 - `src/settings/`: the settings window, with a file for each page
 
