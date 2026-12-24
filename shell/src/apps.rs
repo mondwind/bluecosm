@@ -46,7 +46,7 @@ impl App {
             name: entry
                 .name(languages)
                 .map_or_else(|| entry.appid.clone(), |name| name.into_owned()),
-            icon: entry.icon().and_then(find),
+            icon: entry.icon().and_then(named),
             file: entry.path.clone(),
             command: entry.exec().map(str::to_owned),
             opens: owned(entry.mime_type()),
@@ -141,10 +141,12 @@ pub fn icon(names: &[String]) -> Option<Picture> {
     let known = names
         .iter()
         .filter_map(|name| find_app_by_id(&entries, Ascii::new(name))?.icon());
-    known.chain(names.iter().map(String::as_str)).find_map(find)
+    known
+        .chain(names.iter().map(String::as_str))
+        .find_map(named)
 }
 
-fn find(icon: &str) -> Option<Picture> {
+pub(crate) fn named(icon: &str) -> Option<Picture> {
     if icon.starts_with('/') {
         return open(Path::new(icon));
     }
@@ -157,7 +159,7 @@ fn find(icon: &str) -> Option<Picture> {
     open(&look(&icon_theme()).or_else(|| look("hicolor"))?)
 }
 
-fn open(file: &Path) -> Option<Picture> {
+pub(crate) fn open(file: &Path) -> Option<Picture> {
     if file.extension().is_some_and(|kind| kind == "svg") {
         return Some(Picture::Svg(svg::Handle::from_path(file)));
     }
