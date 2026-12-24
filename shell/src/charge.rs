@@ -26,6 +26,7 @@ use crate::{
     motion::{Motion, mix},
     page::{EDGE, MEDIUM, SMALL, START, TEXT},
     power::{Battery, Flow, Gadget, Health, MINUTE, Mode, SLOTS, Slot},
+    switch::between,
 };
 
 const GOOD: Color = color!(0x48a873);
@@ -470,7 +471,7 @@ impl Colors {
                 .style(move |_: &Theme, status| button::Style {
                     background: Some(match status {
                         button::Status::Active => color.into(),
-                        _ => crate::switch::between(color, self.text, 0.08).into(),
+                        _ => between(color, self.text, 0.08).into(),
                     }),
                     border: border::rounded(14.0_f32.min(self.round)),
                     ..button::Style::default()
@@ -483,9 +484,10 @@ impl Colors {
     }
 
     /// Words on the accent colour, which can be light or dark
-    fn on_accent(self) -> Color {
-        if self.accent.relative_luminance() > 0.4 {
-            Color::BLACK
+    pub(crate) fn on_accent(self) -> Color {
+        // From here on black is easier to read than white
+        if self.accent.relative_luminance() > 0.18 {
+            between(Color::BLACK, self.accent, 0.15)
         } else {
             Color::WHITE
         }
