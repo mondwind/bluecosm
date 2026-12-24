@@ -70,8 +70,22 @@ pub fn duration(minutes: f32) -> String {
     }
 }
 
+const ZONES: &str = "/usr/share/zoneinfo";
+
+/// When the sun rises and sets on that day where a time zone is, in seconds since 1970
+pub fn sun(zone: &str, date: jiff::civil::Date) -> Option<(i64, i64)> {
+    let place = ["zone.tab", "zone1970.tab"].iter().find_map(|table| {
+        let table = fs::read_to_string(Path::new(ZONES).join(table)).ok()?;
+        find(&table, zone)
+    })?;
+    let (year, month, day) = (date.year(), date.month(), date.day());
+    let date = chrono::NaiveDate::from_ymd_opt(year.into(), month as u32, day as u32)?;
+    let day = SolarDay::new(place, date);
+    let time = |event| day.event_time(event).timestamp();
+    Some((time(SolarEvent::Sunrise), time(SolarEvent::Sunset)))
+}
+
 fn place() -> Option<Coordinates> {
-    const ZONES: &str = "/usr/share/zoneinfo";
     let file = fs::canonicalize("/etc/localtime").ok()?;
     let linked = fs::read_link("/etc/localtime").unwrap_or_default();
     // The link may name a zone that is itself another name for a zone in the table

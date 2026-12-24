@@ -41,6 +41,12 @@ xkbcommon = "0.9"
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
 freedesktop-icons = "0.4"
 freedesktop-desktop-entry = { version = "0.8", default-features = false }
+icu_datetime = "2"
+icu_decimal = "2"
+icu_calendar = "2"
+icu_locale_core = "2"
+jiff = "1"
+tzf-rs = { version = "2", default-features = false, features = ["bundled"] }
 
 # COSMIC's sound service. It holds no interface code.
 [dependencies.cosmic-settings-audio-client]

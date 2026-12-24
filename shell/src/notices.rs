@@ -202,17 +202,20 @@ impl Colors {
             .into()
     }
 
-    /// A line with what it is set to after it, and a mark at the usual place
+    /// A line with what it is set to after it, and a mark at the usual place if there is one
     pub fn amount<'a, M: 'a>(
         self,
         name: &'a str,
         value: String,
-        [at, most, usual]: [u32; 3],
+        [at, most]: [u32; 2],
+        usual: Option<u32>,
         on_change: impl Fn(u32) -> M + 'a,
     ) -> Element<'a, M> {
-        let line = Dots::new(at, most, self.accent, self.dots, self.text, on_change)
-            .on_page()
-            .marked(usual, self.accent);
+        let line = Dots::new(at, most, self.accent, self.dots, self.text, on_change).on_page();
+        let line = match usual {
+            Some(usual) => line.marked(usual, self.accent),
+            None => line,
+        };
         let value = container(self.words(value, MEDIUM, self.quiet)).align_right(54);
         self.line_row(None, (name, 132.0), row![line, value], 40.0)
     }

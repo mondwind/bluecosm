@@ -56,6 +56,11 @@ One window with every page in a quiet sidebar. So far it has these pages:
   and removing them, through `flatpak`. X11 apps have their own page. Flatpak has one permission for sound and
   the microphone, so they share a switch. COSMIC 1.12 can't tell which X11 apps may type for you, so that
   part isn't here yet.
+- Time & language: the clock, the time zone and the time in other places, and the languages and the region
+  that apps use. The language names come from `iso-codes`. The time zone can follow the computer, which
+  asks the system's location service, GeoClue. It needs `system/geoclue.conf`, and `system/time-zone.rules`
+  to do that without a password. `bluecosm-saver` looks again every half hour. COSMIC 1.12 doesn't tell apps
+  which language comes second, so this page writes the order to `~/.i18n`, which Fedora reads at login.
 - Accessibility: pointer size, shake to find, mono audio, magnifier options and the on-screen keyboard
 
 While something connects, a dashed line fills along its row. If it doesn't connect, the row offers to
@@ -74,7 +79,7 @@ a connection open `nm-connection-editor`, which is in the image.
 
 Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network`, `appearance`, `wallpaper`,
 `sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`, `notifications`,
-`apps` or `accessibility` for a page. Quick settings opens it too, if both programs are in the same folder or on the `PATH`.
+`apps`, `time`, `language` or `accessibility` for a page. Quick settings opens it too, if both programs are in the same folder or on the `PATH`.
 
 ## Code
 
@@ -116,6 +121,10 @@ Both programs share these files:
 - `src/flatpak.rs`: what Flatpaks may use, and removing them
 - `src/x11.rs`: COSMIC's settings for X11 apps
 - `src/shelf.rs`: the controls of the Apps page
+- `src/clock.rs`: the clock and its time zone, and COSMIC's settings for how the panel shows them
+- `src/region.rs`: languages, and how a region writes dates and numbers
+- `src/place.rs`: the time zone where the computer is
+- `src/almanac.rs`: the controls of the Time & language page
 - `src/short.rs`: words that end in "…" if there isn't enough room
 - `src/manager.rs`: NetworkManager, and how it tells whether a connection works
 - `src/wifi.rs`: Wi-Fi

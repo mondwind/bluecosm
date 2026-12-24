@@ -1,0 +1,647 @@
+//! Languages and regions: their names, which ones are in use, and how each writes dates and numbers.
+
+use std::{collections::HashMap, env, fs};
+
+use icu_calendar::week::{WeekInformation, WeekPreferences};
+use icu_datetime::{
+    DateTimeFormatter, NoCalendarFormatter,
+    fieldsets::{E, MD, MDE, T, YMD},
+    input::{Date, Time},
+    preferences::HourCycle,
+};
+use icu_decimal::{DecimalFormatter, input::Decimal};
+use icu_locale_core::Locale;
+use jiff::civil::DateTime;
+use serde::Deserialize;
+use zbus::{Connection, OwnedObjectPath, Proxy};
+
+use crate::config;
+
+const SETTINGS: &str = "com.system76.CosmicSettings";
+const LANGUAGES: &str = "system_locales";
+const CODES: &str = "/usr/share/iso-codes/json";
+
+/// A language as it is in one country, which also stands for the region
+#[derive(Debug, Clone, PartialEq)]
+pub struct Language {
+    /// What the system calls it, such as "de_DE.utf8"
+    pub code: String,
+    /// "German (Germany)"
+    pub name: String,
+    /// "Germany", or "Switzerland (German)" if a country has several
+    pub region: String,
+}
+
+/// What there is, and what is in use
+#[derive(Debug, Clone, Default)]
+pub struct Languages {
+    /// By their names
+    pub all: Vec<Language>,
+    /// The codes of those to use, the most liked one first
+    pub chosen: Vec<String>,
+    /// The code of the region
+    pub region: String,
+}
+
+impl Languages {
+    pub fn find(&self, code: &str) -> Option<&Language> {
+        let code = plain(code);
+        self.all
+            .iter()
+            .find(|language| plain(&language.code) == code)
+    }
+
+    /// The language that this session started with
+    pub fn in_use(&self) -> Option<&Language> {
+        let variables = ["LC_ALL", "LC_MESSAGES", "LANG"];
+        let mut values = variables.into_iter().filter_map(|name| env::var(name).ok());
+        self.find(&values.find(|value| !value.is_empty())?)
+    }
+
+    pub async fn read() -> Self {
+        let (list, system) = tokio::join!(list(), locale());
+        let system = system.unwrap_or_else(|why| {
+            eprintln!("The language can't be read: {why}");
+            Vec::new()
+        });
+        let value = |name: &str| {
+            let mut values = system.iter().filter_map(|line| line.split_once('='));
+            let found = values.find(|(known, value)| *known == name && !value.is_empty());
+            found.map(|(_, value)| value.to_owned())
+        };
+        let language = value("LANG").unwrap_or_else(|| "en_US.UTF-8".to_owned());
+        let chosen = config::read(SETTINGS, LANGUAGES).filter(|codes: &Vec<_>| !codes.is_empty());
+        Self {
+            all: list,
+            chosen: chosen.unwrap_or_else(|| vec![language.clone()]),
+            region: value("LC_TIME").unwrap_or(language),
+        }
+    }
+}
+
+/// The code without the name of its letters, which the system writes in several ways
+fn plain(code: &str) -> String {
+    let (code, variant) = code.split_once('@').unwrap_or((code, ""));
+    let code = code.split('.').next().unwrap_or(code);
+    if variant.is_empty() {
+        code.to_owned()
+    } else {
+        format!("{code}@{variant}")
+    }
+}
+
+#[derive(Deserialize)]
+struct Code {
+    #[serde(default)]
+    alpha_2: String,
+    #[serde(default)]
+    alpha_3: String,
+    name: String,
+    #[serde(default)]
+    common_name: String,
+}
+
+/// The names in one of the system's tables, by their short and long codes
+fn names(table: &str) -> HashMap<String, String> {
+    let read = || -> Option<HashMap<String, Vec<Code>>> {
+        let words = fs::read_to_string(format!("{CODES}/iso_{table}.json")).ok()?;
+        serde_json::from_str(&words)
+            .inspect_err(|why| eprintln!("The names of languages can't be read: {why}"))
+            .ok()
+    };
+    let codes = read().unwrap_or_default().into_values().flatten();
+    let mut names = HashMap::new();
+    for code in codes {
+        let name = if code.common_name.is_empty() {
+            code.name
+        } else {
+            code.common_name
+        };
+        // Such as "Spanish; Castilian", "Greek, Modern (1453-)" and "Tanzania, United Republic of"
+        let short = name.split([';', '(', ',']).next().unwrap_or(&name).trim();
+        for code in [code.alpha_2, code.alpha_3] {
+            if !code.is_empty() {
+                names.insert(code, short.to_owned());
+            }
+        }
+    }
+    names
+}
+
+async fn list() -> Vec<Language> {
+    let list = tokio::process::Command::new("locale")
+        .arg("-a")
+        .output()
+        .await;
+    let list = list
+        .inspect_err(|why| eprintln!("The languages can't be listed: {why}"))
+        .map(|list| String::from_utf8_lossy(&list.stdout).into_owned());
+    // The tables are large
+    let named = tokio::task::spawn_blocking(move || {
+        let (languages, countries) = (names("639-3"), names("3166-1"));
+        name_all(&list.unwrap_or_default(), &languages, &countries)
+    });
+    named.await.unwrap_or_default()
+}
+
+fn name_all(
+    list: &str,
+    languages: &HashMap<String, String>,
+    countries: &HashMap<String, String>,
+) -> Vec<Language> {
+    // One language can be there with several names for its letters
+    let mut codes: HashMap<String, &str> = HashMap::new();
+    for code in list.lines().map(str::trim) {
+        let letters = code.split('@').next().and_then(|code| code.split_once('.'));
+        let is_modern = letters.is_some_and(|(_, letters)| {
+            letters.eq_ignore_ascii_case("utf8") || letters.eq_ignore_ascii_case("utf-8")
+        });
+        if is_modern {
+            codes.insert(plain(code), code);
+        }
+    }
+    let known: Vec<_> = codes
+        .iter()
+        .filter_map(|(plain, code)| {
+            let (place, variant) = plain.split_once('@').unwrap_or((plain, ""));
+            let (language, country) = place.split_once('_')?;
+            let language = languages.get(language)?.clone();
+            let language = match variant.chars().next() {
+                Some(first) => {
+                    let rest = &variant[first.len_utf8()..];
+                    format!("{language}, {}{rest}", first.to_uppercase())
+                }
+                None => language,
+            };
+            Some((*code, language, countries.get(country)?))
+        })
+        .collect();
+    let mut all: Vec<Language> = known
+        .iter()
+        .map(|(code, language, country)| {
+            let several = known.iter().filter(|(.., other)| other == country).count() > 1;
+            Language {
+                code: (*code).to_owned(),
+                name: format!("{language} ({country})"),
+                region: if several {
+                    format!("{country} ({language})")
+                } else {
+                    (*country).clone()
+                },
+            }
+        })
+        .collect();
+    all.sort_by(|one, other| one.name.cmp(&other.name));
+    all
+}
+
+const LOCALE: &str = "org.freedesktop.locale1";
+
+async fn locale() -> zbus::Result<Vec<String>> {
+    let system = Connection::system().await?;
+    let service = Proxy::new(&system, LOCALE, "/org/freedesktop/locale1", LOCALE).await?;
+    service.get_property("Locale").await
+}
+
+/// Uses this language and this region for everybody from the next login on.
+pub async fn set_locale(language: &str, region: &str) -> zbus::Result<()> {
+    let mut settings = vec![format!("LANG={language}")];
+    let parts = [
+        "ADDRESS",
+        "IDENTIFICATION",
+        "MEASUREMENT",
+        "MONETARY",
+        "NAME",
+        "NUMERIC",
+        "PAPER",
+        "TELEPHONE",
+        "TIME",
+    ];
+    settings.extend(parts.map(|part| format!("LC_{part}={region}")));
+    let system = Connection::system().await?;
+    let service = Proxy::new(&system, LOCALE, "/org/freedesktop/locale1", LOCALE).await?;
+    service.call("SetLocale", &(settings, true)).await
+}
+
+/// Uses these languages, the most liked one first.
+pub async fn set_languages(codes: Vec<String>, region: String) -> zbus::Result<()> {
+    config::write(SETTINGS, LANGUAGES, &codes)
+        .map_err(|why| zbus::Error::Failure(why.to_string()))?;
+    if let Some(first) = codes.first() {
+        set_locale(first, &region).await?;
+    }
+    follow_up(&fallbacks(&codes))?;
+
+    // For others that ask what somebody speaks, such as the login screen
+    let system = Connection::system().await?;
+    let service = "org.freedesktop.Accounts";
+    let accounts = Proxy::new(&system, service, "/org/freedesktop/Accounts", service).await?;
+    let id = fs::metadata("/proc/self").map(|own| std::os::unix::fs::MetadataExt::uid(&own))?;
+    let user: OwnedObjectPath = accounts.call("FindUserById", &(i64::from(id),)).await?;
+    let user = Proxy::new(&system, service, user, "org.freedesktop.Accounts.User").await?;
+    user.call("SetLanguages", &(codes,)).await
+}
+
+/// Has apps look for these languages in turn where they lack a translation. Fedora reads this file
+/// at login. The accounts service keeps such a list as well, but nothing tells apps about it.
+fn follow_up(languages: &str) -> std::io::Result<()> {
+    let Some(home) = std::env::home_dir() else {
+        return Ok(());
+    };
+    let file = home.join(".i18n");
+    let old = match fs::read_to_string(&file) {
+        Err(why) if why.kind() != std::io::ErrorKind::NotFound => return Err(why),
+        old => old.unwrap_or_default(),
+    };
+    fs::write(file, with_languages(&old, languages))
+}
+
+/// The same settings with these languages. The other lines may be somebody's own.
+fn with_languages(old: &str, languages: &str) -> String {
+    let kept = old
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("LANGUAGE="));
+    let kept: String = kept.map(|line| format!("{line}\n")).collect();
+    format!("{kept}LANGUAGE={languages}\n")
+}
+
+/// "de_DE:de:en_US:en". Everything is in English already, so nothing comes after that.
+fn fallbacks(codes: &[String]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for code in codes {
+        let code = code.split(['.', '@']).next().unwrap_or(code);
+        let language = code.split('_').next().unwrap_or(code);
+        for part in [code, language] {
+            if !parts.iter().any(|known| known == part) {
+                parts.push(part.to_owned());
+            }
+        }
+        if language == "en" {
+            break;
+        }
+    }
+    parts.join(":")
+}
+
+/// Ends the session, as COSMIC's own question about that does
+pub async fn log_out() -> zbus::Result<()> {
+    let session = Connection::session().await?;
+    let name = "com.system76.CosmicSession";
+    let service = Proxy::new(&session, name, "/com/system76/CosmicSession", name).await?;
+    service.call("Exit", &()).await
+}
+
+/// How a region writes dates, times and numbers
+#[derive(Debug, Clone)]
+pub struct Formats {
+    locale: Locale,
+    has_24_hours: bool,
+}
+
+impl Formats {
+    /// The usual ones there, unless somebody prefers another clock
+    pub fn of(code: &str, has_24_hours: Option<bool>) -> Self {
+        let mut formats = Self {
+            locale: tag(code),
+            has_24_hours: true,
+        };
+        formats.has_24_hours = has_24_hours.unwrap_or_else(|| formats.usually_24_hours());
+        formats
+    }
+
+    pub fn has_24_hours(&self) -> bool {
+        self.has_24_hours
+    }
+
+    /// Whether one in the afternoon is 13 there
+    pub fn usually_24_hours(&self) -> bool {
+        let one = Time::try_new(13, 0, 0, 0).expect("the time exists");
+        let clock = NoCalendarFormatter::try_new((&self.locale).into(), T::hm());
+        clock.is_ok_and(|clock| {
+            // It may write other digits, but there are never letters or a 1 on their own
+            let afternoon = clock.format(&one).to_string();
+            let morning = Time::try_new(1, 0, 0, 0).expect("the time exists");
+            let same = |text: &str| {
+                text.chars()
+                    .filter(|sign| sign.is_numeric())
+                    .collect::<String>()
+            };
+            same(&afternoon).trim_start_matches('0')
+                != same(&clock.format(&morning).to_string()).trim_start_matches('0')
+        })
+    }
+
+    /// How many days after Monday the week starts there
+    pub fn usual_first_day(&self) -> usize {
+        let week = WeekInformation::try_new(WeekPreferences::from(&self.locale));
+        week.map_or(6, |week| week.first_weekday as usize - 1)
+    }
+
+    fn date<F>(&self, time: DateTime, fields: F) -> String
+    where
+        F: Fields,
+    {
+        let day = Date::try_new_gregorian(time.year().into(), time.month() as u8, time.day() as u8);
+        day.map(|day| fields.write(&self.locale, day))
+            .unwrap_or_default()
+    }
+
+    /// "24.12.2026"
+    pub fn day(&self, time: DateTime) -> String {
+        self.date(time, YMD::medium())
+    }
+
+    /// "24. Dezember 2026"
+    pub fn long_day(&self, time: DateTime) -> String {
+        self.date(time, YMD::long())
+    }
+
+    /// "24. Dez."
+    pub fn short_day(&self, time: DateTime) -> String {
+        self.date(time, MD::medium())
+    }
+
+    /// "Donnerstag, 24. Dezember"
+    pub fn day_of_week(&self, time: DateTime) -> String {
+        self.date(time, MDE::long())
+    }
+
+    /// "Do"
+    pub fn short_weekday(&self, time: DateTime) -> String {
+        self.date(time, E::short())
+    }
+
+    /// "01:21"
+    pub fn time(&self, time: DateTime, seconds: bool) -> String {
+        let mut wishes = icu_datetime::DateTimeFormatterPreferences::from(&self.locale);
+        wishes.hour_cycle = Some(if self.has_24_hours {
+            HourCycle::H23
+        } else {
+            HourCycle::H12
+        });
+        let fields = if seconds { T::hms() } else { T::hm() };
+        let (hour, minute, second) = (time.hour() as u8, time.minute() as u8, time.second() as u8);
+        let clock = NoCalendarFormatter::try_new(wishes, fields).ok();
+        let time = Time::try_new(hour, minute, second, 0).ok();
+        let written = clock
+            .zip(time)
+            .map(|(clock, time)| clock.format(&time).to_string());
+        written.unwrap_or_default()
+    }
+
+    /// A number with this many digits after the point
+    pub fn number(&self, digits: i64, after: i16) -> String {
+        let mut number = Decimal::from(digits);
+        number.multiply_pow10(-after);
+        let numbers = DecimalFormatter::try_new((&self.locale).into(), Default::default());
+        numbers.map_or_else(
+            |_| number.to_string(),
+            |numbers| numbers.format(&number).to_string(),
+        )
+    }
+
+    fn country(&self) -> &str {
+        self.locale
+            .id
+            .region
+            .as_ref()
+            .map_or("", |region| region.as_str())
+    }
+
+    /// The units for distances and temperatures
+    pub fn units(&self) -> &'static str {
+        match self.country() {
+            "US" | "PR" | "LR" => "Miles, °F",
+            "GB" => "Miles, °C",
+            _ => "Kilometres, °C",
+        }
+    }
+
+    pub fn paper(&self) -> &'static str {
+        match self.country() {
+            "US" | "CA" | "MX" | "PH" | "PR" | "CL" | "CO" | "CR" | "GT" | "NI" | "PA" | "SV"
+            | "VE" | "DO" => "Letter",
+            _ => "A4",
+        }
+    }
+}
+
+/// A part of a date that can be written
+trait Fields {
+    fn write(self, locale: &Locale, day: Date<icu_calendar::Gregorian>) -> String;
+}
+
+macro_rules! fields {
+    ($($fields:ty),*) => {$(
+        impl Fields for $fields {
+            fn write(self, locale: &Locale, day: Date<icu_calendar::Gregorian>) -> String {
+                let dates = DateTimeFormatter::try_new(locale.into(), self);
+                dates.map(|dates| dates.format(&day).to_string()).unwrap_or_default()
+            }
+        }
+    )*};
+}
+
+fields!(YMD, MD, MDE, E);
+
+/// "de-DE" for "de_DE.utf8"
+fn tag(code: &str) -> Locale {
+    let plain = plain(code);
+    let (place, variant) = plain.split_once('@').unwrap_or((&plain, ""));
+    let (language, country) = place.split_once('_').unwrap_or((place, ""));
+    let letters = match variant {
+        "latin" => "-Latn",
+        "cyrillic" => "-Cyrl",
+        "devanagari" => "-Deva",
+        _ => "",
+    };
+    let tag = format!("{language}{letters}-{country}");
+    let tag = tag.trim_end_matches('-');
+    tag.parse()
+        .or_else(|_| "en-US".parse())
+        .expect("English is a language")
+}
+
+/// What an app would ask before it closes, in a few languages
+pub struct Words {
+    pub ask: &'static str,
+    pub saved: &'static str,
+    pub words: &'static str,
+    pub discard: &'static str,
+    pub cancel: &'static str,
+    pub save: &'static str,
+}
+
+/// The same question in this language, or in English
+pub fn words(code: &str) -> Words {
+    let [ask, saved, words, discard, cancel, save] = match code.split('_').next().unwrap_or(code) {
+        "de" => [
+            "Änderungen an „Notizen“ speichern?",
+            "Zuletzt gespeichert",
+            "Wörter",
+            "Verwerfen",
+            "Abbrechen",
+            "Speichern",
+        ],
+        "fr" => [
+            "Enregistrer les modifications de « Notes » ?",
+            "Enregistré le",
+            "mots",
+            "Abandonner",
+            "Annuler",
+            "Enregistrer",
+        ],
+        "ja" => [
+            "「メモ」への変更を保存しますか？",
+            "最終保存",
+            "語",
+            "破棄",
+            "キャンセル",
+            "保存",
+        ],
+        "nb" | "nn" => [
+            "Lagre endringene i «Notater»?",
+            "Sist lagret",
+            "ord",
+            "Forkast",
+            "Avbryt",
+            "Lagre",
+        ],
+        "es" => [
+            "¿Guardar los cambios de «Notas»?",
+            "Guardado",
+            "palabras",
+            "Descartar",
+            "Cancelar",
+            "Guardar",
+        ],
+        "it" => [
+            "Salvare le modifiche a «Note»?",
+            "Ultimo salvataggio",
+            "parole",
+            "Non salvare",
+            "Annulla",
+            "Salva",
+        ],
+        "nl" => [
+            "Wijzigingen in ‘Notities’ opslaan?",
+            "Laatst opgeslagen",
+            "woorden",
+            "Verwerpen",
+            "Annuleren",
+            "Opslaan",
+        ],
+        "sv" => [
+            "Spara ändringarna i ”Anteckningar”?",
+            "Senast sparad",
+            "ord",
+            "Förkasta",
+            "Avbryt",
+            "Spara",
+        ],
+        "da" => [
+            "Gem ændringerne i »Noter«?",
+            "Sidst gemt",
+            "ord",
+            "Kassér",
+            "Annuller",
+            "Gem",
+        ],
+        _ => [
+            "Save changes to “Notes”?",
+            "Last saved",
+            "words",
+            "Discard",
+            "Cancel",
+            "Save",
+        ],
+    };
+    Words {
+        ask,
+        saved,
+        words,
+        discard,
+        cancel,
+        save,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn time() -> DateTime {
+        jiff::civil::date(2026, 12, 24).at(13, 21, 5, 0)
+    }
+
+    #[test]
+    fn writes_like_the_region() {
+        let german = Formats::of("de_DE.utf8", None);
+        assert_eq!(german.day(time()), "24.12.2026");
+        assert_eq!(german.day_of_week(time()), "Donnerstag, 24. Dezember");
+        assert_eq!(german.time(time(), false), "13:21");
+        assert_eq!(german.number(123_456_789, 2), "1.234.567,89");
+        assert_eq!(
+            (german.usually_24_hours(), german.usual_first_day()),
+            (true, 0)
+        );
+        assert_eq!((german.units(), german.paper()), ("Kilometres, °C", "A4"));
+
+        let american = Formats::of("en_US.UTF-8", None);
+        assert_eq!(american.long_day(time()), "December 24, 2026");
+        assert_eq!(
+            american.time(time(), true).replace('\u{202f}', " "),
+            "1:21:05 PM"
+        );
+        assert_eq!(
+            (american.usually_24_hours(), american.usual_first_day()),
+            (false, 6)
+        );
+        assert_eq!(
+            Formats::of("en_US", Some(true)).time(time(), false),
+            "13:21"
+        );
+        assert_eq!(tag("sr_RS.utf8@latin").to_string(), "sr-Latn-RS");
+    }
+
+    #[test]
+    fn names_languages_once() {
+        let table = |pairs: &[(&str, &str)]| {
+            let pairs = pairs.iter();
+            pairs
+                .map(|(code, name)| ((*code).to_owned(), (*name).to_owned()))
+                .collect()
+        };
+        let languages = table(&[("de", "German"), ("fr", "French"), ("sr", "Serbian")]);
+        let countries = table(&[("CH", "Switzerland"), ("AT", "Austria"), ("RS", "Serbia")]);
+        let list = "C\nC.utf8\nde_AT\nde_AT.utf8\nde_AT.UTF-8\nde_CH.utf8\nfr_CH.utf8\n\
+                    fr_CH.iso88591\nsr_RS.utf8@latin\nxx_AT.utf8\n";
+        let all = name_all(list, &languages, &countries);
+        let names: Vec<_> = all.iter().map(|one| (&*one.name, &*one.region)).collect();
+        assert_eq!(
+            names,
+            [
+                ("French (Switzerland)", "Switzerland (French)"),
+                ("German (Austria)", "Austria"),
+                ("German (Switzerland)", "Switzerland (German)"),
+                ("Serbian, Latin (Serbia)", "Serbia"),
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_the_other_settings_for_login() {
+        let old = "LC_TIME=sv_SE.UTF-8\nLANGUAGE=en_US:en\n";
+        let new = super::with_languages(old, "de_DE:de");
+        assert_eq!(new, "LC_TIME=sv_SE.UTF-8\nLANGUAGE=de_DE:de\n");
+    }
+
+    #[test]
+    fn falls_back_to_the_next_language() {
+        let codes = ["de_AT.utf8", "de_DE.utf8", "en_US.utf8", "fr_FR.utf8"];
+        assert_eq!(
+            fallbacks(&codes.map(str::to_owned)),
+            "de_AT:de:de_DE:en_US:en"
+        );
+    }
+}

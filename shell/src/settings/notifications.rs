@@ -425,13 +425,17 @@ impl State {
             let usual = banners::time_place(setting.usual());
             let set = move |place| Message::Time(kind, place).into();
             let value = banners::time_name(place);
-            kit.amount(name, value, [place, NO_LIMIT, usual], set)
+            kit.amount(name, value, [place, NO_LIMIT], Some(usual), set)
         });
         let count = |name, value: u32, usual: u32, set: fn(u32) -> Message| {
-            let places = [value.saturating_sub(1), MANY - 1, usual - 1];
-            kit.amount(name, value.to_string(), places, move |place| {
-                set(place + 1).into()
-            })
+            let places = [value.saturating_sub(1), MANY - 1];
+            kit.amount(
+                name,
+                value.to_string(),
+                places,
+                Some(usual - 1),
+                move |place| set(place + 1).into(),
+            )
         };
         let counts = vec![
             count(

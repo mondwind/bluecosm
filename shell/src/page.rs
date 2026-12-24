@@ -453,7 +453,10 @@ impl Colors {
         self.bar(content).into()
     }
 
-    fn bar<'a, M: 'a>(self, content: impl Into<Element<'a, M>>) -> scrollable::Scrollable<'a, M> {
+    pub(crate) fn bar<'a, M: 'a>(
+        self,
+        content: impl Into<Element<'a, M>>,
+    ) -> scrollable::Scrollable<'a, M> {
         let bar = scrollable::Scrollbar::new()
             .width(5)
             .scroller_width(5)
@@ -588,7 +591,11 @@ impl Colors {
     }
 
     /// A row that only tells something
-    pub fn told<'a, M: 'a>(self, name: &'a str, value: &'a str) -> Element<'a, M> {
+    pub fn told<'a, M: 'a>(
+        self,
+        name: &'a str,
+        value: impl text::IntoFragment<'a>,
+    ) -> Element<'a, M> {
         let content = row![
             container(self.words(name, TEXT, self.text)).width(Length::Fill),
             self.words(value, MEDIUM, self.quiet)
