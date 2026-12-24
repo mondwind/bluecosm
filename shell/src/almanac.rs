@@ -191,7 +191,7 @@ impl Colors {
     }
 
     /// A picture that stays above the settings, and needs no words
-    fn above<'a, M: 'a>(
+    pub(crate) fn above<'a, M: 'a>(
         self,
         (picture, height): (impl Into<Element<'a, M>>, f32),
         width: f32,
@@ -345,10 +345,9 @@ impl Colors {
         container(day).center_x(34).into()
     }
 
-    /// A few short choices behind a name, all of which show
-    pub fn segments<'a, M: Clone + 'a, const N: usize>(
+    /// A few short choices that stand together
+    pub(crate) fn short_choices<'a, M: Clone + 'a, const N: usize>(
         self,
-        name: &'a str,
         choices: [(&'a str, bool, M); N],
     ) -> Element<'a, M> {
         let choices = choices.map(|(name, on, message)| {
@@ -369,13 +368,23 @@ impl Colors {
                 })
                 .into()
         });
-        let choices = container(row(choices).spacing(2))
+        container(row(choices).spacing(2))
             .padding(2)
             .style(move |_: &Theme| {
                 container::Style::default()
                     .background(self.off)
                     .border(border::rounded(self.round.min(15.0)))
-            });
+            })
+            .into()
+    }
+
+    /// A few short choices behind a name, all of which show
+    pub fn segments<'a, M: Clone + 'a, const N: usize>(
+        self,
+        name: &'a str,
+        choices: [(&'a str, bool, M); N],
+    ) -> Element<'a, M> {
+        let choices = self.short_choices(choices);
         let name = self.words(name, TEXT, self.text);
         let content: Element<'a, M> = if self.is_narrow {
             column![name, choices].spacing(6).into()

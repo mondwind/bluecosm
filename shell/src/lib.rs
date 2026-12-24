@@ -1,9 +1,11 @@
 //! What Bluecosm's own screens share: their look, and the services that COSMIC and Linux run.
 
+pub mod accounts;
 pub mod almanac;
 pub mod applets;
 pub mod apps;
 pub mod attempt;
+pub mod auto_login;
 pub mod banners;
 pub mod bluetooth;
 pub mod charge;
@@ -36,6 +38,7 @@ pub mod page;
 pub mod panel;
 pub mod paper;
 pub mod pen;
+pub mod people;
 pub mod pictures;
 pub mod place;
 pub mod pointing;

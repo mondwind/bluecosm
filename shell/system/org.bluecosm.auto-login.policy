@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Says what the password is for. It goes to /usr/share/polkit-1/actions, and bluecosm-auto-login to /usr/libexec. -->
+<policyconfig>
+  <action id="org.bluecosm.auto-login">
+    <description>Change who logs in automatically</description>
+    <message>Authentication is needed to change who gets in without a password</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/bluecosm-auto-login</annotate>
+  </action>
+</policyconfig>

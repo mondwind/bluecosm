@@ -22,6 +22,10 @@ path = "src/bar/main.rs"
 name = "bluecosm-saver"
 path = "src/saver/main.rs"
 
+[[bin]]
+name = "bluecosm-auto-login"
+path = "src/auto_login/main.rs"
+
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 futures = "0.3"
@@ -32,6 +36,7 @@ iced_wayland_subscriber = "0.21"
 jxl-image-rs-integration = "0.8"
 qrcode = { version = "0.14", default-features = false }
 raw-window-handle = "0.6"
+resvg = "0.45"
 ron = "0.12"
 notify = { version = "8", default-features = false }
 serde = { version = "1", features = ["derive"] }

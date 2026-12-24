@@ -305,6 +305,7 @@ dependencies = [
  "notify",
  "qrcode",
  "raw-window-handle",
+ "resvg",
  "ron",
  "serde",
  "serde_json",

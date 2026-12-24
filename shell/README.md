@@ -80,6 +80,10 @@ One window with every page in a quiet sidebar. So far it has these pages:
   asks the system's location service, GeoClue. It needs `system/geoclue.conf`, and `system/time-zone.rules`
   to do that without a password. `bluecosm-saver` looks again every half hour. COSMIC 1.12 doesn't tell apps
   which language comes second, so this page writes the order to `~/.i18n`, which Fedora reads at login.
+- Users: names, pictures and passwords, who is an administrator, who logs in without a password, and adding
+  and removing people. It needs AccountsService. Logging in automatically is a setting of the login screen,
+  `/etc/greetd/cosmic-greeter.toml`, which `bluecosm-auto-login` writes. That program belongs in
+  `/usr/libexec`, and `system/org.bluecosm.auto-login.policy` in `/usr/share/polkit-1/actions`.
 - Accessibility: pointer size, shake to find, mono audio, magnifier options and the on-screen keyboard
 
 While something connects, a dashed line fills along its row. If it doesn't connect, the row offers to
@@ -99,7 +103,7 @@ of a connection open `nm-connection-editor`, which is in the image.
 
 Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network`, `appearance`, `wallpaper`,
 `sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`, `notifications`,
-`apps`, `time`, `language` or `accessibility` for a page. Quick settings opens it too, if both programs
+`apps`, `time`, `language`, `users` or `accessibility` for a page. Quick settings opens it too, if both programs
 are in the same folder or on the `PATH`.
 
 ## Code
@@ -147,7 +151,9 @@ All programs share these files:
 - `src/region.rs`: languages, and how a region writes dates and numbers
 - `src/place.rs`: the time zone where the computer is
 - `src/almanac.rs`: the controls of the Time & language page
-- `src/short.rs`: words that end in "…" if there isn't enough room
+- `src/accounts.rs`: the people who use this computer, through AccountsService
+- `src/auto_login.rs`: who logs in without a password
+- `src/people.rs`: the controls of the Users page
 - `src/manager.rs`: NetworkManager, and how it tells whether a connection works
 - `src/wifi.rs`: Wi-Fi
 - `src/network.rs`: cable and VPN
