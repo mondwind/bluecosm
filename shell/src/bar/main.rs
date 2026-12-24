@@ -20,7 +20,7 @@ use std::{
 use bluecosm_shell::{
     apps::Picture,
     clock,
-    config::DARK_MODE,
+    config::{DARK_MODE, SCREEN_KEYBOARD_ALWAYS},
     desk::{self, Asking, Desk, Wish},
     islands::{self, Islands, Setting},
     keyboard::{self, Layout, Source, Typing},
@@ -120,6 +120,8 @@ struct Bar {
     quiet: Quiet,
     load: Load,
     awake: Option<status::Awake>,
+    /// Whether COSMIC's on-screen keyboard is to show
+    has_keyboard: bool,
     tray: tray::Tray,
     notes: inbox::Notes,
     copied: clips::Copied,
@@ -159,6 +161,7 @@ enum Message {
     Quiet(Option<quiet::Length>),
     PowerMode(power::Mode),
     Awake,
+    ScreenKeyboard,
     Tray(tray::Message),
     Inbox(inbox::Message),
     Clips(clips::Message),
@@ -243,6 +246,7 @@ impl Bar {
             quiet: Quiet::default(),
             load: Load::default(),
             awake: None,
+            has_keyboard: SCREEN_KEYBOARD_ALWAYS.read(),
             tray: tray::Tray::default(),
             notes: inbox::Notes::default(),
             copied: clips::Copied::default(),
@@ -441,6 +445,15 @@ impl Bar {
                     }
                 }
             }
+            Message::ScreenKeyboard => {
+                let shows = !self.has_keyboard;
+                if let Err(why) = status::show_keyboard(shows) {
+                    return Task::done(text_of(Err(why)));
+                }
+                self.has_keyboard = shows;
+                // An open menu would take the keys
+                self.close();
+            }
             Message::Tray(message) => return self.update_tray(message),
             Message::Inbox(message) => return self.update_inbox(message),
             Message::Clips(message) => self.update_clips(message),
@@ -514,6 +527,8 @@ impl Bar {
                 Err(why) => eprintln!("Do Not Disturb can't be read: {why}"),
             }
         }
+        // It has a button of its own to hide it
+        self.has_keyboard = SCREEN_KEYBOARD_ALWAYS.read();
         if self.panel.place_of(Applet::SystemLoad).is_some() {
             self.load.measure();
         }

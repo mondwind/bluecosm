@@ -1,6 +1,9 @@
-//! Small things that the panel looks after itself: how busy the computer is, and keeping it awake.
+//! Small things that the panel looks after itself: how busy the computer is, keeping it awake, and the
+//! on-screen keyboard.
 
-use std::fs;
+use std::{fs, io};
+
+use bluecosm_shell::config::SCREEN_KEYBOARD_ALWAYS;
 
 /// How busy the computer is, in parts of what it can do
 #[derive(Debug, Clone, Default)]
@@ -93,6 +96,18 @@ async fn hold(stopped: tokio::sync::oneshot::Receiver<()>) -> zbus::Result<()> {
     // The other end closes when it is turned off
     let _ = stopped.await;
     saver.call("UnInhibit", &(cookie,)).await
+}
+
+/// Shows or hides COSMIC's on-screen keyboard. It may not run yet, and once it does it follows the
+/// setting.
+pub fn show_keyboard(shows: bool) -> io::Result<()> {
+    if shows {
+        // If one runs already, that shows up instead
+        tokio::process::Command::new("cosmic-osk")
+            .arg("show")
+            .spawn()?;
+    }
+    SCREEN_KEYBOARD_ALWAYS.write(shows)
 }
 
 #[cfg(test)]

@@ -247,12 +247,16 @@ impl Bar {
             }
             Applet::StatusArea => self.status_area(window, host, is_open),
             Applet::Clipboard => plain(vec![Sign::Icon(applet.icon())]),
-            // This waits for a part that Bluecosm doesn't have yet
             Applet::ScreenKeyboard => {
-                if !self.arranges {
-                    return None;
-                }
-                plain(vec![Sign::Icon(applet.icon())])
+                let is_on = self.has_keyboard;
+                let press = if self.arranges {
+                    press
+                } else {
+                    Message::ScreenKeyboard
+                };
+                let signs = vec![Sign::Icon(applet.icon())];
+                let signs = self.kit.signs(signs, self.kit.accent_ink(is_on));
+                Some(self.kit.applet(signs, is_on, press))
             }
         }
     }
