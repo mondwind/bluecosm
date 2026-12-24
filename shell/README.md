@@ -3,44 +3,145 @@
 Bluecosm's own desktop interface, in Rust on standard [iced](https://iced.rs). It replaces what you
 see of COSMIC, and keeps COSMIC's window manager and background services underneath.
 
-It is a prototype, and the system image doesn't include it yet.
+It is a prototype with two parts so far, and the system image doesn't include it yet.
+
+## Quick settings
+
+One menu in the top right corner. The top row has the menu symbol, settings, lock and power off.
+Below are a grid of settings (Wi-Fi, Bluetooth, keyboard light, microphone, quiet and dark mode) and
+lines for volume, screen brightness and power mode. A setting that is on has a soft tint. The
+Wi-Fi setting shows the name of the network you are connected to. A VPN that is on has a row under the
+grid, with a button that disconnects it.
+
+Click a setting to switch it. Click its arrow, or right-click it, for its choices, which slide in
+under its row. The last choice opens the settings page for it.
+
+The menu symbol opens a short list: add or remove settings, and take a screenshot. While you add or
+remove, the symbol is a tick, and clicking it finishes. Airplane mode and screenshot start outside
+the grid. Parts your computer doesn't have are left out.
+
+Run `bluecosm-quick-settings` to open it. Run it again, press Escape or click elsewhere to close it.
+To open it with a key, add a custom shortcut for that command on the Keyboard page of the settings.
 
 ## Settings
 
-One window with every page in a quiet sidebar. So far it has one page of its own:
+One window with every page in a quiet sidebar. So far it has these pages:
 
+- Wi-Fi: join, disconnect, forget, and share a network with a QR code
+- Bluetooth: pair, connect, rename and forget devices. Others can see the computer only while this
+  page is open.
+- Network: cable and VPN connections. "Add VPN" takes an OpenVPN or WireGuard file, through `nmcli`.
+  OpenVPN also needs `NetworkManager-openvpn`.
+- Appearance: light and dark mode, themes, density, frosted glass and window gaps. "Customize" changes
+  a theme's colours, corners, fonts and icons. A change shows at once and can be undone for a moment.
+- Wallpaper: pictures, colours and slideshows, for all displays or one by one, and a second picture for
+  dark mode. Small copies of the pictures are kept in `~/.cache/bluecosm/wallpapers`.
+- Sound: volumes, devices and balance, the volume of each app, and the profiles of sound cards. The level
+  of the microphone and the sound that tests a side need `pw-cat`, from `pipewire-utils`. Nothing listens
+  to the microphone unless this page is open and in use.
+- Power & battery: the charge and its last twelve hours, battery health, other devices with a battery, power
+  modes, when the screen turns off and the computer sleeps, and the light of a Thelio's power button. The page
+  needs UPower, and power-profiles-daemon or system76-power for the modes. `bluecosm-saver` saves power by itself
+  once the battery is low, if that is turned on. It has to run as long as the session does. Without it, that only
+  works while the page is open.
+- Keyboard: input sources, keys with another job, shortcuts, and how held keys repeat. While you type a
+  shortcut, it doesn't do anything. The list of layouts comes from `xkeyboard-config`.
+- Mouse, touchpad & tablet: speed, buttons, scrolling and taps, each with a drawing of what it does, and
+  the screen a drawing tablet uses. The shape of a tablet comes from `libwacom`'s files.
+- Notifications: Do Not Disturb, for a while, during quiet hours or while the screen is shared, and how long
+  and how many banners show. `bluecosm-saver` turns it on and off, and counts what arrives meanwhile. It uses
+  `pw-dump` from `pipewire-utils` to know whether the screen is shared. COSMIC always shows banners next to the
+  panel's bell, whatever its setting for that says, so there is no such setting here.
+- Apps: which app opens what, by file type too, what starts when you log in, and for Flatpaks what they may use
+  and removing them, through `flatpak`. X11 apps have their own page. Flatpak has one permission for sound and
+  the microphone, so they share a switch. COSMIC 1.12 can't tell which X11 apps may type for you, so that
+  part isn't here yet.
+- Time & language: the clock, the time zone and the time in other places, and the languages and the region
+  that apps use. The language names come from `iso-codes`. The time zone can follow the computer, which
+  asks the system's location service, GeoClue. It needs `system/geoclue.conf`, and `system/time-zone.rules`
+  to do that without a password. `bluecosm-saver` looks again every half hour. COSMIC 1.12 doesn't tell apps
+  which language comes second, so this page writes the order to `~/.i18n`, which Fedora reads at login.
 - Accessibility: pointer size, shake to find, mono audio, magnifier options and the on-screen keyboard
 
-The other pages open COSMIC Settings until they are here.
+While something connects, a dashed line fills along its row. If it doesn't connect, the row offers to
+try again, and its arrow says why.
 
-The window takes its colours from COSMIC's theme. A theme that keeps COSMIC's own colours gets
+Both programs take their colours from COSMIC's themes. A theme that keeps COSMIC's own colours gets
 Bluecosm's instead.
+
+A password for a VPN is asked for each time, unless it is saved with the VPN, and isn't kept.
 
 A page grows with the window, and has two columns once there is room. The window can be as small as 400 by
 300. The sidebar folds to its icons with the menu symbol, and on its own in a small window. There it opens
 over the page.
 
-Run `bluecosm-settings` to open it.
+The other pages open COSMIC Settings until they are here. "Add network", "Add profile" and the "Settings"
+of a connection open `nm-connection-editor`, which is in the image.
+
+Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network`, `appearance`, `wallpaper`,
+`sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`, `notifications`,
+`apps`, `time`, `language` or `accessibility` for a page. Quick settings opens it too, if both programs
+are in the same folder or on the `PATH`.
 
 ## Code
 
-- `src/settings/`: the settings window, with a file for each page
+Both programs share these files:
 
-What other parts of the interface will share:
-
-- `src/kit.rs`: the design kit. Every colour and size is here.
+- `src/kit.rs`: the design kit. Every colour and size is here, and the controls of the menu.
 - `src/page.rs`: the controls of settings pages
 - `src/columns.rs`: puts the groups of a page in one column or two
+- `src/gallery.rs`: the controls for choosing how something looks, such as pictures and colours
+- `src/drawing.rs`: small pictures made of rounded shapes
 - `src/switch.rs`: the switch
-- `src/dots.rs`: the dotted line, which marks what can be chosen
-- `src/symbol.rs`: the menu symbol
-- `src/motion.rs`: movements
+- `src/dots.rs`: the dotted line for what you can set, and the dashed one for what you can only read
+- `src/symbol.rs`: the menu symbol, and how it changes into a tick
+- `src/motion.rs`: movements, and lists that slide open
+- `src/spread.rs`: the circle in which a window turns from light to dark
 - `src/frost.rs`: asks the compositor to blur what is behind a window
-- `src/reveal.rs`: scrolls a page
+- `src/reveal.rs`: scrolls to what opens on a page
 - `src/short.rs`: words that end in "…" if there isn't enough room
 - `src/single.rs`: keeps one copy of a program open
 - `src/config.rs`: COSMIC's settings files
-- `src/themes.rs`: COSMIC's theme, and `src/look.rs` for the colours that follow from it
+- `src/themes.rs`: COSMIC's themes, and `src/look.rs` for the colours that follow from one
+- `src/day.rs`: when the sun rises and sets
+- `src/files.rs`: the system's window for choosing a file
+- `src/sound.rs`: COSMIC's sound service
+- `src/power.rs`: batteries and power modes, and saving power by itself
+- `src/charge.rs`: the controls of the Power & battery page
+- `src/keyboard.rs`, `src/shortcuts.rs`: what keys type, and what they do
+- `src/seat.rs`: the layout in use, and shortcuts that wait while you type them
+- `src/keys.rs`: the controls of the Keyboard page
+- `src/pointing.rs`: mice, touchpads and tablets, and COSMIC's settings for them
+- `src/hands.rs`: the drawings of the mouse, touchpad and tablet page
+- `src/paper.rs`, `src/pen.rs`: the place to try a pen, and how hard it presses
+- `src/quiet.rs`: Do Not Disturb, and what turns it on and off
+- `src/banners.rs`: COSMIC's settings for banners, and a real one to try them
+- `src/notices.rs`: the controls of the Notifications page
+- `src/mixer.rs`: the controls of the Sound page
+- `src/listen.rs`: how loud a microphone hears, and the sound that tests an output, through `pw-cat`
+- `src/apps.rs`: the apps that are installed, their icons, and those that start when you log in
+- `src/defaults.rs`: which app opens what, in `mimeapps.list`
+- `src/flatpak.rs`: what Flatpaks may use, and removing them
+- `src/x11.rs`: COSMIC's settings for X11 apps
+- `src/shelf.rs`: the controls of the Apps page
+- `src/clock.rs`: the clock and its time zone, and COSMIC's settings for how the panel shows them
+- `src/region.rs`: languages, and how a region writes dates and numbers
+- `src/place.rs`: the time zone where the computer is
+- `src/almanac.rs`: the controls of the Time & language page
+- `src/short.rs`: words that end in "…" if there isn't enough room
+- `src/manager.rs`: NetworkManager, and how it tells whether a connection works
+- `src/wifi.rs`: Wi-Fi
+- `src/network.rs`: cable and VPN
+- `src/attempt.rs`: how far connecting is, and why it failed
+- `src/bluetooth.rs`: Bluetooth through BlueZ, and its questions when a device pairs
+- `src/system.rs`: UPower and COSMIC's settings service, over D-Bus
+
+And each has its own:
+
+- `src/quick_settings/`: the menu, and `layout.rs` for which settings are in the grid, saved in
+  `~/.config/bluecosm`
+- `src/settings/`: the settings window, with a file for each page
+
 - `icons/`: from [Lucide](https://lucide.dev), under the licence in that folder
 
 Build it on Fedora with `cargo build --release`. It needs `cargo`, `gcc`, `pkgconf-pkg-config`,

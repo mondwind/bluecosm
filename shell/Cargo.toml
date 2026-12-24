@@ -7,19 +7,67 @@ description = "Bluecosm's own desktop interface, starting with its settings"
 repository = "https://github.com/mondwind/bluecosm"
 
 [[bin]]
+name = "bluecosm-quick-settings"
+path = "src/quick_settings/main.rs"
+
+[[bin]]
 name = "bluecosm-settings"
 path = "src/settings/main.rs"
 
+[[bin]]
+name = "bluecosm-saver"
+path = "src/saver/main.rs"
+
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 futures = "0.3"
-iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "svg", "wayland", "advanced"] }
+iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "svg", "image-without-codecs", "wayland", "advanced"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+iced_exwlshell = { version = "0.21", default-features = false, features = ["macros"] }
+jxl-image-rs-integration = "0.8"
+qrcode = { version = "0.14", default-features = false }
 raw-window-handle = "0.6"
 ron = "0.12"
+notify = { version = "8", default-features = false }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sunrise = "2.1"
 tokio = { version = "1", features = ["net", "process", "sync", "time", "macros", "rt"] }
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+xkb-data = "0.2.2"
+xkbcommon = "0.9"
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
+freedesktop-icons = "0.4"
+freedesktop-desktop-entry = { version = "0.8", default-features = false }
+icu_datetime = "2"
+icu_decimal = "2"
+icu_calendar = "2"
+icu_locale_core = "2"
+jiff = "1"
+tzf-rs = { version = "2", default-features = false, features = ["bundled"] }
+
+# COSMIC's sound service. It holds no interface code.
+[dependencies.cosmic-settings-audio-client]
+git = "https://github.com/pop-os/cosmic-settings-daemon"
+tag = "epoch-1.12.0"
+features = ["codec"]
+
+# COSMIC's keyboard shortcuts: what they can do, and how it stores them.
+[dependencies.cosmic-settings-config]
+git = "https://github.com/pop-os/cosmic-settings-daemon"
+tag = "epoch-1.12.0"
+
+[dependencies.cosmic-protocols]
+git = "https://github.com/pop-os/cosmic-protocols"
+default-features = false
+features = ["client"]
+
+# COSMIC's themes: how it stores them, and how it works out all colours from a few.
+[dependencies.cosmic-theme-bundle-config]
+git = "https://github.com/pop-os/cosmic-settings"
+tag = "epoch-1.12.0"
 
 [dependencies.cosmic-theme]
 git = "https://github.com/pop-os/libcosmic"
@@ -28,6 +76,9 @@ default-features = false
 [dependencies.cosmic-config]
 git = "https://github.com/pop-os/libcosmic"
 default-features = false
+
+[dependencies.cosmic-bg-config]
+git = "https://github.com/pop-os/cosmic-bg"
 
 [profile.release]
 lto = "thin"

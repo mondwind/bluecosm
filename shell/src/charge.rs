@@ -1,0 +1,1172 @@
+//! The parts of the Power & battery page: charge now and before, how well a battery holds up, power
+//! modes, and the line for when nobody uses the computer.
+
+use std::time::{Duration, Instant};
+
+use iced::{
+    Alignment, Color, Element, Event, Font, Length, Rectangle, Renderer, Shadow, Size, Theme,
+    Vector,
+    advanced::{
+        Clipboard, Layout, Shell, Widget, layout, mouse,
+        renderer::{Quad, Renderer as _, Style},
+        svg::{self, Renderer as _, Svg},
+        widget::{Tree, tree},
+    },
+    border, color, font,
+    keyboard::{self, key::Named},
+    touch,
+    widget::{button, column, container, row, space, text},
+    window,
+};
+
+use crate::{
+    attempt::Line,
+    dots::Progress,
+    kit::{CHECK, Colors, Icon},
+    motion::{Motion, mix},
+    page::{EDGE, MEDIUM, SMALL, START, TEXT},
+    power::{Battery, Flow, Gadget, Health, MINUTE, Mode, SLOTS, Slot},
+};
+
+const GOOD: Color = color!(0x48a873);
+pub(crate) const LOW: Color = color!(0xe09040);
+const EMPTY: Color = color!(0xe0645c);
+/// Between two parts of the line for the charge, or of its past
+const GAP: f32 = 3.0;
+
+/// A power mode, as the page shows it
+pub struct ModeRow<'a, M> {
+    pub mode: Mode,
+    pub on: bool,
+    /// Why it is on, if there is a reason
+    pub why: Option<&'a str>,
+    /// How long the battery lasts in it, if that is known
+    pub left: Option<Duration>,
+    pub press: M,
+}
+
+/// The times until the screen turns off and until the computer sleeps, in milliseconds. None is
+/// never.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Away {
+    pub screen: Option<u32>,
+    pub sleep: Option<u32>,
+}
+
+/// In minutes, as COSMIC offers them. None is never.
+pub const SCREEN_TIMES: [Option<u32>; 6] = [Some(2), Some(5), Some(10), Some(15), Some(30), None];
+pub const SLEEP_TIMES: [Option<u32>; 11] = [
+    Some(15),
+    Some(20),
+    Some(25),
+    Some(30),
+    Some(45),
+    Some(60),
+    Some(80),
+    Some(90),
+    Some(100),
+    Some(120),
+    None,
+];
+/// Every time on the line for when nobody uses the computer. They are all as far apart.
+const STOPS: [Option<u32>; 14] = [
+    Some(2),
+    Some(5),
+    Some(10),
+    Some(15),
+    Some(20),
+    Some(25),
+    Some(30),
+    Some(45),
+    Some(60),
+    Some(80),
+    Some(90),
+    Some(100),
+    Some(120),
+    None,
+];
+
+impl Away {
+    /// Whether the computer sleeps before the screen would turn off
+    fn sleeps_first(self) -> bool {
+        matches!((self.screen, self.sleep), (Some(screen), Some(sleep)) if sleep <= screen)
+    }
+
+    /// What happens, after words for when it does
+    pub fn words(self, when: &str) -> String {
+        let what = match (self.screen, self.sleep) {
+            (None, None) => "the screen and the computer stay on.".to_owned(),
+            (None, Some(sleep)) => format!(
+                "the computer sleeps after {}, with the screen on until then.",
+                time_name(Some(sleep))
+            ),
+            (Some(_), Some(sleep)) if self.sleeps_first() => format!(
+                "the computer sleeps after {}, before the screen would turn off.",
+                time_name(Some(sleep))
+            ),
+            (Some(screen), None) => format!(
+                "the screen turns off after {} and the computer stays on.",
+                time_name(Some(screen))
+            ),
+            (Some(screen), Some(sleep)) => format!(
+                "the screen turns off after {} and the computer sleeps after {}.",
+                time_name(Some(screen)),
+                time_name(Some(sleep))
+            ),
+        };
+        format!("{when} you step away: {what}")
+    }
+}
+
+/// The name of a time in milliseconds. None is never.
+pub fn time_name(time: Option<u32>) -> String {
+    let Some(time) = time else {
+        return "Never".to_owned();
+    };
+    let minutes = (time + MINUTE / 2) / MINUTE;
+    if minutes > 0 && minutes.is_multiple_of(60) {
+        some((minutes / 60).into(), "hour")
+    } else {
+        some(minutes.into(), "minute")
+    }
+}
+
+fn some(count: u64, what: &str) -> String {
+    let more = if count == 1 { "" } else { "s" };
+    format!("{count} {what}{more}")
+}
+
+/// How long something still takes. From a day on, hours don't matter.
+fn span(time: Duration) -> String {
+    let minutes = (time.as_secs() + 30) / 60;
+    let (hours, rest) = (minutes / 60, minutes % 60);
+    match (hours, rest) {
+        (24.., _) => some((hours + 12) / 24, "day"),
+        (0, _) => some(minutes, "minute"),
+        (_, 0) => some(hours, "hour"),
+        _ => format!("{} and {}", some(hours, "hour"), some(rest, "minute")),
+    }
+}
+
+/// About how long something takes, in steps of ten minutes
+fn about(time: Duration) -> String {
+    let tens = (time.as_secs() + 300) / 600;
+    match (tens / 6, tens % 6 * 10) {
+        (0, 0) => "about 5 min".to_owned(),
+        (0, minutes) => format!("about {minutes} min"),
+        (hours, 0) => format!("about {hours} h"),
+        (hours, minutes) => format!("about {hours} h {minutes} min"),
+    }
+}
+
+/// When a slot of the past was
+fn ago(index: usize) -> String {
+    match SLOTS - 1 - index {
+        0 => "Now".to_owned(),
+        1 => "30 minutes ago".to_owned(),
+        2 => "1 hour ago".to_owned(),
+        halves if halves % 2 == 0 => format!("{} hours ago", halves / 2),
+        halves => format!("{}½ hours ago", halves / 2),
+    }
+}
+
+impl Colors {
+    fn charge(self, percent: f64, plugged_in: bool) -> Color {
+        if plugged_in {
+            GOOD
+        } else if percent <= 10.0 {
+            EMPTY
+        } else if percent <= crate::power::LOW {
+            LOW
+        } else {
+            self.accent
+        }
+    }
+
+    fn bold(self) -> Font {
+        Font {
+            weight: font::Weight::Semibold,
+            ..self.font
+        }
+    }
+
+    /// Words that take more lines in a narrow window
+    fn several<'a, M: 'a>(
+        self,
+        words: impl text::IntoFragment<'a>,
+        size: f32,
+        tint: Color,
+    ) -> Element<'a, M> {
+        text(words).size(size).font(self.font).color(tint).into()
+    }
+
+    /// Behind the part of a line that isn't filled
+    fn unfilled(self) -> Color {
+        self.dots.scale_alpha(0.35)
+    }
+
+    /// The charge of the computer
+    pub fn battery<'a, M: 'a>(self, battery: &Battery) -> Element<'a, M> {
+        let words = match (battery.flow, battery.left) {
+            (Flow::Full, _) => "Fully charged".to_owned(),
+            (Flow::Waiting, _) => "Not charging".to_owned(),
+            (Flow::Charging, Some(left)) => format!("{} until full", span(left)),
+            (Flow::Discharging, Some(left)) => format!("{} until empty", span(left)),
+            (Flow::Charging | Flow::Discharging, None) => String::new(),
+        };
+        let color = self.charge(battery.percent, battery.is_plugged_in());
+        let plug = battery
+            .is_plugged_in()
+            .then(|| self.sized(Icon::Plug, color, 13.0));
+        let source = match battery.flow {
+            Flow::Discharging => "On battery",
+            Flow::Charging => "Charging",
+            Flow::Full | Flow::Waiting => "Plugged in",
+        };
+        let percent = text(format!("{:.0}%", battery.percent))
+            .size(30)
+            .line_height(1.2)
+            .font(self.bold())
+            .color(self.text);
+        let source = row![]
+            .push(plug)
+            .push(self.words(source, MEDIUM, self.quiet))
+            .spacing(5)
+            .align_y(Alignment::Center);
+        // The smaller words stand on the same line as the number
+        let words = container(self.several(words, TEXT, self.text))
+            .padding(iced::padding::top(9))
+            .width(Length::Fill);
+        let top = row![percent, words, source]
+            .spacing(12)
+            .align_y(Alignment::Center);
+        let line = Cells {
+            filled: battery.percent as f32 / 100.0,
+            full: color,
+            empty: self.unfilled(),
+            waves: battery.flow == Flow::Charging,
+        };
+        container(column![top, line].spacing(10))
+            .padding(iced::padding::top(2).right(EDGE).bottom(8).left(START))
+            .into()
+    }
+
+    /// The charge over the last twelve hours, right under the line for the charge now. `pointed` is
+    /// the time that the pointer is on.
+    pub fn past<'a, M: Clone + 'a>(
+        self,
+        past: [Slot; SLOTS],
+        pointed: Option<usize>,
+        on_point: impl Fn(Option<usize>) -> M + 'a,
+    ) -> Element<'a, M> {
+        let bars = past.map(|slot| {
+            let (percent, charged) = slot?;
+            Some((percent as f32 / 100.0, self.charge(percent, charged)))
+        });
+        let (words, tint) = match pointed.and_then(|index| Some((index, past.get(index)?))) {
+            Some((index, Some((percent, _)))) => {
+                (format!("{}: {percent:.0}%", ago(index)), self.text)
+            }
+            Some((index, None)) => (format!("{}: not known", ago(index)), self.text),
+            None => ("Green while charging".to_owned(), self.quiet),
+        };
+        let first = if self.is_narrow {
+            "12 h ago"
+        } else {
+            "12 hours ago"
+        };
+        let words = row![
+            container(self.words(first, 11.5, self.quiet)).width(Length::Fill),
+            self.words(words, 11.5, tint),
+            container(self.words("Now", 11.5, self.quiet)).align_right(Length::Fill),
+        ];
+        let bars = Bars {
+            bars,
+            unknown: self.unfilled(),
+            pointed,
+            on_point: Box::new(on_point),
+        };
+        container(column![bars, words].spacing(6))
+            .padding(iced::padding::top(6).right(EDGE).bottom(8).left(START))
+            .into()
+    }
+
+    /// How much the battery still holds of what it held when it was new
+    pub fn health<'a, M: 'a>(self, health: Health) -> Element<'a, M> {
+        let (status, advice, color) = match health.percent {
+            80.0.. => ("Good", "Working as expected", GOOD),
+            60.0.. => ("Worn", "Runs shorter than when new", LOW),
+            _ => ("Replace soon", "Holds little charge", EMPTY),
+        };
+        let dot = container(space().width(8).height(8)).style(move |_: &Theme| {
+            container::Style::default()
+                .background(color)
+                .border(border::rounded(4))
+        });
+        let percent = text(format!("{:.0}%", health.percent))
+            .size(TEXT)
+            .font(self.bold())
+            .color(self.text);
+        let top = row![
+            dot,
+            self.words(status, TEXT, self.text),
+            container(self.words(advice, MEDIUM, self.quiet)).width(Length::Fill),
+        ]
+        .push((!self.is_narrow).then(|| self.words("Capacity", MEDIUM, self.quiet)))
+        .push(percent)
+        .spacing(8)
+        .align_y(Alignment::Center);
+        let line = Cells {
+            filled: health.percent as f32 / 100.0,
+            full: color,
+            empty: self.unfilled(),
+            waves: false,
+        };
+        let holds = format!(
+            "Holds {:.1} Wh, {:.1} Wh when new",
+            health.holds, health.held
+        );
+        let cycles = health.cycles.map(|cycles| {
+            let count = u64::try_from(cycles).unwrap_or(0);
+            self.words(some(count, "charge cycle"), SMALL, self.quiet)
+        });
+        let holds = container(self.words(holds, SMALL, self.quiet)).width(Length::Fill);
+        let more: Element<'a, M> = if self.is_narrow {
+            column![holds].push(cycles).spacing(4).into()
+        } else {
+            row![holds].push(cycles).spacing(12).into()
+        };
+        container(column![top, line, more].spacing(8))
+            .padding(iced::padding::top(2).right(EDGE).bottom(8).left(START))
+            .into()
+    }
+
+    /// Something else with a battery
+    pub fn gadget<'a, M: 'a>(self, gadget: &Gadget) -> Element<'a, M> {
+        let left = gadget.left.map(|left| {
+            let end = if gadget.flow == Flow::Charging {
+                "full"
+            } else {
+                "empty"
+            };
+            self.words(format!("{} until {end}", span(left)), MEDIUM, self.quiet)
+        });
+        let plugged_in = matches!(gadget.flow, Flow::Charging | Flow::Full);
+        let line = Progress {
+            line: Line {
+                filled: gadget.percent as f32 / 100.0,
+                shown: 1.0,
+                failed: false,
+            },
+            full: self.charge(gadget.percent, plugged_in),
+            empty: self.unfilled(),
+            high: None,
+        };
+        let name = self.words(self.fit(&gadget.name, TEXT, 190.0), TEXT, self.text);
+        let content = row![
+            container(self.sized(gadget.icon, self.quiet, 17.0)).center_x(CHECK),
+            container(name).width(Length::Fill),
+        ]
+        .push(left)
+        .push((!self.is_narrow).then(|| container(line).width(96)))
+        .push(
+            container(self.words(format!("{:.0}%", gadget.percent), MEDIUM, self.text))
+                .align_right(40),
+        )
+        .spacing(10)
+        .align_y(Alignment::Center);
+        container(content).center_y(40).padding([0.0, EDGE]).into()
+    }
+
+    pub fn power_mode<'a, M: Clone + 'a>(self, mode: ModeRow<'a, M>) -> Element<'a, M> {
+        let (icon, note) = match mode.mode {
+            Mode::Saver => (Icon::Leaf, "Reduced power usage and silent performance"),
+            Mode::Balanced => (Icon::Scale, "Quiet performance and moderate power usage"),
+            Mode::Performance => (Icon::Zap, "Peak performance and power usage"),
+        };
+        let on = mode.on;
+        let ink = if on { self.accent } else { self.quiet };
+        let (note, left) = match (mode.why, mode.left) {
+            (Some(why), left) => (why.to_owned(), left),
+            (None, Some(left)) if self.is_narrow => (about(left), None),
+            (None, left) => (note.to_owned(), left),
+        };
+        let left = left.map(|left| self.words(about(left), MEDIUM, self.quiet));
+        let check: Element<'a, M> = if on {
+            self.sized(Icon::Check, self.accent, CHECK)
+        } else {
+            space().width(CHECK).into()
+        };
+        let words = column![
+            self.words(mode.mode.name(), TEXT, self.text),
+            self.several(note, SMALL, self.quiet)
+        ]
+        .spacing(2)
+        .width(Length::Fill);
+        let content = row![
+            container(self.sized(icon, ink, 17.0)).center_x(CHECK),
+            words
+        ]
+        .push(left)
+        .push(check)
+        .spacing(10)
+        .align_y(Alignment::Center);
+        button(content)
+            .on_press(mode.press)
+            .padding([6.5, EDGE])
+            .width(Length::Fill)
+            .style(move |_: &Theme, status| button::Style {
+                background: match status {
+                    _ if on => Some(self.tint.into()),
+                    button::Status::Active => None,
+                    _ => Some(self.hover.into()),
+                },
+                border: border::rounded(self.radius),
+                ..button::Style::default()
+            })
+            .into()
+    }
+
+    /// What happens when nobody uses the computer, and a line to drag its times along
+    pub fn away<'a, M: 'a>(
+        self,
+        words: String,
+        away: Away,
+        on_change: impl Fn(Away) -> M + 'a,
+    ) -> Element<'a, M> {
+        // Room for two lines, so that nothing below moves when the words change
+        let words = text(words)
+            .size(MEDIUM)
+            .line_height(iced::Pixels(18.0))
+            .font(self.font)
+            .color(self.quiet)
+            .height(36);
+        let line = container(AwayLine {
+            away,
+            colors: self,
+            on_change: Box::new(on_change),
+        })
+        .padding([0, 12]);
+        container(column![words, line].spacing(6))
+            .padding(iced::padding::top(2).right(EDGE).bottom(8).left(START))
+            .into()
+    }
+
+    /// Short choices next to each other, in as many lines as they need
+    pub fn chips<'a, M: Clone + 'a>(
+        self,
+        chips: impl IntoIterator<Item = (String, bool, M)>,
+    ) -> Element<'a, M> {
+        let chips = chips.into_iter().map(|(name, on, message)| {
+            let (ink, color) = if on {
+                (self.on_accent(), self.accent)
+            } else {
+                (self.text, self.off)
+            };
+            button(container(self.words(name, MEDIUM, ink)).center_y(Length::Fill))
+                .on_press(message)
+                .padding([0, 12])
+                .height(28)
+                .style(move |_: &Theme, status| button::Style {
+                    background: Some(match status {
+                        button::Status::Active => color.into(),
+                        _ => crate::switch::between(color, self.text, 0.08).into(),
+                    }),
+                    border: border::rounded(14.0_f32.min(self.round)),
+                    ..button::Style::default()
+                })
+                .into()
+        });
+        container(row(chips).spacing(4).wrap())
+            .padding(iced::padding::top(4).right(EDGE).bottom(10).left(START))
+            .into()
+    }
+
+    /// Words on the accent colour, which can be light or dark
+    fn on_accent(self) -> Color {
+        if self.accent.relative_luminance() > 0.4 {
+            Color::BLACK
+        } else {
+            Color::WHITE
+        }
+    }
+
+    /// How bright a light is
+    pub fn light<'a, M: 'a>(
+        self,
+        name: &'a str,
+        value: u32,
+        most: u32,
+        on_change: impl Fn(u32) -> M + 'a,
+    ) -> Element<'a, M> {
+        let line =
+            crate::dots::Dots::new(value, most, self.accent, self.dots, self.text, on_change);
+        self.line_row(None, (name, 176.0), row![line.on_page()], 40.0)
+    }
+}
+
+fn block(renderer: &mut Renderer, bounds: Rectangle, radius: f32, color: Color) {
+    let quad = Quad {
+        bounds,
+        border: border::rounded(radius),
+        snap: false,
+        ..Quad::default()
+    };
+    renderer.fill_quad(quad, color);
+}
+
+/// The room for one of the parts of a line. The charge and its past have the same ones.
+fn part(bounds: Rectangle, index: usize) -> Rectangle {
+    let width = (bounds.width + GAP) / SLOTS as f32;
+    Rectangle {
+        x: bounds.x + index as f32 * width,
+        width: width - GAP,
+        ..bounds
+    }
+}
+
+/// A line in as many parts as the past has. A wave runs through it while it charges.
+struct Cells {
+    filled: f32,
+    full: Color,
+    empty: Color,
+    waves: bool,
+}
+
+struct Filling {
+    filled: Motion,
+    start: Instant,
+    now: Instant,
+}
+
+impl Cells {
+    const HEIGHT: f32 = 6.0;
+    /// How long each wave takes, and how much later it gets to the next part, in seconds
+    const WAVE: f32 = 1.6;
+    const LATER: f32 = 0.05;
+
+    /// How much of a part shows at a moment of the wave: it dips, and comes back.
+    fn dip(&self, passed: f32, index: usize) -> f32 {
+        let time = passed - index as f32 * Self::LATER;
+        if !self.waves || time < 0.0 {
+            return 1.0;
+        }
+        let place = (time % Self::WAVE) / Self::WAVE;
+        let deep = 1.0 - ((place - 0.3).abs() / 0.3).min(1.0);
+        let soft = deep * deep * (3.0 - 2.0 * deep);
+        mix(1.0, 0.45, soft)
+    }
+}
+
+impl<M> Widget<M, Theme, Renderer> for Cells {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Filling>()
+    }
+
+    fn state(&self) -> tree::State {
+        let now = Instant::now();
+        tree::State::new(Filling {
+            filled: Motion::new(self.filled, 500),
+            start: now,
+            now,
+        })
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fixed(Self::HEIGHT))
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::atomic(limits, Length::Fill, Self::HEIGHT)
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Renderer,
+        _: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        viewport: &Rectangle,
+    ) {
+        if let Event::Window(window::Event::RedrawRequested(now)) = event {
+            let state = tree.state.downcast_mut::<Filling>();
+            state.now = *now;
+            state.filled.go(self.filled, *now);
+            // A wave that nobody sees would only use up the battery
+            let seen = layout.bounds().intersects(viewport);
+            if state.filled.is_moving(*now) || (self.waves && seen) {
+                shell.request_redraw();
+            }
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        _: &Theme,
+        _: &Style,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+        let state = tree.state.downcast_ref::<Filling>();
+        let passed = state.now.saturating_duration_since(state.start);
+        let filled = state.filled.at(state.now) * SLOTS as f32;
+        for index in 0..SLOTS {
+            let area = part(layout.bounds(), index);
+            block(renderer, area, 1.0, self.empty);
+            let full = (filled - index as f32).clamp(0.0, 1.0);
+            if full > 0.0 {
+                let area = Rectangle {
+                    width: area.width * full,
+                    ..area
+                };
+                let color = self.full.scale_alpha(self.dip(passed.as_secs_f32(), index));
+                block(renderer, area, 1.0, color);
+            }
+        }
+    }
+}
+
+impl<'a, M: 'a> From<Cells> for Element<'a, M> {
+    fn from(cells: Cells) -> Self {
+        Element::new(cells)
+    }
+}
+
+/// The past as bars. The one under the pointer stands out.
+struct Bars<'a, M> {
+    /// How high each is, and its colour. None if nobody knows.
+    bars: [Option<(f32, Color)>; SLOTS],
+    unknown: Color,
+    pointed: Option<usize>,
+    on_point: Box<dyn Fn(Option<usize>) -> M + 'a>,
+}
+
+struct Shades {
+    all: [Motion; SLOTS],
+    now: Instant,
+}
+
+impl<M> Bars<'_, M> {
+    const HEIGHT: f32 = 48.0;
+
+    fn shade(&self, index: usize) -> f32 {
+        match self.pointed {
+            None if index == SLOTS - 1 => 1.0,
+            None => 0.55,
+            Some(pointed) if pointed == index => 1.0,
+            Some(_) => 0.3,
+        }
+    }
+}
+
+impl<M> Widget<M, Theme, Renderer> for Bars<'_, M> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Shades>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Shades {
+            all: std::array::from_fn(|index| Motion::new(self.shade(index), 150)),
+            now: Instant::now(),
+        })
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fixed(Self::HEIGHT))
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::atomic(limits, Length::Fill, Self::HEIGHT)
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _: &Renderer,
+        _: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        _: &Rectangle,
+    ) {
+        match event {
+            Event::Window(window::Event::RedrawRequested(now)) => {
+                let state = tree.state.downcast_mut::<Shades>();
+                state.now = *now;
+                let mut moves = false;
+                for (index, shade) in state.all.iter_mut().enumerate() {
+                    shade.go(self.shade(index), *now);
+                    moves |= shade.is_moving(*now);
+                }
+                if moves {
+                    shell.request_redraw();
+                }
+            }
+            Event::Mouse(_) | Event::Touch(_) => {
+                let bounds = layout.bounds();
+                let pointed = cursor.position_in(bounds).map(|position| {
+                    let index = position.x / bounds.width * SLOTS as f32;
+                    (index as usize).min(SLOTS - 1)
+                });
+                if pointed != self.pointed {
+                    shell.publish((self.on_point)(pointed));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        _: &Theme,
+        _: &Style,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+        /// So that an empty battery still shows
+        const LOWEST: f32 = 0.06;
+        let state = tree.state.downcast_ref::<Shades>();
+        for (index, bar) in self.bars.iter().enumerate() {
+            let area = part(layout.bounds(), index);
+            let (height, color) = match bar {
+                Some((height, color)) => (area.height * height.max(LOWEST), *color),
+                None => (2.0, self.unknown),
+            };
+            let area = Rectangle {
+                y: area.y + area.height - height,
+                height,
+                ..area
+            };
+            let shade = state.all[index].at(state.now);
+            block(
+                renderer,
+                area,
+                height.min(4.0) / 2.0,
+                color.scale_alpha(shade),
+            );
+        }
+    }
+}
+
+impl<'a, M: 'a> From<Bars<'a, M>> for Element<'a, M> {
+    fn from(bars: Bars<'a, M>) -> Self {
+        Element::new(bars)
+    }
+}
+
+/// The time until the screen turns off, and until the computer sleeps, on one line
+struct AwayLine<'a, M> {
+    away: Away,
+    colors: Colors,
+    on_change: Box<dyn Fn(Away) -> M + 'a>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Knob {
+    Screen,
+    Sleep,
+}
+
+struct Holding {
+    held: Option<Knob>,
+    /// The one that the arrow keys move
+    chosen: Option<Knob>,
+    hovered: Option<Knob>,
+    /// Where both are, as a share of the line, and how far each is to the side
+    screen: Motion,
+    sleep: Motion,
+    apart: Motion,
+    /// Where the solid part of the line ends
+    lit: Motion,
+    /// How much the screen matters
+    screen_shown: Motion,
+    now: Instant,
+}
+
+/// The stop that is closest to this time
+fn stop(time: Option<u32>) -> usize {
+    let last = STOPS.len() - 1;
+    let Some(time) = time else {
+        return last;
+    };
+    let distance = |index: &usize| STOPS[*index].map_or(0, |stop| (stop * MINUTE).abs_diff(time));
+    (0..last).min_by_key(distance).unwrap_or(last)
+}
+
+impl<M> AwayLine<'_, M> {
+    const HEIGHT: f32 = 34.0;
+    const KNOB: f32 = 26.0;
+    const ICON: f32 = 13.0;
+
+    fn share(knob_stop: usize) -> f32 {
+        knob_stop as f32 / (STOPS.len() - 1) as f32
+    }
+
+    fn time(&self, knob: Knob) -> Option<u32> {
+        match knob {
+            Knob::Screen => self.away.screen,
+            Knob::Sleep => self.away.sleep,
+        }
+    }
+
+    /// Where everything is: the screen, sleep, how far they are apart, the end of the solid part and
+    /// how much the screen matters
+    fn places(&self) -> [f32; 5] {
+        let (screen, sleep) = (stop(self.away.screen), stop(self.away.sleep));
+        let first = self.away.sleeps_first();
+        let lit = if self.away.screen.is_none() || first {
+            sleep
+        } else {
+            screen
+        };
+        [
+            Self::share(screen),
+            Self::share(sleep),
+            if screen == sleep { 1.0 } else { 0.0 },
+            Self::share(lit),
+            if first { 0.4 } else { 1.0 },
+        ]
+    }
+
+    /// Where the middle of a knob is, from the start of the line
+    fn middle(state: &Holding, knob: Knob, width: f32) -> f32 {
+        let aside = state.apart.at(state.now) * Self::KNOB / 2.0;
+        match knob {
+            Knob::Screen => state.screen.at(state.now) * width - aside,
+            Knob::Sleep => state.sleep.at(state.now) * width + aside,
+        }
+    }
+
+    fn under(state: &Holding, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Knob> {
+        let position = cursor.position()?;
+        let near = |knob| {
+            let x = bounds.x + Self::middle(state, knob, bounds.width);
+            (position.x - x).hypot(position.y - bounds.center_y())
+        };
+        // The one for sleep is on top
+        let both = [Knob::Sleep, Knob::Screen].into_iter();
+        both.min_by(|one, other| near(*one).total_cmp(&near(*other)))
+            .filter(|knob| near(*knob) <= Self::KNOB / 2.0)
+    }
+
+    /// The times that a knob can have, as stops
+    fn allowed(knob: Knob) -> impl Iterator<Item = usize> {
+        let times: &[Option<u32>] = match knob {
+            Knob::Screen => &SCREEN_TIMES,
+            Knob::Sleep => &SLEEP_TIMES,
+        };
+        (0..STOPS.len()).filter(|index| times.contains(&STOPS[*index]))
+    }
+
+    fn change(&self, knob: Knob, stop: usize, shell: &mut Shell<'_, M>) {
+        let time = STOPS[stop].map(|minutes| minutes * MINUTE);
+        if self.time(knob) == time {
+            return;
+        }
+        let mut away = self.away;
+        match knob {
+            Knob::Screen => away.screen = time,
+            Knob::Sleep => away.sleep = time,
+        }
+        shell.publish((self.on_change)(away));
+    }
+}
+
+impl<M> Widget<M, Theme, Renderer> for AwayLine<'_, M> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Holding>()
+    }
+
+    fn state(&self) -> tree::State {
+        let [screen, sleep, apart, lit, screen_shown] =
+            self.places().map(|place| Motion::new(place, 200));
+        tree::State::new(Holding {
+            held: None,
+            chosen: None,
+            hovered: None,
+            screen,
+            sleep,
+            apart,
+            lit,
+            screen_shown,
+            now: Instant::now(),
+        })
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fixed(Self::HEIGHT))
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::atomic(limits, Length::Fill, Self::HEIGHT)
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _: &Renderer,
+        _: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        _: &Rectangle,
+    ) {
+        let state = tree.state.downcast_mut::<Holding>();
+        let bounds = layout.bounds();
+        match event {
+            Event::Window(window::Event::RedrawRequested(now)) => {
+                state.now = *now;
+                let motions = [
+                    &mut state.screen,
+                    &mut state.sleep,
+                    &mut state.apart,
+                    &mut state.lit,
+                    &mut state.screen_shown,
+                ];
+                let mut moves = false;
+                for (motion, place) in motions.into_iter().zip(self.places()) {
+                    motion.go(place, *now);
+                    moves |= motion.is_moving(*now);
+                }
+                if moves {
+                    shell.request_redraw();
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            | Event::Touch(touch::Event::FingerPressed { .. }) => {
+                let under = Self::under(state, bounds, cursor);
+                if under != state.chosen {
+                    shell.request_redraw();
+                }
+                (state.held, state.chosen) = (under, under);
+                if under.is_some() {
+                    shell.capture_event();
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | Event::Touch(touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. }) => {
+                state.held = None;
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. })
+            | Event::Touch(touch::Event::FingerMoved { .. }) => {
+                if let (Some(knob), Some(position)) = (state.held, cursor.land().position()) {
+                    let place = (position.x - bounds.x) / bounds.width * (STOPS.len() - 1) as f32;
+                    let far = |index: &usize| (*index as f32 - place).abs();
+                    let closest = Self::allowed(knob)
+                        .min_by(|one, other| far(one).total_cmp(&far(other)))
+                        .expect("there are times to choose from");
+                    self.change(knob, closest, shell);
+                    shell.capture_event();
+                }
+                let under = Self::under(state, bounds, cursor);
+                if under != state.hovered {
+                    state.hovered = under;
+                    shell.request_redraw();
+                }
+            }
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(key),
+                ..
+            }) => {
+                let Some(knob) = state.chosen else {
+                    return;
+                };
+                let now = stop(self.time(knob));
+                let next = match key {
+                    Named::ArrowLeft | Named::ArrowDown => {
+                        Self::allowed(knob).filter(|index| *index < now).last()
+                    }
+                    Named::ArrowRight | Named::ArrowUp => {
+                        Self::allowed(knob).find(|index| *index > now)
+                    }
+                    Named::Escape | Named::Tab => {
+                        state.chosen = None;
+                        shell.request_redraw();
+                        return;
+                    }
+                    _ => return,
+                };
+                if let Some(next) = next {
+                    self.change(knob, next, shell);
+                }
+                shell.capture_event();
+            }
+            _ => {}
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        _: &Theme,
+        _: &Style,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        const LINE: f32 = 5.0;
+        const DOT: f32 = 2.0;
+        const STEP: f32 = 6.0;
+        let state = tree.state.downcast_ref::<Holding>();
+        let bounds = layout.bounds();
+        let kit = self.colors;
+        let piece = |renderer: &mut Renderer, from: f32, to: f32, height: f32, color| {
+            let area = Rectangle {
+                x: bounds.x + from,
+                y: bounds.center_y() - height / 2.0,
+                width: to - from,
+                height,
+            };
+            block(renderer, area, height / 2.0, color);
+        };
+        let lit = state.lit.at(state.now) * bounds.width;
+        let sleep = state.sleep.at(state.now) * bounds.width;
+        let dots = ((bounds.width - DOT) / STEP) as usize;
+        for x in (0..=dots).map(|index| index as f32 * STEP) {
+            if x > lit {
+                piece(renderer, x, x + DOT, DOT, kit.dots);
+            }
+        }
+        if sleep > lit {
+            piece(renderer, lit, sleep, LINE, kit.accent.scale_alpha(0.35));
+        }
+        if lit > 0.0 {
+            piece(renderer, 0.0, lit, LINE, kit.accent);
+        }
+        for (knob, icon, shown) in [
+            (
+                Knob::Screen,
+                Icon::Display,
+                state.screen_shown.at(state.now),
+            ),
+            (Knob::Sleep, Icon::Dark, 1.0),
+        ] {
+            let middle = bounds.x + Self::middle(state, knob, bounds.width);
+            let square = |size: f32| Rectangle {
+                x: middle - size / 2.0,
+                y: bounds.center_y() - size / 2.0,
+                width: size,
+                height: size,
+            };
+            let ring = if state.chosen == Some(knob) {
+                (kit.accent, 2.0)
+            } else if state.hovered == Some(knob) || state.held == Some(knob) {
+                (kit.dots, 1.0)
+            } else {
+                (kit.line, 1.0)
+            };
+            // With room for its shadow. Each has a layer, because the symbol of one would otherwise
+            // be drawn over the other.
+            let Some(area) = square(Self::KNOB + 16.0).intersection(viewport) else {
+                continue;
+            };
+            renderer.with_layer(area, |renderer| {
+                let quad = Quad {
+                    bounds: square(Self::KNOB),
+                    border: border::rounded(Self::KNOB / 2.0)
+                        .color(ring.0)
+                        .width(ring.1),
+                    shadow: Shadow {
+                        color: Color::BLACK.scale_alpha(0.25),
+                        offset: Vector::new(0.0, 2.0),
+                        blur_radius: 6.0,
+                    },
+                    snap: false,
+                };
+                renderer.fill_quad(quad, kit.surface);
+                let icon = Svg::new(svg::Handle::from_memory(icon.bytes()))
+                    .color(kit.text)
+                    .opacity(shown);
+                let place = square(Self::ICON);
+                renderer.draw_svg(icon, place, place);
+            });
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _: &Rectangle,
+        _: &Renderer,
+    ) -> mouse::Interaction {
+        let state = tree.state.downcast_ref::<Holding>();
+        if state.held.is_some() {
+            mouse::Interaction::Grabbing
+        } else if Self::under(state, layout.bounds(), cursor).is_some() {
+            mouse::Interaction::Grab
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+}
+
+impl<'a, M: 'a> From<AwayLine<'a, M>> for Element<'a, M> {
+    fn from(line: AwayLine<'a, M>) -> Self {
+        Element::new(line)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_times() {
+        let minutes = |count| time_name(Some(count * MINUTE));
+        assert_eq!(minutes(1), "1 minute");
+        assert_eq!(minutes(60), "1 hour");
+        assert_eq!(minutes(90), "90 minutes");
+        assert_eq!(minutes(120), "2 hours");
+        assert_eq!(time_name(None), "Never");
+        let left = |minutes: u64| span(Duration::from_secs(minutes * 60));
+        assert_eq!(left(250), "4 hours and 10 minutes");
+        assert_eq!(left(60), "1 hour");
+        assert_eq!(left(25 * 60), "1 day");
+        assert_eq!(left(0), "0 minutes");
+        let guess = |minutes: u64| about(Duration::from_secs(minutes * 60));
+        assert_eq!(guess(251), "about 4 h 10 min");
+        assert_eq!(guess(2), "about 5 min");
+        assert_eq!(guess(118), "about 2 h");
+        assert_eq!(ago(23), "Now");
+        assert_eq!(ago(18), "2½ hours ago");
+        assert_eq!(ago(21), "1 hour ago");
+    }
+
+    #[test]
+    fn says_what_happens_first() {
+        let words = |screen: Option<u32>, sleep: Option<u32>| {
+            let away = Away {
+                screen: screen.map(|minutes| minutes * MINUTE),
+                sleep: sleep.map(|minutes| minutes * MINUTE),
+            };
+            away.words("If")
+        };
+        assert!(words(Some(5), Some(20)).ends_with("and the computer sleeps after 20 minutes."));
+        assert!(words(Some(30), Some(15)).contains("before the screen would turn off"));
+        assert!(words(None, Some(15)).contains("with the screen on until then"));
+        assert!(words(Some(5), None).ends_with("the computer stays on."));
+    }
+
+    #[test]
+    fn puts_every_time_on_the_line() {
+        for time in SCREEN_TIMES.into_iter().chain(SLEEP_TIMES) {
+            assert!(STOPS.contains(&time));
+            assert_eq!(STOPS[stop(time.map(|minutes| minutes * MINUTE))], time);
+        }
+        assert_eq!(STOPS[stop(Some(7 * MINUTE))], Some(5));
+    }
+}

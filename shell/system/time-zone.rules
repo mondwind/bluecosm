@@ -1,0 +1,12 @@
+// Lets the time zone follow the computer without a password, for whoever sits in front of it and
+// may change the system. It goes to /usr/share/polkit-1/rules.d/bluecosm-time-zone.rules.
+polkit.addRule(function (action, subject) {
+    if (
+        action.id == "org.freedesktop.timedate1.set-timezone" &&
+        subject.local &&
+        subject.active &&
+        subject.isInGroup("wheel")
+    ) {
+        return polkit.Result.YES;
+    }
+});

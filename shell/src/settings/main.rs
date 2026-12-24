@@ -1,19 +1,46 @@
 //! Bluecosm's settings: one window with a quiet sidebar. Pages that it doesn't have yet open in
 //! COSMIC Settings.
+//!
+//! It can start on a page: `bluecosm-settings wifi`, `bluetooth`, `network`, `appearance`,
+//! `wallpaper`, `sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`,
+//! `notifications`, `apps`, `time`, `language` or `accessibility`. With
+//! the name of a network after `wifi`, it asks for that network's password.
 
 mod accessibility;
+mod appearance;
+mod apps;
+mod bluetooth;
+mod keyboard;
+mod mouse;
+mod network;
+mod notifications;
+mod power;
+mod sound;
+mod time;
+mod wallpaper;
+mod wifi;
 
-use std::time::{Duration, Instant};
+use std::{
+    env,
+    time::{Duration, Instant},
+};
+
+use mouse::Tab;
 
 use bluecosm_shell::{
     frost::Frost,
     kit::{self, Colors, Icon, SymbolEvents},
     motion::{Motion, mix},
     page::{Group, Tint, page_width},
-    reveal::to_top,
+    pen::Pens,
+    reveal::{reveal, to_top},
+    seat,
+    shortcuts::{self, Category},
     single,
+    spread::Spread,
     symbol::Symbol,
-    themes,
+    system::{self, Change, Details, System},
+    themes::Mode,
 };
 use iced::{
     Color, Element, Length, Size, Subscription, Task, Theme,
@@ -35,10 +62,36 @@ const WIDE_OVER: f32 = 300.0;
 const ROOMY: f32 = 660.0;
 /// With less room than this, a page has some things below each other
 const TIGHT: f32 = 450.0;
+/// So much room there has to be for the long names of tabs next to the title
+const ROOM_FOR_TABS: f32 = 540.0;
+/// From this height a picture stays above its page when that scrolls
+const ROOMY_HEIGHT: f32 = 480.0;
 
 /// The pages of this window, and those inside them
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Page {
+    Wifi,
+    Bluetooth,
+    /// One of several Bluetooth adapters
+    BluetoothAdapter,
+    Network,
+    Appearance,
+    DarkTheme,
+    LightTheme,
+    Wallpaper,
+    Sound,
+    SoundApps,
+    SoundCards,
+    Power,
+    Keyboard,
+    Shortcuts,
+    ShortcutGroup(Category),
+    Mouse(Tab),
+    Notifications,
+    Apps,
+    AllApps,
+    X11,
+    Time(time::Tab),
     Accessibility,
     Magnifier,
     ScreenKeyboard,
@@ -47,6 +100,27 @@ pub enum Page {
 impl Page {
     fn title(self) -> &'static str {
         match self {
+            Self::Wifi => "Wi-Fi",
+            // An adapter has a name of its own, which the page shows instead
+            Self::Bluetooth | Self::BluetoothAdapter => "Bluetooth",
+            Self::Network => "Network",
+            Self::Appearance => "Appearance",
+            Self::DarkTheme => "Dark theme",
+            Self::LightTheme => "Light theme",
+            Self::Wallpaper => "Wallpaper",
+            Self::Sound => "Sound",
+            Self::SoundApps => "Applications",
+            Self::SoundCards => "Device profiles",
+            Self::Power => "Power & battery",
+            Self::Keyboard => "Keyboard",
+            Self::Shortcuts => "Keyboard shortcuts",
+            Self::ShortcutGroup(category) => category.name(),
+            Self::Mouse(_) => "Mouse & touchpad",
+            Self::Notifications => "Notifications",
+            Self::Apps => "Apps",
+            Self::Time(_) => "Time & language",
+            Self::AllApps => "All apps",
+            Self::X11 => "X11 applications compatibility",
             Self::Accessibility => "Accessibility",
             Self::Magnifier => "Magnifier",
             Self::ScreenKeyboard => "On-screen keyboard",
@@ -57,18 +131,65 @@ impl Page {
     fn parent(self) -> Option<Self> {
         match self {
             Self::Magnifier | Self::ScreenKeyboard => Some(Self::Accessibility),
-            Self::Accessibility => None,
+            Self::BluetoothAdapter => Some(Self::Bluetooth),
+            Self::DarkTheme | Self::LightTheme => Some(Self::Appearance),
+            Self::SoundApps | Self::SoundCards => Some(Self::Sound),
+            Self::Shortcuts => Some(Self::Keyboard),
+            Self::ShortcutGroup(_) => Some(Self::Shortcuts),
+            Self::AllApps | Self::X11 => Some(Self::Apps),
+            Self::Wifi
+            | Self::Bluetooth
+            | Self::Network
+            | Self::Appearance
+            | Self::Wallpaper
+            | Self::Sound
+            | Self::Power
+            | Self::Keyboard
+            | Self::Mouse(_)
+            | Self::Notifications
+            | Self::Apps
+            | Self::Time(_)
+            | Self::Accessibility => None,
         }
     }
 
     /// The page in the sidebar that this one belongs to
     fn root(self) -> Self {
-        self.parent().map_or(self, Self::root)
+        match self {
+            Self::Mouse(_) => Self::Mouse(Tab::Mouse),
+            Self::Time(_) => Self::Time(time::Tab::Date),
+            _ => self.parent().map_or(self, Self::root),
+        }
     }
 
     /// Whether it is one list, which doesn't get wider with more room for columns
     fn is_list(self) -> bool {
-        matches!(self, Self::Magnifier | Self::ScreenKeyboard)
+        matches!(
+            self,
+            Self::SoundApps
+                | Self::SoundCards
+                | Self::ShortcutGroup(_)
+                | Self::Shortcuts
+                | Self::AllApps
+                | Self::ScreenKeyboard
+                | Self::Magnifier
+        )
+    }
+
+    fn is_bluetooth(self) -> bool {
+        matches!(self, Self::Bluetooth | Self::BluetoothAdapter)
+    }
+
+    fn is_sound(self) -> bool {
+        matches!(self, Self::Sound | Self::SoundApps | Self::SoundCards)
+    }
+
+    fn is_keyboard(self) -> bool {
+        self.root() == Self::Keyboard
+    }
+
+    fn is_appearance(self) -> bool {
+        matches!(self, Self::Appearance | Self::DarkTheme | Self::LightTheme)
     }
 }
 
@@ -106,19 +227,19 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::Wifi,
             "Wi-Fi",
-            Place::Cosmic("wireless"),
+            Place::Here(Page::Wifi),
             "network internet wireless password",
         ),
         entry(
             Icon::Bluetooth,
             "Bluetooth",
-            Place::Cosmic("bluetooth"),
+            Place::Here(Page::Bluetooth),
             "devices pair headphones mouse",
         ),
         entry(
             Icon::Globe,
             "Network",
-            Place::Cosmic("network"),
+            Place::Here(Page::Network),
             "wired vpn ethernet cable internet address wireguard openvpn",
         ),
     ],
@@ -126,13 +247,13 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::Palette,
             "Appearance",
-            Place::Cosmic("appearance"),
+            Place::Here(Page::Appearance),
             "dark light mode theme accent color colour font icons cursor glass density",
         ),
         entry(
             Icon::Picture,
             "Wallpaper",
-            Place::Cosmic("wallpaper"),
+            Place::Here(Page::Wallpaper),
             "background picture slideshow colors colours",
         ),
         entry(
@@ -152,25 +273,25 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::Volume,
             "Sound",
-            Place::Cosmic("sound"),
+            Place::Here(Page::Sound),
             "volume output input microphone speakers headphones audio applications profiles",
         ),
         entry(
             Icon::Battery,
             "Power & battery",
-            Place::Cosmic("power"),
+            Place::Here(Page::Power),
             "battery saver sleep charge suspend screen mode performance led",
         ),
         entry(
             Icon::Keyboard,
             "Keyboard",
-            Place::Cosmic("keyboard"),
+            Place::Here(Page::Keyboard),
             "layout shortcuts typing language input source compose repeat",
         ),
         entry(
             Icon::Mouse,
             "Mouse & touchpad",
-            Place::Cosmic("mouse"),
+            Place::Here(Page::Mouse(Tab::Mouse)),
             "pointer speed scroll tap click gestures drawing tablet pen",
         ),
     ],
@@ -178,13 +299,13 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::Bell,
             "Notifications",
-            Place::Cosmic(""),
+            Place::Here(Page::Notifications),
             "quiet do not disturb banners",
         ),
         entry(
             Icon::Apps,
             "Apps",
-            Place::Cosmic("applications"),
+            Place::Here(Page::Apps),
             "default startup autostart flatpak permissions x11",
         ),
         entry(
@@ -196,7 +317,7 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::Clock,
             "Time & language",
-            Place::Cosmic("time"),
+            Place::Here(Page::Time(time::Tab::Date)),
             "date zone region format locale clock calendar world",
         ),
         entry(
@@ -231,7 +352,25 @@ pub enum Message {
     /// Time to draw the next step of a movement
     Frame,
     Refresh,
+    /// Something is done, so what was read before is out of date
+    Changed,
+    System(u64, Box<System>),
+    Change(Change),
+    Wifi(wifi::Message),
+    Bluetooth(bluetooth::Message),
+    Network(network::Message),
+    Appearance(appearance::Message),
+    Wallpaper(wallpaper::Message),
+    Sound(sound::Message),
+    Power(power::Message),
+    Keyboard(keyboard::Message),
+    Mouse(mouse::Message),
+    Notifications(notifications::Message),
+    Apps(apps::Message),
+    Time(time::Message),
     Accessibility(accessibility::Message),
+    /// This, once there is a picture of the window from before it
+    Turn(window::Screenshot, Box<Message>),
     NextField,
     Escape,
     Ignore,
@@ -241,9 +380,41 @@ pub enum Message {
     Maximized(bool),
     Resized(Size),
     Opened(window::Id),
+    /// The compositor can give the window the keys of shortcuts
+    Keys(&'static seat::Shortcuts),
     /// The compositor can blur what is behind the window
     Blurs(&'static Frost),
     Close,
+}
+
+impl From<wifi::Message> for Message {
+    fn from(message: wifi::Message) -> Self {
+        Self::Wifi(message)
+    }
+}
+
+impl From<bluetooth::Message> for Message {
+    fn from(message: bluetooth::Message) -> Self {
+        Self::Bluetooth(message)
+    }
+}
+
+impl From<network::Message> for Message {
+    fn from(message: network::Message) -> Self {
+        Self::Network(message)
+    }
+}
+
+impl From<appearance::Message> for Message {
+    fn from(message: appearance::Message) -> Self {
+        Self::Appearance(message)
+    }
+}
+
+impl From<wallpaper::Message> for Message {
+    fn from(message: wallpaper::Message) -> Self {
+        Self::Wallpaper(message)
+    }
 }
 
 impl From<accessibility::Message> for Message {
@@ -267,12 +438,23 @@ struct Window {
     frosted: Option<(Size, f32)>,
     /// The moment that movements are drawn for
     now: Instant,
-    /// The colours of COSMIC's theme, whether it is dark, and when its files were last changed
-    look: Colors,
-    dark: bool,
-    changed: themes::Changed,
-    /// Whether the compositor can blur what is behind the window
-    blurs: bool,
+    system: System,
+    /// Counts changes, so that an answer from before the last one can't undo it on screen
+    changes: u64,
+    wifi: wifi::State,
+    bluetooth: bluetooth::State,
+    network: network::State,
+    appearance: appearance::State,
+    wallpaper: wallpaper::State,
+    sound: sound::State,
+    power: power::State,
+    keyboard: keyboard::State,
+    mouse: mouse::State,
+    notifications: notifications::State,
+    apps: apps::State,
+    time: time::State,
+    /// The circle in which the window turns from light to dark, or back
+    spread: Spread,
     accessibility: accessibility::State,
 }
 
@@ -283,7 +465,7 @@ fn main() -> iced::Result {
         .title("Settings")
         .subscription(Window::subscription)
         .theme(|window: &Window| {
-            if window.dark {
+            if window.appearance.is_dark() {
                 Theme::Dark
             } else {
                 Theme::Light
@@ -291,7 +473,7 @@ fn main() -> iced::Result {
         })
         .style(|window, _| iced::theme::Style {
             background_color: Color::TRANSPARENT,
-            text_color: window.look.text(),
+            text_color: window.appearance.look(window.now).text(),
         })
         .default_font(kit::FONT)
         .window(window::Settings {
@@ -325,9 +507,27 @@ pub fn run(program: &'static str, arguments: Vec<String>) -> Task<Message> {
 
 impl Window {
     fn new() -> (Self, Task<Message>) {
-        let dark = themes::is_dark();
-        let window = Self {
-            page: Page::Accessibility,
+        let mut arguments = env::args().skip(1);
+        let page = match arguments.next().as_deref() {
+            Some("bluetooth") => Page::Bluetooth,
+            Some("network") => Page::Network,
+            Some("appearance") => Page::Appearance,
+            Some("wallpaper") => Page::Wallpaper,
+            Some("sound") => Page::Sound,
+            Some("power") => Page::Power,
+            Some("keyboard") => Page::Keyboard,
+            Some("mouse") => Page::Mouse(Tab::Mouse),
+            Some("touchpad") => Page::Mouse(Tab::Touchpad),
+            Some("tablet") => Page::Mouse(Tab::Tablet),
+            Some("notifications") => Page::Notifications,
+            Some("apps") => Page::Apps,
+            Some("time") => Page::Time(time::Tab::Date),
+            Some("language") => Page::Time(time::Tab::Region),
+            Some("accessibility") => Page::Accessibility,
+            _ => Page::Wifi,
+        };
+        let mut window = Self {
+            page,
             query: String::new(),
             pointed: None,
             symbol: Symbol::default(),
@@ -338,25 +538,83 @@ impl Window {
             frost: None,
             frosted: None,
             now: Instant::now(),
-            look: themes::look(dark),
-            dark,
-            changed: themes::changed(),
-            blurs: false,
+            system: System::default(),
+            changes: 0,
+            wifi: wifi::State::new(arguments.next()),
+            bluetooth: bluetooth::State::new(),
+            network: network::State::new(),
+            appearance: appearance::State::read(),
+            wallpaper: wallpaper::State::new(),
+            sound: sound::State::new(),
+            power: power::State::new(),
+            keyboard: keyboard::State::new(),
+            mouse: mouse::State::new(),
+            notifications: notifications::State::new(),
+            apps: apps::State::new(),
+            time: time::State::new(),
+            spread: Spread::default(),
             accessibility: accessibility::State::read(),
         };
-        (window, Task::none())
+        window.sound.go(page, window.now);
+        let read = window.read_system();
+        let appearance = window.appearance.go(page, window.now);
+        let wallpaper = window.wallpaper.go(page, window.now);
+        let power = window.power.go(page, window.now);
+        let keyboard = window.keyboard.go(page, window.now);
+        let mouse = window.mouse.go(page, window.now);
+        let notifications = window.notifications.go(page, window.now);
+        let apps = window.apps.go(page, window.now);
+        let time = window.time.go(page, window.now);
+        let tasks = [
+            read,
+            keyboard.map(Message::from),
+            mouse.map(Message::from),
+            notifications.map(Message::from),
+            apps.map(Message::from),
+            time.map(Message::from),
+            power.map(Message::from),
+            appearance.map(Message::from),
+            wallpaper.map(Message::from),
+        ];
+        (window, Task::batch(tasks))
     }
 
     fn subscription(&self) -> Subscription<Message> {
         // Asks about the moment on screen, so the end of a movement gets drawn too
-        let moving = self.symbol.is_moving(self.now) || self.names.is_moving(self.now);
+        let moving = self.symbol.is_moving(self.now)
+            || self.names.is_moving(self.now)
+            || self.wifi.is_moving(self.now)
+            || self.bluetooth.is_moving(self.now)
+            || self.network.is_moving(self.now)
+            || self.appearance.is_moving(self.now)
+            || self.wallpaper.is_moving(self.now)
+            || self.sound.is_moving(self.now)
+            || self.power.is_moving(self.now)
+            || self.keyboard.is_moving(self.now)
+            || self.mouse.is_moving(self.now)
+            || self.notifications.is_moving(self.now)
+            || self.apps.is_moving(self.now)
+            || self.time.is_moving(self.now)
+            || self.spread.is_moving(self.now);
         let frames = if moving {
             window::frames().map(|_| Message::Frame)
         } else {
             Subscription::none()
         };
+        let session = if self.page.is_bluetooth() {
+            self.bluetooth.session()
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
             frames,
+            session,
+            self.wallpaper.subscription().map(Message::from),
+            self.sound.subscription().map(Message::from),
+            self.power.subscription().map(Message::from),
+            self.keyboard.subscription().map(Message::from),
+            self.notifications.subscription().map(Message::from),
+            self.time.subscription().map(Message::from),
             window::open_events().map(Message::Opened),
             window::close_requests().map(|_| Message::Close),
             Subscription::run(asked_to_close),
@@ -376,19 +634,41 @@ impl Window {
         ])
     }
 
+    fn read_system(&self) -> Task<Message> {
+        let changes = self.changes;
+        let details = Details {
+            adapter: self.wifi.adapter(),
+            networks: self.page == Page::Wifi,
+            connections: self.page == Page::Network,
+        };
+        Task::perform(system::read(details), move |system| {
+            Message::System(changes, Box::new(system))
+        })
+    }
+
     fn update(&mut self, message: Message) -> Task<Message> {
+        let message = match message {
+            Message::Appearance(appearance::Message::Customize(Mode::Dark)) => {
+                Message::Go(Page::DarkTheme)
+            }
+            Message::Appearance(appearance::Message::Customize(Mode::Light)) => {
+                Message::Go(Page::LightTheme)
+            }
+            message => message,
+        };
+        let turns = match &message {
+            Message::Go(page) => self.appearance.turns_on(*page),
+            Message::Appearance(message) => self.appearance.turns(message),
+            _ => false,
+        };
+        if turns {
+            return window::latest()
+                .and_then(window::screenshot)
+                .map(move |before| Message::Turn(before, Box::new(message.clone())));
+        }
         let task = self.apply(message);
         self.blur();
         task
-    }
-
-    /// The colours to draw with
-    fn look(&self) -> Colors {
-        if self.blurs {
-            self.look.on_glass()
-        } else {
-            self.look.opaque()
-        }
     }
 
     /// Keeps the blur behind the window in its shape.
@@ -396,7 +676,7 @@ impl Window {
         let Some(frost) = self.frost else {
             return;
         };
-        let kit = self.look();
+        let kit = self.appearance.look(self.now);
         let radius = if self.maximized {
             0.0
         } else {
@@ -414,6 +694,7 @@ impl Window {
     }
 
     fn apply(&mut self, message: Message) -> Task<Message> {
+        let before = self.now;
         if !matches!(message, Message::Ignore) {
             self.now = Instant::now();
         }
@@ -422,8 +703,38 @@ impl Window {
                 self.query.clear();
                 self.uncover();
                 if page != self.page {
+                    let left = if self.page.is_bluetooth() && !page.is_bluetooth() {
+                        self.bluetooth.leave(self.now)
+                    } else {
+                        Task::none()
+                    };
                     self.page = page;
-                    return to_top();
+                    self.wifi.leave(self.now);
+                    self.network.leave(self.now);
+                    self.sound.go(page, self.now);
+                    let looks = self.appearance.go(page, self.now).map(Message::from);
+                    let wallpaper = self.wallpaper.go(page, self.now).map(Message::from);
+                    let power = self.power.go(page, self.now).map(Message::from);
+                    let keyboard = self.keyboard.go(page, self.now).map(Message::from);
+                    let mouse = self.mouse.go(page, self.now).map(Message::from);
+                    let notifications = self.notifications.go(page, self.now);
+                    let apps = self.apps.go(page, self.now).map(Message::from);
+                    let time = self.time.go(page, self.now).map(Message::from);
+                    let read = self.read_system();
+                    let all = [
+                        left,
+                        looks,
+                        wallpaper,
+                        power,
+                        keyboard,
+                        mouse,
+                        notifications.map(Message::from),
+                        apps,
+                        time,
+                        read,
+                        to_top(),
+                    ];
+                    return Task::batch(all);
                 }
             }
             Message::Cosmic(page) => {
@@ -441,18 +752,121 @@ impl Window {
             Message::Uncover => self.uncover(),
             Message::Refresh => {
                 self.accessibility = accessibility::State::read();
-                let changed = themes::changed();
-                if changed != self.changed {
-                    self.changed = changed;
-                    self.dark = themes::is_dark();
-                    self.look = themes::look(self.dark);
+                self.sound.refresh();
+                self.power.refresh();
+                self.keyboard.refresh(self.now);
+                let looks = self.appearance.refresh().map(Message::from);
+                let wallpaper = self.wallpaper.refresh().map(Message::from);
+                let mouse = self.mouse.refresh(self.now).map(Message::from);
+                self.apps.refresh(self.now);
+                self.time.refresh();
+                let notifications = self.notifications.refresh(self.now);
+                let notifications = notifications.map(Message::from);
+                let system = self.read_system();
+                return Task::batch([looks, wallpaper, mouse, notifications, system]);
+            }
+            Message::System(changes, mut system) if changes == self.changes => {
+                let wifi = system.wifi.take();
+                self.system = *system;
+                self.wifi.refresh(wifi, self.now);
+                let bluetooth = self.system.bluetooth.clone();
+                let ask = self.bluetooth.refresh(bluetooth, self.now);
+                if self.page == Page::BluetoothAdapter && self.bluetooth.adapter().is_none() {
+                    self.page = Page::Bluetooth;
                 }
+                let connections = self.system.connections.take();
+                let connect = self.network.refresh(connections, self.now);
+                return Task::batch([ask, connect]);
+            }
+            Message::Changed => {
+                self.changes += 1;
+                return self.read_system();
+            }
+            Message::Frame => {
+                self.spread.finish(self.now);
+                self.wallpaper.frame(self.now);
+                let fields = [
+                    self.appearance.frame(self.now).map(Message::from),
+                    self.wifi.focus_new_field(),
+                    self.bluetooth.focus_new_field(),
+                    self.network.focus_new_field(),
+                ];
+                let opening = self.wifi.is_opening(before)
+                    || self.bluetooth.is_opening(before)
+                    || self.network.is_opening(before)
+                    || self.appearance.is_opening(before)
+                    || self.wallpaper.is_opening(before)
+                    || self.sound.is_opening(before)
+                    || self.power.is_opening(before)
+                    || self.keyboard.is_opening(before)
+                    || self.mouse.is_opening(before)
+                    || self.apps.is_opening(before)
+                    || self.time.is_opening(before);
+                let reveal = if opening { reveal() } else { Task::none() };
+                return Task::batch(fields).chain(reveal);
+            }
+            Message::Change(change) => {
+                self.changes += 1;
+                self.wifi.expect(&change, self.now);
+                self.bluetooth.expect(&change, self.now);
+                return Task::perform(system::change(change), |()| Message::Refresh);
+            }
+            Message::Wifi(message) => return self.wifi.update(message, self.now),
+            Message::Bluetooth(message) => return self.bluetooth.update(message, self.now),
+            Message::Network(message) => return self.network.update(message, self.now),
+            Message::Appearance(appearance::Message::Wallpaper) => {
+                return self.apply(Message::Go(Page::Wallpaper));
+            }
+            Message::Appearance(message) => {
+                return self.appearance.update(message, self.now).map(Message::from);
+            }
+            Message::Wallpaper(message) => return self.update_wallpaper(message),
+            Message::Sound(message) => {
+                return self.sound.update(message, self.now).map(Message::from);
+            }
+            Message::Power(message) => {
+                return self.power.update(message, self.now).map(Message::from);
+            }
+            Message::Keyboard(message) => return self.update_keyboard(message),
+            Message::Mouse(mouse::Message::SetUp) => {
+                return self.apply(Message::Go(Page::Mouse(Tab::Tablet)));
+            }
+            Message::Apps(message) => {
+                return self.apps.update(message, self.now).map(Message::from);
+            }
+            Message::Time(message) => {
+                return self.time.update(message, self.now).map(Message::from);
+            }
+            Message::Notifications(message) => {
+                let task = self.notifications.update(message, self.now);
+                return task.map(Message::from);
+            }
+            Message::Mouse(message) => {
+                return self.mouse.update(message, self.now).map(Message::from);
+            }
+            Message::Turn(before, message) => {
+                self.spread.start(before, self.now);
+                return self.apply(*message);
             }
             Message::Accessibility(message) => self.accessibility.update(message),
+            // They can be part of a shortcut that is typed
+            Message::NextField | Message::Escape if self.keyboard.takes_keys() => {}
             Message::NextField => return operation::focus_next(),
             Message::Escape => {
                 self.query.clear();
                 self.uncover();
+                self.wifi.reset(self.now);
+                self.network.reset(self.now);
+                self.appearance.reset(self.now);
+                self.wallpaper.reset(self.now);
+                self.sound.reset(self.now);
+                self.power.reset(self.now);
+                self.keyboard.reset(self.now);
+                self.mouse.reset(self.now);
+                self.notifications.reset(self.now);
+                self.apps.reset(self.now);
+                self.time.reset(self.now);
+                return self.bluetooth.reset(self.now);
             }
             Message::Move => return window::latest().and_then(window::drag),
             Message::Resize(direction) => {
@@ -460,12 +874,18 @@ impl Window {
             }
             Message::Maximize => return window::latest().and_then(window::toggle_maximize),
             Message::Opened(id) => {
-                return window::run(id, Frost::of)
-                    .and_then(|frost| Task::done(Message::Blurs(frost)));
+                let blur =
+                    window::run(id, Frost::of).and_then(|frost| Task::done(Message::Blurs(frost)));
+                let keys = window::run(id, seat::Shortcuts::of)
+                    .and_then(|keys| Task::done(Message::Keys(keys)));
+                let pens = window::run(id, Pens::of)
+                    .and_then(|pens| Task::done(mouse::Message::Pens(pens).into()));
+                return Task::batch([blur, keys, pens]);
             }
+            Message::Keys(keys) => self.keyboard.can_hold(keys),
             Message::Blurs(frost) => {
                 self.frost = Some(frost);
-                self.blurs = true;
+                self.appearance.blurs = true;
             }
             Message::Resized(size) => {
                 // In a small window the page needs the room of the sidebar's names
@@ -480,14 +900,46 @@ impl Window {
                     .map(Message::Maximized);
             }
             Message::Maximized(maximized) => self.maximized = maximized,
-            Message::Close => return iced::exit(),
+            // Others shouldn't see this computer any more once the window is gone
+            Message::Close => return self.bluetooth.leave(self.now).chain(iced::exit()),
             _ => {}
         }
         Task::none()
     }
 
+    fn update_keyboard(&mut self, message: keyboard::Message) -> Task<Message> {
+        // What a combination does can be changed on another page
+        let go = match &message {
+            keyboard::Message::Shortcut(keyboard::ShortcutMessage::Open(category, _)) => {
+                self.apply(Message::Go(Page::ShortcutGroup(*category)))
+            }
+            _ => Task::none(),
+        };
+        let task = self.keyboard.update(message, self.now);
+        Task::batch([go, task.map(Message::from)])
+    }
+
+    fn update_wallpaper(&mut self, message: wallpaper::Message) -> Task<Message> {
+        let accent = match &message {
+            wallpaper::Message::UseAccent(index, both) => {
+                let accent = appearance::Edit::KnownAccent(*index, *both);
+                let set = appearance::Message::Set(accent);
+                self.appearance.update(set, self.now).map(Message::from)
+            }
+            _ => Task::none(),
+        };
+        let task = self.wallpaper.update(message, self.now);
+        // A picture may go well with another accent colour
+        if let Some((hue, both)) = self.wallpaper.picked.take()
+            && let Some(accent) = self.appearance.accent_near(hue)
+        {
+            self.wallpaper.offer_accent(accent, both, self.now);
+        }
+        Task::batch([accent, task.map(Message::from)])
+    }
+
     fn view(&self) -> Element<'_, Message> {
-        let kit = self.look();
+        let kit = self.appearance.look(self.now);
         let names = self.names.at(self.now);
         let is_over = self.has_sidebar_over() && names > 0.0;
         let widest = if is_over {
@@ -509,7 +961,9 @@ impl Window {
         };
         let window = kit.window(content, self.maximized);
         let edges = (!self.maximized).then(edges);
-        stack![window].push(edges).into()
+        stack![window, self.spread.view(self.now)]
+            .push(edges)
+            .into()
     }
 
     /// Whether the names in the sidebar go over the page, since there is no room next to it
@@ -537,7 +991,7 @@ impl Window {
             press: Message::Hold,
             release: Message::Release,
         };
-        let symbol = kit.symbol(&self.symbol, self.now, events);
+        let symbol = kit.symbol(&self.symbol, self.now, (false, false), events);
         let mut top = row![symbol].spacing(6).align_y(iced::Center);
         if names {
             top = top.push(kit.search("Search settings", &self.query, Message::Search));
@@ -597,9 +1051,23 @@ impl Window {
         let title = kit.title(if searching {
             "Results"
         } else {
-            self.page.title()
+            let adapter = self.bluetooth.adapter();
+            let named = adapter.filter(|_| self.page == Page::BluetoothAdapter);
+            named.map_or(self.page.title(), |adapter| adapter.name.as_str())
         });
-        let title = row![start, title].spacing(6).align_y(iced::Center);
+        let switch = match self.page {
+            _ if searching => None,
+            Page::Wifi => self.wifi.main_switch(kit),
+            Page::Bluetooth => self.bluetooth.main_switch(kit, None),
+            Page::BluetoothAdapter => self.bluetooth.main_switch(kit, self.bluetooth.adapter()),
+            Page::Mouse(_) if room >= TIGHT => Some(self.mouse.tabs(kit)),
+            Page::Time(_) if room >= ROOM_FOR_TABS => Some(self.time.tabs(kit)),
+            _ => None,
+        };
+        let title = row![start, title, space().width(Length::Fill)]
+            .push(switch)
+            .spacing(6)
+            .align_y(iced::Center);
         let kit = kit.narrow(room < TIGHT);
         let width = page_width(room, searching || self.page.is_list());
         let top = kit.page_top(room, width, title, Message::Close);
@@ -610,12 +1078,71 @@ impl Window {
             self.results(kit)
         } else {
             match self.page {
+                Page::Wifi => self.wifi.view(kit, &self.system, self.now),
+                Page::Bluetooth => self.bluetooth.view(kit, self.now),
+                Page::BluetoothAdapter => self.bluetooth.view_adapter(kit, self.now),
+                Page::Network => self.network.view(kit, self.now),
+                Page::Appearance | Page::DarkTheme | Page::LightTheme => {
+                    let mode = Mode::from_is_dark(self.page != Page::LightTheme);
+                    let wallpaper = self.wallpaper.thumb(mode, self.now);
+                    let page = self.appearance.view(kit, wallpaper, self.now);
+                    page.map(Message::from)
+                }
+                Page::Wallpaper => self.wallpaper.view(kit, self.now).map(Message::from),
+                Page::Sound => self.sound.view(kit, self.now),
+                Page::SoundApps => self.sound.view_apps(kit, self.now),
+                Page::SoundCards => self.sound.view_cards(kit, self.now),
+                Page::Power => self.power.view(kit, self.now),
+                Page::Keyboard | Page::Shortcuts | Page::ShortcutGroup(_) => {
+                    self.keyboard.view(kit, self.now)
+                }
+                Page::Mouse(_) => self.mouse.view(kit, self.now),
+                Page::Notifications => self.notifications.view(kit, self.now),
+                Page::Apps => self.apps.view(kit, self.now),
+                Page::Time(_) => self.time.view(kit, self.now),
+                Page::AllApps => self.apps.view_all(kit, self.now),
+                Page::X11 => self.apps.view_x11(kit, self.now),
                 Page::Accessibility => self.accessibility.view(kit),
                 Page::Magnifier => self.accessibility.magnifier(kit),
                 Page::ScreenKeyboard => self.accessibility.screen_keyboard(kit),
             }
         };
-        column![top].push(kit.page(width, page)).into()
+        let offer = self.appearance.offer_view(kit, self.now);
+        let offer = offer.map(|offer| offer.map(Message::from));
+        let own = self.wallpaper.offer_view(kit, self.now);
+        let offer = own.map(|own| own.map(Message::from)).or(offer);
+        let offer = self.sound.offer_view(kit, self.now).or(offer);
+        let offer = self.power.offer_view(kit, self.now).or(offer);
+        let offer = self.keyboard.offer_view(kit, self.now).or(offer);
+        let offer = self.mouse.offer_view(kit, self.now).or(offer);
+        let offer = self.notifications.offer_view(kit, self.now).or(offer);
+        let offer = self.apps.offer_view(kit, self.now).or(offer);
+        let offer = self.time.offer_view(kit, self.now).or(offer);
+        let picture = match self.page {
+            _ if searching => None,
+            Page::Mouse(_) => Some(self.mouse.picture(kit, width, self.now)),
+            Page::Notifications => Some(self.notifications.picture(kit, width, self.now)),
+            Page::Time(_) => Some(self.time.picture(kit, width)),
+            _ => None,
+        };
+        let (above, page) = if self.size.height < ROOMY_HEIGHT {
+            let page = column![].push(picture).push(page).spacing(16);
+            (None, page.into())
+        } else {
+            (picture.map(|picture| kit.over_page(picture)), page)
+        };
+        let tabs = match self.page {
+            _ if searching => None,
+            Page::Mouse(_) if room < TIGHT => Some(self.mouse.tabs(kit)),
+            Page::Time(_) if room < ROOM_FOR_TABS => Some(self.time.tabs(kit)),
+            _ => None,
+        };
+        let tabs = tabs.map(|tabs| container(tabs).padding(padding::left(46).bottom(6)));
+        column![top]
+            .push(tabs)
+            .push(above)
+            .push(stack![kit.page(width, page)].push(offer))
+            .into()
     }
 
     /// The settings that match the search, and the pages that do if no setting on them does
@@ -625,9 +1152,68 @@ impl Window {
         let mut rows = Vec::new();
         for entry in SIDEBAR.into_iter().flatten() {
             let mut names: Vec<(String, Page)> = Vec::new();
-            if let Place::Here(Page::Accessibility) = entry.place {
-                let settings = accessibility::SETTINGS.iter();
-                names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+            match entry.place {
+                Place::Here(Page::Wifi) => {
+                    let settings = ["Wi-Fi on or off", "Add network"].map(str::to_owned);
+                    let networks = self.wifi.names().map(str::to_owned);
+                    let all = settings.into_iter().chain(networks);
+                    names.extend(all.map(|name| (name, Page::Wifi)));
+                }
+                Place::Here(Page::Bluetooth) => {
+                    let devices = self.bluetooth.names().map(str::to_owned);
+                    let all = std::iter::once("Bluetooth on or off".to_owned()).chain(devices);
+                    names.extend(all.map(|name| (name, Page::Bluetooth)));
+                }
+                Place::Here(Page::Network) => {
+                    let settings = ["Add profile", "Add VPN"].map(str::to_owned);
+                    let connections = self.network.names().map(str::to_owned);
+                    let all = settings.into_iter().chain(connections);
+                    names.extend(all.map(|name| (name, Page::Network)));
+                }
+                Place::Here(Page::Appearance) => {
+                    let settings = appearance::SETTINGS.iter();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                }
+                Place::Here(Page::Wallpaper) => {
+                    let settings = wallpaper::SETTINGS.iter();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                }
+                Place::Here(Page::Sound) => {
+                    let settings = sound::SETTINGS.iter();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                }
+                Place::Here(Page::Power) => {
+                    let settings = power::SETTINGS.iter();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                }
+                Place::Here(Page::Keyboard) => {
+                    let settings = keyboard::SETTINGS.iter();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                    names.extend(Category::ALL.into_iter().flat_map(|category| {
+                        let actions = category.actions();
+                        let names = actions.iter().map(shortcuts::name).collect::<Vec<_>>();
+                        let page = Page::ShortcutGroup(category);
+                        names.into_iter().map(move |name| (name, page))
+                    }));
+                }
+                Place::Here(Page::Mouse(Tab::Mouse)) => {
+                    let settings = self.mouse.settings();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                }
+                Place::Here(Page::Time(_)) => {
+                    let settings = time::State::settings();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                }
+                Place::Here(Page::Apps) => names.extend(apps::State::settings()),
+                Place::Here(Page::Notifications) => {
+                    let settings = notifications::SETTINGS.iter();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                }
+                Place::Here(Page::Accessibility) => {
+                    let settings = accessibility::SETTINGS.iter();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                }
+                _ => {}
             }
             names.retain(|(name, page)| {
                 matches(name) || (page.parent().is_some() && matches(page.title()))

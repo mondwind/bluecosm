@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use cosmic_config::{Config, CosmicConfigEntry};
 use cosmic_theme::{
-    DARK_THEME_ID, Density, LIGHT_THEME_ID, Roundness, Theme,
+    BlurStrength, DARK_THEME_ID, Density, LIGHT_THEME_ID, Roundness, Theme,
     palette::{FromColor as _, Oklch, Srgb, Srgba},
 };
 use iced::Color;
@@ -115,4 +115,9 @@ fn tinted(from: Color, tint: Srgb) -> Color {
     mixed.hue = tint.hue;
     mixed.chroma = tint.chroma.min(0.05);
     color(Srgb::from_color(mixed))
+}
+
+/// How strongly a theme blurs what is behind it, from 0 to 13
+pub fn strength(blur: BlurStrength) -> u32 {
+    blur as u32
 }

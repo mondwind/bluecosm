@@ -5,6 +5,10 @@ use std::{env, fs, io, path::PathBuf};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+pub const DARK_MODE: Setting<bool> = Setting::new("com.system76.CosmicTheme.Mode", "is_dark", true);
+pub const DO_NOT_DISTURB: Setting<bool> =
+    Setting::new("com.system76.CosmicNotifications", "do_not_disturb", false);
+
 pub(crate) const COMPOSITOR: &str = "com.system76.CosmicComp";
 pub const SHAKE_TO_FIND: Setting<bool> = Setting::new(COMPOSITOR, "cursor_shake_to_find", true);
 /// In pixels. None is the size that the system starts with.
@@ -84,6 +88,11 @@ impl<T> Setting<T> {
 }
 
 impl<T: Copy + Serialize + DeserializeOwned> Setting<T> {
+    /// What COSMIC starts with
+    pub fn usual(self) -> T {
+        self.default
+    }
+
     fn user_file(self) -> PathBuf {
         self.file_in(if self.local {
             state_folder()
@@ -114,6 +123,29 @@ fn read_first<T: DeserializeOwned>(files: impl IntoIterator<Item = PathBuf>) -> 
     files.find_map(|file| ron::from_str(&fs::read_to_string(file).ok()?).ok())
 }
 
+/// A setting that isn't just a number or a choice, from the user or from the system
+pub(crate) fn read<T: DeserializeOwned>(program: &str, name: &str) -> Option<T> {
+    let folders = [user_folder(), "/usr/share".into()];
+    read_first(folders.map(|folder| folder.join("cosmic").join(program).join("v1").join(name)))
+}
+
+pub(crate) fn write<T: Serialize>(program: &str, name: &str, value: &T) -> io::Result<()> {
+    let words = ron::to_string(value).map_err(io::Error::other)?;
+    let file = user_folder()
+        .join("cosmic")
+        .join(program)
+        .join("v1")
+        .join(name);
+    write_whole(file, &words)
+}
+
+/// The set of icons that apps show
+pub fn icon_theme() -> String {
+    let folders = [user_folder(), "/usr/share".into()];
+    let files = folders.map(|folder| folder.join("cosmic/com.system76.CosmicTk/v1/icon_theme"));
+    read_first(files).unwrap_or_else(|| "Cosmic".to_owned())
+}
+
 /// Where programs keep the user's settings
 pub fn user_folder() -> PathBuf {
     folder("XDG_CONFIG_HOME", ".config")
@@ -122,6 +154,11 @@ pub fn user_folder() -> PathBuf {
 /// Where programs keep what is only true for this computer
 pub fn state_folder() -> PathBuf {
     folder("XDG_STATE_HOME", ".local/state")
+}
+
+/// Where programs keep what they can make again
+pub fn cache_folder() -> PathBuf {
+    folder("XDG_CACHE_HOME", ".cache")
 }
 
 fn folder(variable: &str, usual: &str) -> PathBuf {
@@ -147,8 +184,8 @@ mod tests {
     #[test]
     fn writes_the_file_cosmic_reads() {
         let root = env::temp_dir().join(format!("bluecosm-shell-{}", std::process::id()));
-        let file = SHAKE_TO_FIND.file_in(root.clone());
-        assert!(file.ends_with("cosmic/com.system76.CosmicComp/v1/cursor_shake_to_find"));
+        let file = DARK_MODE.file_in(root.clone());
+        assert!(file.ends_with("cosmic/com.system76.CosmicTheme.Mode/v1/is_dark"));
         write_whole(file.clone(), "false").unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "false");
         write_whole(file.clone(), "true").unwrap();
