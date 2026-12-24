@@ -1,0 +1,23 @@
+# Builds Bluecosm's desktop. The result holds only the files to install, laid out as
+# they go into the image.
+FROM registry.fedoraproject.org/fedora:45 AS build
+RUN dnf5 install -y cargo gcc git-core pkgconf-pkg-config libxkbcommon-devel wayland-devel \
+    desktop-file-utils libxml2
+WORKDIR /src
+COPY . .
+# Every program in Cargo.toml, so that a new one needs no change here
+RUN cargo install --path . --locked --no-track --root /out/usr
+RUN desktop-file-validate system/settings.desktop && \
+    xmllint --noout --nonet system/org.bluecosm.auto-login.policy
+RUN install -d /out/usr/libexec/bluecosm && \
+    mv /out/usr/bin/bluecosm-auto-login /out/usr/libexec/ && \
+    install -m755 system/cosmic-panel.sh /out/usr/libexec/bluecosm/cosmic-panel && \
+    install -Dm644 -t /out/usr/lib/systemd/user system/*.service && \
+    install -Dm644 system/settings.desktop \
+        /out/usr/share/bluecosm/desktop/com.system76.CosmicSettings.desktop && \
+    install -Dm644 -t /out/usr/share/polkit-1/actions system/org.bluecosm.auto-login.policy && \
+    install -Dm644 system/time-zone.rules /out/usr/share/polkit-1/rules.d/bluecosm-time-zone.rules && \
+    install -Dm644 system/geoclue.conf /out/etc/geoclue/conf.d/90-bluecosm.conf
+
+FROM scratch
+COPY --from=build /out/ /

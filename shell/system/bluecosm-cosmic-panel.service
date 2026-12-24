@@ -1,0 +1,6 @@
+[Unit]
+Description=Bring back COSMIC's own panel
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/bluecosm/cosmic-panel show
