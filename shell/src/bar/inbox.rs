@@ -1,0 +1,165 @@
+//! The list of notifications in the panel.
+
+use std::{collections::HashMap, time::Instant};
+
+use bluecosm_shell::{
+    apps, banners,
+    desk::Wish,
+    inbox::{self, Inbox, Note},
+    kit::Icon,
+    motion::{Motion, Slide},
+    panel::Applet,
+};
+use iced::{
+    Element, Task,
+    widget::{column, container},
+};
+
+use super::Bar;
+
+/// How high the list gets before it scrolls
+const HEIGHT: f32 = 380.0;
+
+#[derive(Default)]
+pub struct Notes {
+    pub inbox: Inbox,
+    /// The apps that show all of theirs, and how far
+    more: HashMap<String, (bool, Motion)>,
+}
+
+impl Notes {
+    pub fn is_moving(&self, now: Instant) -> bool {
+        self.more.values().any(|(_, motion)| motion.is_moving(now))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Update(inbox::Update),
+    /// Shows the app of a notification
+    Show(u32),
+    Clear(u32),
+    ClearApp(String),
+    ClearAll,
+    Undo,
+    More(String),
+}
+
+impl Bar {
+    pub fn update_inbox(&mut self, message: Message) -> Task<super::Message> {
+        let inbox = &mut self.notes.inbox;
+        match message {
+            Message::Update(update) => inbox.update(update),
+            Message::Show(id) => {
+                let Some(note) = inbox.take(id) else {
+                    return Task::none();
+                };
+                self.close();
+                let gone = Task::perform(banners::close(vec![id]), |()| super::Message::Nothing);
+                return Task::batch([gone, self.show_app(note)]);
+            }
+            Message::Clear(id) => inbox.clear(|note| note.id == id),
+            Message::ClearApp(app) => inbox.clear(|note| note.app == app),
+            Message::ClearAll => inbox.clear(|_| true),
+            Message::Undo => inbox.undo(),
+            Message::More(app) => {
+                let closed = || (false, Motion::new(0.0, 240));
+                let (is_open, motion) = self.notes.more.entry(app).or_insert_with(closed);
+                *is_open = !*is_open;
+                motion.go(f32::from(u8::from(*is_open)), self.now);
+            }
+        }
+        Task::none()
+    }
+
+    /// Once the menu is gone, what was cleared in it can't come back.
+    pub fn forget_cleared(&mut self) -> Task<super::Message> {
+        if self.shows(Applet::Notifications) {
+            return Task::none();
+        }
+        self.notes.more.clear();
+        let gone = self.notes.inbox.forget();
+        if gone.is_empty() {
+            return Task::none();
+        }
+        Task::perform(banners::close(gone), |()| super::Message::Nothing)
+    }
+
+    /// Brings the window of an app to the front, or starts it if it has none.
+    fn show_app(&self, note: Note) -> Task<super::Message> {
+        let names: Vec<String> = note.desktop.into_iter().chain([note.app]).collect();
+        let is_its = |app: &str| names.iter().any(|name| name.eq_ignore_ascii_case(app));
+        let window = self.desk.windows.iter().find(|window| is_its(&window.app));
+        if let Some(window) = window {
+            return Task::done(super::Message::Wish(Wish::Show(window.id.clone())));
+        }
+        let start = tokio::task::spawn_blocking(move || {
+            apps::open_app(&names).map_err(|why| why.to_string())
+        });
+        Task::perform(start, |done| {
+            super::text_of(done.unwrap_or_else(|why| Err(why.to_string())))
+        })
+    }
+
+    pub fn note_rows(&self) -> Vec<Element<'_, super::Message>> {
+        let kit = self.kit;
+        let send = super::Message::Inbox;
+        let inbox = &self.notes.inbox;
+        let mut rows = Vec::new();
+        if inbox.is_empty() {
+            rows.push(kit.menu_remark("No notifications"));
+        } else {
+            let mut list = Vec::new();
+            for (app, notes) in inbox.by_app() {
+                let Some((newest, older)) = notes.split_first() else {
+                    continue;
+                };
+                list.push(self.note(newest));
+                if older.is_empty() {
+                    continue;
+                }
+                let open = self.notes.more.get(app);
+                let open = open.map_or(0.0, |(_, motion)| motion.at(self.now));
+                let words = format!("{} more from {app}", older.len());
+                let more = send(Message::More(app.to_owned()));
+                list.push(kit.program_row(&words, None, Some(open), 26.0, Some(more)));
+                if open > 0.0 {
+                    let clear = send(Message::ClearApp(app.to_owned()));
+                    let words = format!("Clear all from {app}");
+                    let clear = kit.program_row(&words, None, None, 26.0, Some(clear));
+                    let older = column(older.iter().map(|note| self.note(note))).push(clear);
+                    list.push(Slide::new(older, open, kit.surface_color()).into());
+                }
+            }
+            let list = container(kit.scroll(column(list))).max_height(HEIGHT);
+            rows.push(list.into());
+        }
+        rows.push(kit.separator());
+        let cleared = inbox.cleared();
+        if cleared > 0 {
+            let end = Some(kit.menu_end(format!("{cleared} cleared")));
+            rows.push(kit.menu_row(Icon::Restart, "Undo", end, send(Message::Undo)));
+        }
+        if !inbox.is_empty() {
+            let clear = send(Message::ClearAll);
+            rows.push(kit.menu_row(Icon::Bin, "Clear all notifications", None, clear));
+        }
+        rows
+    }
+
+    fn note(&self, note: &Note) -> Element<'_, super::Message> {
+        let age = inbox::age(note.time);
+        let about = if note.app.is_empty() || note.app == note.title {
+            age
+        } else {
+            let app = self.kit.shortened(&note.app, 90.0);
+            format!("{app} · {age}")
+        };
+        self.kit.menu_note(
+            note.picture.clone(),
+            [&note.title, &about, &note.words],
+            super::Message::Inbox(Message::Show(note.id)),
+            super::Message::Inbox(Message::Clear(note.id)),
+        )
+    }
+}

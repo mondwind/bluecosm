@@ -71,7 +71,7 @@ async fn ask(
 }
 
 /// The path in a `file://` address
-fn path_of(address: &str) -> Option<PathBuf> {
+pub(crate) fn path_of(address: &str) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStringExt;
     let mut bytes = address.strip_prefix("file://")?.bytes();
     let mut path = Vec::new();

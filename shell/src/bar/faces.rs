@@ -58,7 +58,11 @@ impl Bar {
                 extras,
                 menu: menu.and_then(|menu| {
                     let (content, width) = self.menu(menu.applet)?;
-                    Some((content, menu.applet, width))
+                    let several = match menu.applet {
+                        Applet::StatusArea => self.tray.menus,
+                        _ => 0,
+                    };
+                    Some((content, (menu.applet, several), width))
                 }),
                 open: if menu.is_some() { open } else { 0.0 },
                 paint: kit.paint(cover, radius),
@@ -176,7 +180,11 @@ impl Bar {
                 } else {
                     String::new()
                 };
-                plain(with_text(icon, words))
+                let mut signs = with_text(icon, words);
+                if !self.notes.inbox.is_empty() {
+                    signs[0] = Sign::New(icon);
+                }
+                plain(signs)
             }
             Applet::Network => {
                 let wifi = system.wifi.as_ref();
@@ -237,8 +245,9 @@ impl Bar {
                 let signs = self.kit.signs(signs, self.kit.text());
                 Some(self.kit.applet(signs, false, press))
             }
+            Applet::StatusArea => self.status_area(window, host, is_open),
             // These wait for parts that Bluecosm doesn't have yet
-            Applet::StatusArea | Applet::Clipboard | Applet::ScreenKeyboard => {
+            Applet::Clipboard | Applet::ScreenKeyboard => {
                 if !self.arranges {
                     return None;
                 }

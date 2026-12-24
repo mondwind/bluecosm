@@ -4,6 +4,7 @@ use std::{
     collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 use freedesktop_desktop_entry::{
@@ -46,7 +47,7 @@ impl App {
             name: entry
                 .name(languages)
                 .map_or_else(|| entry.appid.clone(), |name| name.into_owned()),
-            icon: entry.icon().and_then(find),
+            icon: entry.icon().and_then(named),
             file: entry.path.clone(),
             command: entry.exec().map(str::to_owned),
             opens: owned(entry.mime_type()),
@@ -127,6 +128,32 @@ pub fn stop_starting(id: &str) -> io::Result<()> {
     fs::remove_file(start_folder().join(format!("{id}.desktop")))
 }
 
+/// Opens the first app that goes by one of these names, as a click on it in a menu does.
+pub fn open_app(names: &[String]) -> io::Result<()> {
+    let languages = get_languages_from_env();
+    let entries = desktop_entries(&languages);
+    let by_name = |name: &String| {
+        let is_it = |entry: &&DesktopEntry| {
+            entry.exec().is_some() && entry.name(&languages).is_some_and(|it| it == *name)
+        };
+        entries.iter().find(is_it)
+    };
+    let by_id = |name: &String| find_app_by_id(&entries, Ascii::new(name));
+    let app = names
+        .iter()
+        .find_map(|name| by_id(name).or_else(|| by_name(name)));
+    let Some(app) = app else {
+        // Many come from programs that aren't apps
+        return Ok(());
+    };
+    let done = Command::new("gio").arg("launch").arg(&app.path).status()?;
+    if done.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("{} didn't start", app.appid)))
+    }
+}
+
 /// The icon of an app
 #[derive(Debug, Clone)]
 pub enum Picture {
@@ -141,10 +168,12 @@ pub fn icon(names: &[String]) -> Option<Picture> {
     let known = names
         .iter()
         .filter_map(|name| find_app_by_id(&entries, Ascii::new(name))?.icon());
-    known.chain(names.iter().map(String::as_str)).find_map(find)
+    known
+        .chain(names.iter().map(String::as_str))
+        .find_map(named)
 }
 
-fn find(icon: &str) -> Option<Picture> {
+pub(crate) fn named(icon: &str) -> Option<Picture> {
     if icon.starts_with('/') {
         return open(Path::new(icon));
     }
@@ -157,7 +186,7 @@ fn find(icon: &str) -> Option<Picture> {
     open(&look(&icon_theme()).or_else(|| look("hicolor"))?)
 }
 
-fn open(file: &Path) -> Option<Picture> {
+pub(crate) fn open(file: &Path) -> Option<Picture> {
     if file.extension().is_some_and(|kind| kind == "svg") {
         return Some(Picture::Svg(svg::Handle::from_path(file)));
     }

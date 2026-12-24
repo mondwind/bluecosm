@@ -1,5 +1,7 @@
 //! What applets in the panel are made of: their buttons, workspaces, and the rows of their menus.
 
+use std::f32::consts::PI;
+
 use iced::{
     Alignment, Background, Border, Color, Element, Length, Theme, border, color,
     widget::{button, column, container, mouse_area, row, space, stack, text},
@@ -8,7 +10,7 @@ use iced::{
 use crate::{
     apps::Picture,
     islands::Paint,
-    kit::{Colors, Icon},
+    kit::{CHECK, Colors, Icon},
     panel::Edge,
     window_lines::{Line, WindowLines},
 };
@@ -42,10 +44,14 @@ pub struct Space<M> {
 /// What an applet shows
 pub enum Sign<'a> {
     Icon(Icon),
+    /// One with a dot, since there is something new
+    New(Icon),
     /// Such as "de"
     Words(String),
     /// Of a program from elsewhere
     Picture(&'a Picture),
+    /// The same, in the colour of the words around it
+    Symbol(&'a Picture),
 }
 
 impl Colors {
@@ -112,8 +118,20 @@ impl Colors {
                 .center_x(LEAST - 14.0)
                 .into(),
             Sign::Icon(icon) => self.sized(icon, ink, SYMBOL),
+            Sign::New(icon) => {
+                let dot = container(space().width(6).height(6)).style(move |_: &Theme| {
+                    container::Style {
+                        background: Some(self.accent.into()),
+                        border: border::rounded(3),
+                        ..container::Style::default()
+                    }
+                });
+                let symbol = container(self.sized(icon, ink, SYMBOL)).padding([0, 1]);
+                stack![symbol, container(dot).align_right(Length::Fill)].into()
+            }
             Sign::Words(words) => self.words(words, WORDS, ink),
-            Sign::Picture(picture) => shown(picture, FOREIGN),
+            Sign::Picture(picture) => shown(picture, FOREIGN, None),
+            Sign::Symbol(picture) => shown(picture, FOREIGN, Some(ink)),
         });
         row(signs).spacing(7).align_y(Alignment::Center).into()
     }
@@ -271,7 +289,7 @@ impl Colors {
         message: M,
     ) -> Element<'a, M> {
         let picture = match picture {
-            Some(picture) => shown(picture, 20.0),
+            Some(picture) => shown(picture, 20.0, None),
             None => self.sized(Icon::Window, self.quiet, 20.0),
         };
         let content = row![
@@ -286,6 +304,54 @@ impl Colors {
             .width(Length::Fill)
             .height(ROW);
         container(press).padding([0, 8]).into()
+    }
+
+    /// A row of the menu of a program: whether it is ticked, if it can be, and how far the rows under
+    /// it are open, if it has some. Without a message it can't be used now.
+    pub fn program_row<'a, M: Clone + 'a>(
+        self,
+        words: &str,
+        mark: Option<bool>,
+        more: Option<f32>,
+        indent: f32,
+        message: Option<M>,
+    ) -> Element<'a, M> {
+        let ink = if message.is_some() {
+            self.text
+        } else {
+            self.quiet
+        };
+        let mark = mark.map(|on| -> Element<'a, M> {
+            if on {
+                self.sized(Icon::Check, self.accent, CHECK)
+            } else {
+                space().width(CHECK).into()
+            }
+        });
+        let arrow = more.map(|open| self.arrow(Icon::ChevronDown, 14.0, open * PI));
+        let content = row![]
+            .push(mark)
+            .push(self.words(self.fit(words, BODY, 210.0), BODY, ink))
+            .push(space().width(Length::Fill))
+            .push(arrow)
+            .spacing(10)
+            .align_y(Alignment::Center);
+        let content = container(content).center_y(Length::Fill);
+        let padding = iced::padding::left(8.0 + indent).right(8);
+        let line: Element<'a, M> = match message {
+            Some(message) => self
+                .press(content, message)
+                .padding(padding)
+                .width(Length::Fill)
+                .height(ROW)
+                .into(),
+            None => container(content)
+                .padding(padding)
+                .width(Length::Fill)
+                .height(ROW)
+                .into(),
+        };
+        container(line).padding([0, 8]).into()
     }
 
     /// All of a menu, with room at the end that is away from the applets
@@ -374,6 +440,55 @@ impl Colors {
         .into()
     }
 
+    /// A notification: its title, where and when it is from, and its words
+    pub fn menu_note<'a, M: Clone + 'a>(
+        self,
+        picture: Option<Picture>,
+        [title, about, words]: [&str; 3],
+        show: M,
+        clear: M,
+    ) -> Element<'a, M> {
+        // Next to the picture and the button that clears it
+        const ROOM: f32 = 254.0;
+        let picture = match picture {
+            Some(picture) => shown(&picture, FOREIGN, None),
+            None => self.sized(Icon::Bell, self.quiet, SYMBOL),
+        };
+        let title_room = ROOM - self.width(about, TINY) - 8.0;
+        let title = text(self.fit(title, BODY, title_room))
+            .size(BODY)
+            .font(self.strong())
+            .color(self.text)
+            .wrapping(text::Wrapping::None);
+        let top = row![
+            title,
+            space().width(Length::Fill),
+            self.words(about.to_owned(), TINY, self.quiet)
+        ]
+        .align_y(Alignment::Center);
+        let words = (!words.is_empty()).then(|| {
+            // Two lines, of which the first rarely ends at the edge
+            text(self.fit(words, SMALL, ROOM * 1.8))
+                .size(SMALL)
+                .font(self.font)
+                .color(self.quiet)
+        });
+        let clear = self
+            .press(self.sized(Icon::Close, self.quiet, 14.0), clear)
+            .padding(3);
+        let content = row![
+            container(picture).padding(iced::padding::top(1)),
+            column![top].push(words).spacing(2).width(ROOM),
+            clear,
+        ]
+        .spacing(10);
+        let press = self
+            .press(content, show)
+            .padding(iced::padding::all(8).right(4))
+            .width(Length::Fill);
+        container(press).padding([0, 8]).into()
+    }
+
     /// A small remark in a menu, which can take several lines
     pub fn menu_remark<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
         let words = text(words).size(TINY).font(self.font).color(self.quiet);
@@ -398,11 +513,12 @@ pub fn with_wheel<'a, M: Clone + 'a>(
         .into()
 }
 
-fn shown<'a, M: 'a>(picture: &Picture, size: f32) -> Element<'a, M> {
+fn shown<'a, M: 'a>(picture: &Picture, size: f32, ink: Option<Color>) -> Element<'a, M> {
     match picture {
         Picture::Svg(handle) => iced::widget::svg(handle.clone())
             .width(size)
             .height(size)
+            .style(move |_: &Theme, _| iced::widget::svg::Style { color: ink })
             .into(),
         Picture::Image(handle) => iced::widget::image(handle.clone())
             .width(size)

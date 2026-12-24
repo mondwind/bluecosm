@@ -5,8 +5,10 @@
 
 mod arrange;
 mod faces;
+mod inbox;
 mod menus;
 mod status;
+mod tray;
 
 use std::{
     collections::HashMap,
@@ -117,6 +119,8 @@ struct Bar {
     quiet: Quiet,
     load: Load,
     awake: Option<status::Awake>,
+    tray: tray::Tray,
+    notes: inbox::Notes,
     /// The size of islands, and how square they are at the edge
     gap: Motion,
     square: Motion,
@@ -153,6 +157,8 @@ enum Message {
     Quiet(Option<quiet::Length>),
     PowerMode(power::Mode),
     Awake,
+    Tray(tray::Message),
+    Inbox(inbox::Message),
     Volume(i32),
     Mute,
     Start(&'static [&'static str]),
@@ -234,6 +240,8 @@ impl Bar {
             quiet: Quiet::default(),
             load: Load::default(),
             awake: None,
+            tray: tray::Tray::default(),
+            notes: inbox::Notes::default(),
             gap: Motion::new(gap(&panel), 320),
             square: Motion::new(square(&panel), 320),
             volume: None,
@@ -282,6 +290,10 @@ impl Bar {
                 .subscription(self.shows(Applet::QuickMenu))
                 .map(Message::Quick),
             Subscription::run(asked_to_close),
+            Subscription::run(bluecosm_shell::tray::follow)
+                .map(|update| Message::Tray(tray::Message::Update(update))),
+            Subscription::run(bluecosm_shell::inbox::follow)
+                .map(|update| Message::Inbox(inbox::Message::Update(update))),
             Subscription::run(desk::follow).map(Message::Desk),
             Subscription::run(seat::layout).map(Message::Source),
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Second),
@@ -295,9 +307,17 @@ impl Bar {
         menus.any(|menu| menu.applet == applet)
     }
 
+    fn is_open_at(&self, window: window::Id, place: Place, applet: Applet) -> bool {
+        let opened = Some(Opened { place, applet });
+        let mut screens = self.screens.iter();
+        screens.any(|it| it.window == window && it.menu == opened && it.open.at(self.now) >= 1.0)
+    }
+
     fn is_moving(&self) -> bool {
         let now = self.now;
         self.gap.is_moving(now)
+            || self.tray.is_moving(now)
+            || self.notes.is_moving(now)
             || self.square.is_moving(now)
             || self.screens.iter().any(|screen| {
                 let motions = [screen.open, screen.strip, screen.hidden];
@@ -323,7 +343,7 @@ impl Bar {
     fn update(&mut self, message: Message) -> Task<Message> {
         self.now = Instant::now();
         let task = self.act(message);
-        Task::batch([task, self.settle()])
+        Task::batch([task, self.settle(), self.forget_cleared()])
     }
 
     fn act(&mut self, message: Message) -> Task<Message> {
@@ -408,6 +428,8 @@ impl Bar {
                     }
                 }
             }
+            Message::Tray(message) => return self.update_tray(message),
+            Message::Inbox(message) => return self.update_inbox(message),
             Message::Volume(by) => {
                 if let Some(volume) = self.quick.sound.volume() {
                     let volume = volume.saturating_add_signed(by).min(100);
@@ -481,7 +503,7 @@ impl Bar {
         if self.panel.place_of(Applet::SystemLoad).is_some() {
             self.load.measure();
         }
-        Task::none()
+        self.refresh_tray()
     }
 
     /// Shows the volume for a moment if it isn't as it was.
