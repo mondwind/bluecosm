@@ -42,6 +42,10 @@ it can hide. All of this is in `~/.config/bluecosm/panel.ron`.
 The status area has the icons of programs that run in the background. A click does what the program
 wants, and a right click opens its menu inside the island.
 
+The bell lists the notifications since the panel started. A click on one shows its app, but not what the
+notification is about, since only the panel that the session starts may tell an app that. Cleared ones can
+come back until the menu closes.
+
 COSMIC's own panel should not run at the same edge. Clipboard and on-screen keyboard are in the list
 of applets, but they show nothing yet. "Show keys while Super is held" has no effect yet.
 
@@ -144,6 +148,7 @@ All programs share these files:
 - `src/paper.rs`, `src/pen.rs`: the place to try a pen, and how hard it presses
 - `src/quiet.rs`: Do Not Disturb, and what turns it on and off
 - `src/banners.rs`: COSMIC's settings for banners, and a real one to try them
+- `src/inbox.rs`: the notifications that arrived, for the panel
 - `src/notices.rs`: the controls of the Notifications page
 - `src/mixer.rs`: the controls of the Sound page
 - `src/listen.rs`: how loud a microphone hears, and the sound that tests an output, through `pw-cat`

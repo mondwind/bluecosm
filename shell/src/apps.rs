@@ -4,6 +4,7 @@ use std::{
     collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 use freedesktop_desktop_entry::{
@@ -125,6 +126,32 @@ pub fn start(app: &App) -> io::Result<()> {
 
 pub fn stop_starting(id: &str) -> io::Result<()> {
     fs::remove_file(start_folder().join(format!("{id}.desktop")))
+}
+
+/// Opens the first app that goes by one of these names, as a click on it in a menu does.
+pub fn open_app(names: &[String]) -> io::Result<()> {
+    let languages = get_languages_from_env();
+    let entries = desktop_entries(&languages);
+    let by_name = |name: &String| {
+        let is_it = |entry: &&DesktopEntry| {
+            entry.exec().is_some() && entry.name(&languages).is_some_and(|it| it == *name)
+        };
+        entries.iter().find(is_it)
+    };
+    let by_id = |name: &String| find_app_by_id(&entries, Ascii::new(name));
+    let app = names
+        .iter()
+        .find_map(|name| by_id(name).or_else(|| by_name(name)));
+    let Some(app) = app else {
+        // Many come from programs that aren't apps
+        return Ok(());
+    };
+    let done = Command::new("gio").arg("launch").arg(&app.path).status()?;
+    if done.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("{} didn't start", app.appid)))
+    }
 }
 
 /// The icon of an app
