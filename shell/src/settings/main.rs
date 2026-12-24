@@ -642,6 +642,10 @@ impl Window {
         (window, Task::batch(tasks))
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "only while the settings are open, until every page is told of changes"
+    )]
     fn subscription(&self) -> Subscription<Message> {
         // Asks about the moment on screen, so the end of a movement gets drawn too
         let moving = self.symbol.is_moving(self.now)
@@ -706,6 +710,7 @@ impl Window {
     fn read_system(&self) -> Task<Message> {
         let changes = self.changes;
         let details = Details {
+            only: None,
             adapter: self.wifi.adapter(),
             networks: self.page == Page::Wifi,
             connections: self.page == Page::Network,

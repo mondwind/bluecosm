@@ -428,8 +428,10 @@ impl Panel {
     }
 }
 
-fn file() -> PathBuf {
-    config::user_folder().join("bluecosm/panel.ron")
+pub(crate) const FILE: &str = "panel.ron";
+
+pub(crate) fn file() -> PathBuf {
+    config::user_folder().join("bluecosm").join(FILE)
 }
 
 #[cfg(test)]

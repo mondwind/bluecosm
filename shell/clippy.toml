@@ -1,0 +1,5 @@
+# Our performance rules, see PERFORMANCE.md
+disallowed-methods = [
+    { path = "iced::time::every", reason = "it wakes the computer up again and again. Follow what changes instead, or say in an `expect` why nothing tells" },
+    { path = "iced::time::repeat", reason = "it wakes the computer up again and again" },
+]

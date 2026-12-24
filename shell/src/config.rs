@@ -1,7 +1,10 @@
 //! COSMIC keeps each setting in a small file of its own. COSMIC's programs watch these
 //! files, so a change made here takes effect in them right away.
 
-use std::{env, fs, io, path::PathBuf};
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -158,6 +161,18 @@ impl<T> Setting<T> {
     }
 }
 
+impl<T> Setting<T> {
+    /// Where the user's own choice is kept
+    pub(crate) fn folder(self) -> PathBuf {
+        let root = if self.local {
+            state_folder()
+        } else {
+            user_folder()
+        };
+        root.join("cosmic").join(self.program).join("v1")
+    }
+}
+
 impl<T: Copy + Serialize + DeserializeOwned> Setting<T> {
     /// What COSMIC starts with
     pub fn usual(self) -> T {
@@ -165,11 +180,7 @@ impl<T: Copy + Serialize + DeserializeOwned> Setting<T> {
     }
 
     fn user_file(self) -> PathBuf {
-        self.file_in(if self.local {
-            state_folder()
-        } else {
-            user_folder()
-        })
+        self.folder().join(self.name)
     }
 
     fn file_in(self, root: PathBuf) -> PathBuf {
@@ -251,9 +262,17 @@ fn folder(variable: &str, usual: &str) -> PathBuf {
 pub fn write_whole(file: PathBuf, words: &str) -> io::Result<()> {
     let folder = file.parent().expect("the file is inside a folder");
     fs::create_dir_all(folder)?;
-    let new = folder.join(format!(".bluecosm-{}", std::process::id()));
+    let new = folder.join(format!("{UNFINISHED}{}", std::process::id()));
     fs::write(&new, words)?;
     fs::rename(new, file)
+}
+
+const UNFINISHED: &str = ".bluecosm-";
+
+/// Whether this file only waits to take the place of another
+pub(crate) fn is_unfinished(file: &Path) -> bool {
+    let name = file.file_name().and_then(|name| name.to_str());
+    name.is_some_and(|name| name.starts_with(UNFINISHED))
 }
 
 #[cfg(test)]

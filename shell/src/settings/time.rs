@@ -262,7 +262,7 @@ impl State {
         }
         Subscription::batch([
             Subscription::run(clock::watch).map(Message::Clock),
-            iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
+            Subscription::run_with(true, clock::ticks).map(|()| Message::Tick),
         ])
     }
 

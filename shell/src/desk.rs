@@ -90,6 +90,25 @@ pub enum Wish {
 }
 
 impl Desk {
+    /// Whether nobody could tell them apart in a panel. The title of a window counts only while it
+    /// is in use and `titles` is on, and where windows are only if `areas` is.
+    pub fn looks_like(&self, other: &Self, titles: bool, areas: bool) -> bool {
+        let is_alike = |(one, other): (&Window, &Window)| {
+            let title = !titles || !other.is_active || one.title == other.title;
+            let area = !areas || one.areas == other.areas;
+            title
+                && area
+                && one.id == other.id
+                && one.app == other.app
+                && one.workspaces == other.workspaces
+                && (one.is_active, one.is_maximized) == (other.is_active, other.is_maximized)
+                && one.is_minimized == other.is_minimized
+        };
+        self.workspaces == other.workspaces
+            && self.windows.len() == other.windows.len()
+            && self.windows.iter().zip(&other.windows).all(is_alike)
+    }
+
     /// The workspaces of a display
     pub fn on<'a>(&'a self, display: &'a str) -> impl Iterator<Item = &'a Workspace> {
         let is_there = move |workspace: &&'a Workspace| {

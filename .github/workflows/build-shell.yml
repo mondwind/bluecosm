@@ -33,6 +33,7 @@ jobs:
         run: >-
           dnf5 install -y cargo clippy rustfmt gcc git-core pkgconf-pkg-config
           libxkbcommon-devel wayland-devel
+          sway dbus-daemon dejavu-sans-fonts findutils gawk
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -43,6 +44,12 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets --locked -- --deny warnings
           cargo test --locked
+
+      - name: Check that the panel rests
+        working-directory: shell
+        run: |
+          cargo build --locked --bin bluecosm-panel
+          checks/at-rest.sh
 
   # Only main publishes. The system image takes the programs from here.
   publish:

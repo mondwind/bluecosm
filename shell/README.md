@@ -10,6 +10,8 @@ It is a prototype. The system image includes it, switched off:
   dock then opens. COSMIC's own panel goes, and its dock stays.
 - `ujust uninstall-bluecosm-desktop` turns all of it off again and brings COSMIC's panel and settings back.
 
+[PERFORMANCE.md](PERFORMANCE.md) has the rules that keep the shell light, and how they are checked.
+
 If the panel keeps crashing, COSMIC's own comes back by itself until you log in again.
 
 Going back to a system version without these programs doesn't bring COSMIC's panel back, so turn the

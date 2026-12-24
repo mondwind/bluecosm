@@ -14,7 +14,10 @@ use zbus::{
     object_server::SignalEmitter,
 };
 
-use crate::apps::{self, Picture};
+use crate::{
+    apps::{self, Picture},
+    bus,
+};
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
@@ -119,12 +122,14 @@ impl Programs {
         }
     }
 
-    /// What is in the menu of an icon now
-    pub async fn menu(self, item: Item) -> Vec<Row> {
+    /// What is in the menu of an icon now. It may only just open, or show already.
+    pub async fn menu(self, item: Item, opens: bool) -> Vec<Row> {
         let read = async {
             let menu = self.menu_proxy(&item).await?;
-            // Those that make their menu only when it opens need to know. Others don't answer this.
-            let _: zbus::Result<bool> = menu.call("AboutToShow", &(0_i32,)).await;
+            if opens {
+                // Those that make their menu only now need to know. Others don't answer this.
+                let _: zbus::Result<bool> = menu.call("AboutToShow", &(0_i32,)).await;
+            }
             let nothing: &[&str] = &[];
             let layout = menu.call("GetLayout", &(0_i32, -1_i32, nothing)).await?;
             let (_, root): (u32, Layout) = layout;
@@ -138,6 +143,15 @@ impl Programs {
             }
             Err(_) => Vec::new(),
         }
+    }
+
+    /// Something whenever the program changes this menu
+    pub async fn menu_changes(self, item: Item) -> zbus::Result<impl Stream<Item = ()>> {
+        let rule = MatchRule::builder().msg_type(Type::Signal);
+        let rule = rule.sender(item.address.program).interface(MENU);
+        let rule = rule.path(item.menu.unwrap_or_default()).build()?;
+        let changes = MessageStream::for_match_rule(rule, &self.0, None).await?;
+        Ok(bus::together(changes.map(|_| ())))
     }
 
     /// Clicks a row of a menu.

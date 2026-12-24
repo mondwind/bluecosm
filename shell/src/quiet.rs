@@ -4,6 +4,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs, io,
+    path::PathBuf,
     process::Stdio,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -102,6 +103,11 @@ impl Kept {
         };
         (self, self.was_on)
     }
+}
+
+/// Where all that it depends on is kept
+pub(crate) fn folders() -> Vec<PathBuf> {
+    vec![DO_NOT_DISTURB.folder(), HOURS.folder(), KEPT.folder()]
 }
 
 /// How it is with Do Not Disturb

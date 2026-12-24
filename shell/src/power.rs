@@ -7,21 +7,26 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use futures::{StreamExt as _, stream};
+use futures::{Stream, StreamExt as _, stream};
 use serde::{Deserialize, Serialize};
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, Proxy, fdo::PropertiesProxy};
 
-use crate::{config::Setting, kit::Icon};
+use crate::{
+    bus::{self, Signals},
+    config::Setting,
+    kit::Icon,
+};
 
-const UPOWER: &str = "org.freedesktop.UPower";
+pub(crate) const UPOWER: &str = "org.freedesktop.UPower";
 const UPOWER_PATH: &str = "/org/freedesktop/UPower";
 const DEVICE: &str = "org.freedesktop.UPower.Device";
 /// All batteries as one
 const ALL: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
-const MODES: &str = "org.freedesktop.UPower.PowerProfiles";
-const MODES_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
+pub(crate) const MODES: &str = "org.freedesktop.UPower.PowerProfiles";
+pub(crate) const MODES_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
 /// What computers from System76 have
-const SYSTEM76: &str = "com.system76.PowerDaemon";
+pub(crate) const SYSTEM76: &str = "com.system76.PowerDaemon";
+pub(crate) const SYSTEM76_PATH: &str = "/com/system76/PowerDaemon";
 
 const IDLE: &str = "com.system76.CosmicIdle";
 /// In milliseconds, as COSMIC keeps them. None is never.
@@ -113,7 +118,7 @@ async fn modes(bus: &Connection) -> zbus::Result<Proxy<'static>> {
 }
 
 async fn system76(bus: &Connection) -> zbus::Result<Proxy<'static>> {
-    Proxy::new(bus, SYSTEM76, "/com/system76/PowerDaemon", SYSTEM76).await
+    Proxy::new(bus, SYSTEM76, SYSTEM76_PATH, SYSTEM76).await
 }
 
 /// The power mode. None if no service for it runs.
@@ -258,7 +263,7 @@ pub type Slot = Option<(f64, bool)>;
 pub const SLOTS: usize = 24;
 const SLOT: u64 = 30 * 60;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Batteries {
     /// None if the computer has no battery
     pub own: Option<Battery>,
@@ -277,8 +282,30 @@ pub async fn read(past: bool) -> Batteries {
     }
 }
 
+/// The batteries, now and whenever something about them changes
+pub fn follow() -> impl Stream<Item = Batteries> {
+    let start = async {
+        let bus = bus::system().await?;
+        let signals = [
+            Signals::About(UPOWER, UPOWER_PATH),
+            Signals::Below(UPOWER, "/org/freedesktop/UPower/devices"),
+        ];
+        bus::changes(&bus, &signals).await
+    };
+    stream::once(start).flat_map(|changes| match changes {
+        Ok(changes) => stream::once(async {})
+            .chain(changes)
+            .then(|()| read(false))
+            .boxed(),
+        Err(why) => {
+            eprintln!("The batteries can't be followed: {why}");
+            stream::empty().boxed()
+        }
+    })
+}
+
 async fn try_read(past: bool) -> zbus::Result<Batteries> {
-    let bus = Connection::system().await?;
+    let bus = bus::system().await?;
     let mut batteries = Batteries {
         own: read_own(&bus).await?,
         ..Batteries::default()

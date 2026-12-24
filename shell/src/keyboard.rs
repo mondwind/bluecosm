@@ -1,7 +1,7 @@
 //! How the keyboard types: the layouts, what some keys do, and how fast a held key repeats.
 //! COSMIC's compositor reads all of it from its settings.
 
-use std::{cmp::Ordering, io};
+use std::{cmp::Ordering, io, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 use xkb_data::KeyboardLayout;
@@ -250,13 +250,20 @@ impl Jobs {
     }
 }
 
+const FILE: &str = "xkb_config";
+
+/// The folder with COSMIC's file for it, and the name of that
+pub(crate) fn place() -> (PathBuf, Option<&'static str>) {
+    (NUMLOCK.folder(), Some(FILE))
+}
+
 impl Typing {
     pub fn read() -> Self {
-        config::read(COMPOSITOR, "xkb_config").unwrap_or_default()
+        config::read(COMPOSITOR, FILE).unwrap_or_default()
     }
 
     pub fn write(&self) -> io::Result<()> {
-        config::write(COMPOSITOR, "xkb_config", self)
+        config::write(COMPOSITOR, FILE, self)
     }
 
     pub fn sources(&self) -> Vec<Source> {

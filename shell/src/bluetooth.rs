@@ -19,7 +19,7 @@ use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Proxy};
 
 use crate::{attempt::Failure, kit::Icon};
 
-const BLUEZ: &str = "org.bluez";
+pub(crate) const BLUEZ: &str = "org.bluez";
 const ADAPTER: &str = "org.bluez.Adapter1";
 const DEVICE: &str = "org.bluez.Device1";
 const BATTERY: &str = "org.bluez.Battery1";

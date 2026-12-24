@@ -326,14 +326,13 @@ impl Bar {
     fn date_and_time(&self) -> String {
         let time = self.time.datetime();
         let mut parts = Vec::new();
-        if bluecosm_shell::clock::WEEKDAY.read() {
+        if self.extras.weekday {
             parts.push(self.formats.short_weekday(time));
         }
-        if bluecosm_shell::clock::DATE.read() {
+        if self.extras.date {
             parts.push(self.formats.short_day(time));
         }
-        let seconds = bluecosm_shell::clock::SECONDS.read();
-        parts.push(self.formats.time(time, seconds));
+        parts.push(self.formats.time(time, self.extras.seconds));
         parts.join("  ")
     }
 
