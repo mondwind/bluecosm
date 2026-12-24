@@ -1,5 +1,8 @@
 //! The desktop in miniature, to show what a setting does before it is felt.
 
+pub mod spaces;
+pub mod windows;
+
 use iced::{
     Color, Element, Length, Point, Rectangle, Size, Vector, alignment::Horizontal, color,
     mouse::Interaction, widget::column,
@@ -435,7 +438,9 @@ impl Colors {
             .spacing(6)
             .width(Length::Fill)
             .align_x(Horizontal::Center);
-        self.above((content, size.height + 24.0), width)
+        // With less room the stage gets smaller
+        let share = (width / size.width).min(1.0);
+        self.above((content, size.height * share + 24.0), width)
     }
 
     fn fonts(self) -> [iced::Font; 2] {

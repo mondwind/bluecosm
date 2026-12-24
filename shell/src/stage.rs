@@ -8,6 +8,7 @@ use iced::{
     advanced::{
         Clipboard, Layout, Shell, Text, Widget, layout, mouse,
         renderer::{Quad, Renderer as _, Style},
+        svg::{self, Renderer as _},
         text::{self, Renderer as _},
         widget::{Tree, tree},
     },
@@ -15,6 +16,7 @@ use iced::{
 };
 
 use crate::{
+    kit::Icon,
     motion::{Motion, mix},
     switch::between,
 };
@@ -31,6 +33,7 @@ pub struct Piece {
     name: Name,
     look: Look,
     words: Option<String>,
+    icon: Option<Icon>,
     is_bold: bool,
     /// Nothing outside of this shows
     clip: Option<Rectangle>,
@@ -91,6 +94,7 @@ impl Piece {
                 line: (Color::TRANSPARENT, 0.0),
             },
             words: None,
+            icon: None,
             is_bold: false,
             clip: None,
         }
@@ -106,6 +110,19 @@ impl Piece {
     ) -> Self {
         Self {
             words: Some(words.into()),
+            ..Self::new(name, index, area, 0.0, color)
+        }
+    }
+
+    pub fn icon(
+        name: &'static str,
+        index: usize,
+        area: [f32; 4],
+        icon: Icon,
+        color: Color,
+    ) -> Self {
+        Self {
+            icon: Some(icon),
             ..Self::new(name, index, area, 0.0, color)
         }
     }
@@ -412,6 +429,17 @@ impl<M> Widget<M, Theme, Renderer> for Stage<'_, M> {
                             wrapping: text::Wrapping::None,
                         };
                         renderer.fill_text(words, area.center(), look.fill, visible);
+                        continue;
+                    }
+                    if let Some(icon) = flight.piece.icon {
+                        let picture = svg::Handle::from_memory(icon.bytes());
+                        // The color of a picture has no say in how clear it is
+                        let ink = Color {
+                            a: 1.0,
+                            ..look.fill
+                        };
+                        let picture = svg::Svg::new(picture).color(ink).opacity(look.fill.a);
+                        renderer.draw_svg(picture, area, visible);
                         continue;
                     }
                     let quad = Quad {

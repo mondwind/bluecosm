@@ -6,10 +6,13 @@ use std::collections::BTreeMap;
 use cosmic_config::{Config, ConfigGet, ConfigSet};
 use cosmic_settings_config::shortcuts::{
     self,
-    action::{Direction, FocusDirection, Orientation, ResizeDirection, System},
+    action::{Direction, FocusDirection, Orientation, ResizeDirection},
     is_forbidden_unmodified_keysym,
 };
-pub use cosmic_settings_config::{Action, Binding, Shortcuts, shortcuts::Modifiers};
+pub use cosmic_settings_config::{
+    Action, Binding, Shortcuts,
+    shortcuts::{Modifiers, action::System},
+};
 use iced::keyboard::{self, Location, key::Named};
 use xkbcommon::xkb::{self, Keysym};
 
