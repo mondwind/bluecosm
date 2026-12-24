@@ -62,6 +62,7 @@ impl Bar {
                 Some((self.framed(kit, vec![list]), 260.0))
             }
             Applet::Notifications => Some((self.notifications(), 340.0)),
+            Applet::Clipboard => Some((self.clipboard(), 320.0)),
             Applet::Battery => Some((self.battery(self.batteries.own.as_ref()?), 300.0)),
             Applet::Power => Some((self.power(), 240.0)),
             Applet::WindowName => {

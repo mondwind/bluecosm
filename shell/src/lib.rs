@@ -9,6 +9,7 @@ pub mod auto_login;
 pub mod banners;
 pub mod bluetooth;
 pub mod charge;
+pub mod clips;
 pub mod clock;
 mod columns;
 pub mod config;

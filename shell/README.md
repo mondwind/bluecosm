@@ -46,8 +46,11 @@ The bell lists the notifications since the panel started. A click on one shows i
 notification is about, since only the panel that the session starts may tell an app that. Cleared ones can
 come back until the menu closes.
 
-COSMIC's own panel should not run at the same edge. Clipboard and on-screen keyboard are in the list
-of applets, but they show nothing yet. "Show keys while Super is held" has no effect yet.
+The clipboard has the last 30 things that you copied, also pictures and files. A click puts one back into
+the clipboard. They stay in memory only, and passwords from password managers are left out.
+
+COSMIC's own panel should not run at the same edge. The on-screen keyboard is in the list of
+applets, but it shows nothing yet. "Show keys while Super is held" has no effect yet.
 
 ## Settings
 
@@ -148,6 +151,7 @@ All programs share these files:
 - `src/paper.rs`, `src/pen.rs`: the place to try a pen, and how hard it presses
 - `src/quiet.rs`: Do Not Disturb, and what turns it on and off
 - `src/banners.rs`: COSMIC's settings for banners, and a real one to try them
+- `src/clips.rs`: what was copied lately, for the panel
 - `src/inbox.rs`: the notifications that arrived, for the panel
 - `src/notices.rs`: the controls of the Notifications page
 - `src/mixer.rs`: the controls of the Sound page
