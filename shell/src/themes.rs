@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// When the files of the themes last changed
-pub type Seen = [Option<SystemTime>; 5];
+pub type Changed = [Option<SystemTime>; 5];
 
 pub fn is_dark() -> bool {
     let mode = ThemeMode::config().map(|mode| ThemeMode::get_entry(&mode));
@@ -49,7 +49,7 @@ fn read(dark: bool) -> Result<Colors, cosmic_config::Error> {
 }
 
 /// To know whether to read them again
-pub fn seen() -> Seen {
+pub fn changed() -> Changed {
     let ids = [
         ("com.system76.CosmicTheme.Dark", 2),
         ("com.system76.CosmicTheme.Dark.Builder", 2),

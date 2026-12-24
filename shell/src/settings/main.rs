@@ -270,7 +270,7 @@ struct Window {
     /// The colours of COSMIC's theme, whether it is dark, and when its files were last changed
     look: Colors,
     dark: bool,
-    seen: themes::Seen,
+    changed: themes::Changed,
     /// Whether the compositor can blur what is behind the window
     blurs: bool,
     accessibility: accessibility::State,
@@ -340,7 +340,7 @@ impl Window {
             now: Instant::now(),
             look: themes::look(dark),
             dark,
-            seen: themes::seen(),
+            changed: themes::changed(),
             blurs: false,
             accessibility: accessibility::State::read(),
         };
@@ -441,9 +441,9 @@ impl Window {
             Message::Uncover => self.uncover(),
             Message::Refresh => {
                 self.accessibility = accessibility::State::read();
-                let seen = themes::seen();
-                if seen != self.seen {
-                    self.seen = seen;
+                let changed = themes::changed();
+                if changed != self.changed {
+                    self.changed = changed;
                     self.dark = themes::is_dark();
                     self.look = themes::look(self.dark);
                 }
