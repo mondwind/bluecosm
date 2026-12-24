@@ -39,6 +39,21 @@ pub fn layout() -> impl Stream<Item = usize> {
     receiver
 }
 
+/// Changes to another layout, by its place among those that are set up.
+pub fn choose(layout: usize) -> Result<(), Box<dyn std::error::Error>> {
+    let connection = Connection::connect_to_env()?;
+    let (globals, mut events): (_, EventQueue<Listener>) = registry_queue_init(&connection)?;
+    let queue = events.handle();
+    let seat: WlSeat = globals.bind(&queue, 1..=1, ())?;
+    let manager: ZcosmicKeyboardLayoutManagerV1 = globals.bind(&queue, 1..=1, ())?;
+    let keyboard = seat.get_keyboard(&queue, ());
+    let layouts = manager.get_keyboard_layout(&keyboard, &queue, ());
+    layouts.set_group(layout.try_into()?);
+    // Until the compositor has heard of it
+    events.roundtrip(&mut Listener(mpsc::unbounded().0))?;
+    Ok(())
+}
+
 /// Whoever wants to know the layout
 struct Listener(mpsc::UnboundedSender<usize>);
 
