@@ -11,6 +11,8 @@ on:
       - '.github/workflows/build-disk.yml'
       - 'app/**'
       - '.github/workflows/build-app.yml'
+      - 'shell/**'
+      - '.github/workflows/build-shell.yml'
   schedule:
     - cron: '05 10 * * 1'  # Mondays, 10:05 UTC
   push:
@@ -23,9 +25,11 @@ on:
       - '.github/workflows/build-disk.yml'
       - 'app/**'
       - '.github/workflows/build-app.yml'
-  # A new version of the app was published, and the image takes the app from there
+      - 'shell/**'
+      - '.github/workflows/build-shell.yml'
+  # A new version of the app or the desktop was published, and the image takes them from there
   workflow_run:
-    workflows: [Build app]
+    workflows: [Build app, Build shell]
     types: [completed]
     branches:
       - main

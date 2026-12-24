@@ -10,6 +10,7 @@ A lean Fedora image with the COSMIC desktop. It is in a testing phase: expect it
 - **Homebrew:** built in, for command-line tools. Try `brew install <tool>`
 - **Prompt:** an optional [Starship](https://starship.rs) prompt that shows which toolbox or container you're in. Run `ujust install-starship`
 - **Virtual machines:** QEMU, libvirt and Virtual Machine Manager, switched off until you turn them on in the Bluecosm app
+- **Bluecosm's own desktop:** an optional panel, quick menu and settings on top of COSMIC, in [shell/](shell/README.md). Run `ujust install-bluecosm-desktop` to turn it on, and `ujust uninstall-bluecosm-desktop` to go back
 - **App:** updates, rollback, optional apps and cleanup, in [app/](app/README.md)
 
 

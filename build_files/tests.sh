@@ -47,6 +47,48 @@ fi
 test -s /usr/share/polkit-1/actions/io.github.mondwind.Bluecosm.policy
 test -s /usr/share/applications/io.github.mondwind.Bluecosm.desktop
 
+### Bluecosm's desktop, turned on per user by `ujust install-bluecosm-desktop`
+for name in panel quick-settings settings saver; do
+    test -x "/usr/bin/bluecosm-${name}"
+done
+desktop=(/usr/bin/bluecosm-* /usr/libexec/bluecosm-auto-login)
+for file in "${desktop[@]}"; do
+    [[ "$(stat -c '%a %U' "${file}")" == "755 root" ]]
+    libraries=$(ldd "${file}")
+    [[ "${libraries}" != *"not found"* ]] || { echo "${libraries}"; exit 1; }
+done
+# Libraries that the programs open while they run
+for library in libwayland-client.so.0 libxkbcommon.so.0 libvulkan.so.1; do
+    ldconfig -p | grep -F "${library}"
+done
+test -s /usr/share/polkit-1/actions/org.bluecosm.auto-login.policy
+test -s /usr/share/polkit-1/rules.d/bluecosm-time-zone.rules
+test -s /etc/geoclue/conf.d/90-bluecosm.conf
+# Off for everybody until they turn it on
+for name in panel saver; do
+    [[ "$(systemctl --global is-enabled "bluecosm-${name}.service" || true)" == disabled ]]
+done
+# Its settings take the place of COSMIC's by the name of this file, so COSMIC has to keep it
+entry=com.system76.CosmicSettings.desktop
+test -s "/usr/share/applications/${entry}"
+test -s "/usr/share/bluecosm/desktop/${entry}"
+ujust --summary | grep -w install-bluecosm-desktop
+ujust --summary | grep -w uninstall-bluecosm-desktop
+# COSMIC's panel goes and comes back, and the dock stays
+home=$(mktemp -d)
+entries="${home}/.config/cosmic/com.system76.CosmicPanel/v1/entries"
+for step in hide show; do
+    HOME="${home}" /usr/libexec/bluecosm/cosmic-panel "${step}"
+    cat "${entries}"
+    grep '"Dock"' "${entries}"
+    if [[ "${step}" == hide ]]; then
+        ! grep '"Panel"' "${entries}" || exit 1
+    else
+        grep '"Panel"' "${entries}"
+    fi
+done
+rm -r "${home}"
+
 ### Homebrew
 systemctl is-enabled brew-setup.service
 for timer in brew-update.timer brew-upgrade.timer; do
