@@ -1,0 +1,14 @@
+[Desktop Entry]
+# Takes the place of COSMIC's own entry, and of its icon in the dock, for whoever turned
+# Bluecosm's desktop on. It goes to /usr/share/bluecosm/desktop/com.system76.CosmicSettings.desktop.
+Type=Application
+Name=Settings
+Comment=Change how this computer looks and works
+Exec=bluecosm-settings
+Icon=com.system76.CosmicSettings
+Terminal=false
+Categories=Settings;
+Keywords=Settings;Preferences;Bluecosm;COSMIC;
+OnlyShowIn=COSMIC
+StartupNotify=true
+StartupWMClass=bluecosm-settings

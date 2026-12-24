@@ -1,0 +1,13 @@
+[Unit]
+Description=Bluecosm's power saving, quiet hours and time zone
+# COSMIC's session alone. `ujust install-bluecosm-desktop` turns it on.
+PartOf=cosmic-session.target
+After=cosmic-session.target
+
+[Service]
+ExecStart=/usr/bin/bluecosm-saver
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=cosmic-session.target

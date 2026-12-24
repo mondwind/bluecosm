@@ -200,6 +200,8 @@ And each has its own:
 - `src/desk.rs`: workspaces and windows, as the compositor tells
 - `src/settings/`: the settings window, with a file for each page
 
+- `system/`: what the programs need from the system, such as their services. `Containerfile` puts it all
+  where it goes. Each program in `Cargo.toml` comes along by itself.
 - `icons/`: from [Lucide](https://lucide.dev), under the licence in that folder
 
 Build it on Fedora with `cargo build --release`. It needs `cargo`, `gcc`, `pkgconf-pkg-config`,

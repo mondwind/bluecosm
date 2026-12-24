@@ -69,7 +69,7 @@ from Fedora's official `fedora-toolbox:45` image and adds:
 - **Image work:** `just`, ShellCheck, `shfmt`, `yamllint`, `skopeo` and
   `cosign`, plus the wrapper that reaches the host's podman.
 - **COSMIC apps:** compilers, libcosmic's Linux libraries, Vulkan with Mesa
-  drivers, and `rustup`. These are for the Bluecosm app and Isle.
+  drivers, and `rustup`. These are for the Bluecosm app and desktop.
 - **Everyday tools:** `git`, `gh`, `ripgrep`, `jq`, `xdg-utils`.
 
 **host**
@@ -316,7 +316,7 @@ If something fails:
 - **Disk full:** `podman image prune` clears old builds. The VM steps keep a
   second copy for root, which `sudo podman image prune` clears.
 
-## 8. Rust (needed for the Bluecosm app and Isle)
+## 8. Rust (needed for the Bluecosm app and desktop)
 
 You can leave this until step 4 of the build order. If Rust is already set up
 for Arachne, skip the first line.

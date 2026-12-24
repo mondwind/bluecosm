@@ -1,0 +1,20 @@
+[Unit]
+Description=Bluecosm's panel
+# COSMIC's session alone. `ujust install-bluecosm-desktop` turns it on.
+PartOf=cosmic-session.target
+After=cosmic-session.target
+# If it keeps crashing, COSMIC's own panel comes back
+StartLimitIntervalSec=60
+StartLimitBurst=4
+OnFailure=bluecosm-cosmic-panel.service
+
+[Service]
+ExecStartPre=/usr/libexec/bluecosm/cosmic-panel hide
+ExecStart=/usr/bin/bluecosm-panel
+Restart=on-failure
+# Without this, each crash and not only the last one would bring COSMIC's panel back
+RestartMode=direct
+RestartSec=2
+
+[Install]
+WantedBy=cosmic-session.target
