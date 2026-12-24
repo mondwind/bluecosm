@@ -262,7 +262,7 @@ pub struct Done {
     changes: u64,
 }
 
-type Seen = [Option<SystemTime>; 5];
+type Seen = Vec<Option<SystemTime>>;
 
 /// The chance to undo a change
 struct Offer {

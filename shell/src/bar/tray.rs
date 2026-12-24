@@ -1,6 +1,10 @@
 //! The status area in the panel: a button for each icon, and the menu of one of them.
 
-use std::{collections::HashMap, time::Instant};
+use std::{
+    collections::HashMap,
+    hash::{Hash, Hasher},
+    time::Instant,
+};
 
 use bluecosm_shell::{
     applets::Sign,
@@ -9,8 +13,9 @@ use bluecosm_shell::{
     panel::{Applet, Place},
     tray::{self, Address, Item, Kind, Programs, Row},
 };
+use futures::{StreamExt, stream};
 use iced::{
-    Element, Task,
+    Element, Subscription, Task,
     widget::{column, mouse_area, row},
     window,
 };
@@ -41,6 +46,15 @@ impl Tray {
     }
 }
 
+/// An icon whose menu is open
+struct Followed(Item, Programs);
+
+impl Hash for Followed {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.address.hash(state);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Update(tray::Update),
@@ -51,6 +65,8 @@ pub enum Message {
     Menu(window::Id, Place, Address, Vec<Row>),
     /// The same menu, which may have changed
     Rows(Address, Vec<Row>),
+    /// The program changed the menu that is open
+    Changed,
     More(i32),
     Choose(i32),
     Told(Result<(), String>),
@@ -65,6 +81,7 @@ impl Bar {
             }
             Message::Update(tray::Update::Items(items)) => {
                 self.tray.items = items;
+                self.draws |= self.panel.place_of(Applet::StatusArea).is_some();
                 let open = self.tray.open.as_ref();
                 if open.is_some_and(|open| self.tray.find(open).is_none()) {
                     self.close_tray();
@@ -92,7 +109,7 @@ impl Bar {
                 let Some((item, programs)) = self.tray.find(&address) else {
                     return Task::none();
                 };
-                Task::perform(programs.menu(item), move |rows| {
+                Task::perform(programs.menu(item, true), move |rows| {
                     Message::Menu(window, place, address.clone(), rows)
                 })
             }
@@ -110,11 +127,14 @@ impl Bar {
                 return self.open(window, place, Applet::StatusArea);
             }
             Message::Rows(address, rows) => {
-                if self.tray.open == Some(address) && !rows.is_empty() {
+                let is_new = !rows.is_empty() && rows != self.tray.rows;
+                if self.tray.open == Some(address) && is_new {
                     self.tray.rows = rows;
+                    self.draws = true;
                 }
                 Task::none()
             }
+            Message::Changed => return self.refresh_tray(),
             Message::More(row) => {
                 let closed = || (false, Motion::new(0.0, 240));
                 let (is_open, motion) = self.tray.more.entry(row).or_insert_with(closed);
@@ -146,15 +166,37 @@ impl Bar {
         }
     }
 
-    /// Reads the menu that is open again, since programs change them.
-    pub fn refresh_tray(&self) -> Task<super::Message> {
+    fn open_item(&self) -> Option<(Item, Programs)> {
         let open = self.tray.open.as_ref();
         let open = open.filter(|_| self.shows(Applet::StatusArea));
-        let Some((item, programs)) = open.and_then(|open| self.tray.find(open)) else {
+        open.and_then(|open| self.tray.find(open))
+    }
+
+    /// Hears of changes in the menu that is open.
+    pub fn follow_tray(&self) -> Subscription<super::Message> {
+        let Some((item, programs)) = self.open_item() else {
+            return Subscription::none();
+        };
+        Subscription::run_with(Followed(item, programs), |Followed(item, programs)| {
+            let changes = programs.clone().menu_changes(item.clone());
+            stream::once(changes).flat_map(|changes| match changes {
+                Ok(changes) => changes.boxed(),
+                Err(why) => {
+                    eprintln!("The menu of a program stays as it is: {why}");
+                    stream::empty().boxed()
+                }
+            })
+        })
+        .map(|()| super::Message::Tray(Message::Changed))
+    }
+
+    /// Reads the menu that is open again.
+    fn refresh_tray(&self) -> Task<super::Message> {
+        let Some((item, programs)) = self.open_item() else {
             return Task::none();
         };
         let address = item.address.clone();
-        Task::perform(programs.menu(item), move |rows| {
+        Task::perform(programs.menu(item, false), move |rows| {
             super::Message::Tray(Message::Rows(address.clone(), rows))
         })
     }

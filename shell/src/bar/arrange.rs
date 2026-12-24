@@ -78,7 +78,6 @@ impl Bar {
         if let Err(why) = self.panel.write() {
             eprintln!("The panel wasn't saved: {why}");
         }
-        self.panel_changed = Panel::changed();
         Task::none()
     }
 

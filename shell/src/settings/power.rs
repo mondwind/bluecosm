@@ -197,6 +197,10 @@ impl State {
         self.times = Times::read();
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "only while this page is open, until it follows the batteries"
+    )]
     pub fn subscription(&self) -> Subscription<Message> {
         if self.here {
             iced::time::every(AGAIN).map(|_| Message::Look)

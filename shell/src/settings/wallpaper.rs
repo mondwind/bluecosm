@@ -358,6 +358,10 @@ impl State {
         self.work()
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "only while this page shows a slideshow"
+    )]
     pub fn subscription(&self) -> Subscription<Message> {
         if self.is_shown && self.slideshow().is_some() {
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Look)

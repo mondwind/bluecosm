@@ -1,14 +1,16 @@
 //! Everything that the system tells and changes over D-Bus. A service that is missing, or a device
 //! this computer doesn't have, leaves its part empty.
 
-use futures::StreamExt;
+use futures::{Stream, StreamExt, stream};
 use zbus::{Connection, OwnedObjectPath, Proxy};
 
 use crate::{
-    attempt::{News, follow},
-    bluetooth::{self, Bluetooth},
+    attempt::{self, News},
+    bluetooth::{self, BLUEZ, Bluetooth},
+    bus::{self, Signals},
+    manager::{NETWORK, NETWORK_PATH},
     network::{self, ActiveVpn, Connections},
-    power::{self, Mode, Power},
+    power::{self, Mode, Power, UPOWER},
     wifi::{self, Network, Wifi},
 };
 
@@ -75,7 +77,88 @@ pub enum Change {
     KeyboardLight(u32),
 }
 
-const UPOWER: &str = "org.freedesktop.UPower";
+/// What can change by itself. A program only follows what it shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Part {
+    /// Whether Wi-Fi is on, what it is connected to, and the VPNs that are on
+    Network,
+    /// The networks in range. The computer keeps looking for them while somebody follows this.
+    Networks,
+    Bluetooth,
+    PowerMode,
+    KeyboardLight,
+    Brightness,
+}
+
+impl Part {
+    pub const ALL: [Self; 6] = [
+        Self::Network,
+        Self::Networks,
+        Self::Bluetooth,
+        Self::PowerMode,
+        Self::KeyboardLight,
+        Self::Brightness,
+    ];
+
+    fn signals(self) -> &'static [Signals] {
+        use Signals::{About, Below};
+        match self {
+            // How strong networks are changes all the time, but only the list of them shows that
+            Self::Network => &[
+                About(NETWORK, NETWORK_PATH),
+                Below(NETWORK, "/org/freedesktop/NetworkManager/ActiveConnection"),
+            ],
+            Self::Networks => &[Below(NETWORK, NETWORK_PATH)],
+            // Devices that come and go are told about at the root
+            Self::Bluetooth => &[About(BLUEZ, "/"), Below(BLUEZ, "/org/bluez")],
+            Self::PowerMode => &[
+                About(power::MODES, power::MODES_PATH),
+                About(power::SYSTEM76, power::SYSTEM76_PATH),
+            ],
+            Self::KeyboardLight => &[About(UPOWER, KEYBOARD_PATH)],
+            Self::Brightness => &[About(DAEMON, DAEMON_PATH)],
+        }
+    }
+}
+
+/// Says it whenever this part may have changed, and once at the start. So whoever hears it can
+/// read the part, and doesn't have to look again by itself.
+pub fn follow(part: &Part) -> impl Stream<Item = Part> + use<> {
+    let part = *part;
+    let start = async move {
+        let bus = match part {
+            Part::Brightness => bus::session().await,
+            _ => bus::system().await,
+        }?;
+        bus::changes(&bus, part.signals()).await
+    };
+    stream::once(start).flat_map(move |changes| {
+        let changes = match changes {
+            Ok(changes) => changes.boxed(),
+            Err(why) => {
+                eprintln!("{part:?} can't be followed: {why}");
+                stream::empty().boxed()
+            }
+        };
+        stream::once(async {}).chain(changes).map(move |()| part)
+    })
+}
+
+impl Change {
+    /// What it changes
+    pub fn parts(&self) -> &'static [Part] {
+        match self {
+            Self::Wifi(_) | Self::Network(_) | Self::VpnOff(_) => &[Part::Network],
+            Self::Bluetooth(_) | Self::BluetoothAdapter(..) | Self::Device(_) => &[Part::Bluetooth],
+            Self::Airplane(_) => &[Part::Network, Part::Bluetooth],
+            Self::PowerMode(_) => &[Part::PowerMode],
+            Self::Brightness(_) => &[Part::Brightness],
+            Self::KeyboardLight(_) => &[Part::KeyboardLight],
+        }
+    }
+}
+
+const KEYBOARD_PATH: &str = "/org/freedesktop/UPower/KbdBacklight";
 const DAEMON: &str = "com.system76.CosmicSettingsDaemon";
 const DAEMON_PATH: &str = "/com/system76/CosmicSettingsDaemon";
 
@@ -118,6 +201,29 @@ impl System {
         }
     }
 
+    /// Takes over a part of what was read.
+    pub fn take(&mut self, part: Part, new: &Self) {
+        match part {
+            Part::Network | Part::Networks => {
+                let mut wifi = new.wifi.clone();
+                // Keep the networks from last time, so their list opens at its full height
+                if let (Some(new), Some(old)) = (&mut wifi, self.wifi.take())
+                    && new.networks.is_empty()
+                {
+                    new.networks = old.networks;
+                }
+                self.wifi = wifi;
+                if part == Part::Network {
+                    self.vpns.clone_from(&new.vpns);
+                }
+            }
+            Part::Bluetooth => self.bluetooth.clone_from(&new.bluetooth),
+            Part::PowerMode => self.power.clone_from(&new.power),
+            Part::KeyboardLight => self.keyboard = new.keyboard,
+            Part::Brightness => self.brightness = new.brightness,
+        }
+    }
+
     fn expect_wifi(&mut self, on: bool) {
         if let Some(wifi) = &mut self.wifi {
             wifi.on = on;
@@ -134,6 +240,8 @@ impl System {
 /// What to read beyond how things are, because it takes longer
 #[derive(Debug, Clone, Default)]
 pub struct Details {
+    /// Only this part, if not everything
+    pub only: Option<Part>,
     /// The Wi-Fi adapter it is about, if not the first
     pub adapter: Option<String>,
     pub networks: bool,
@@ -141,35 +249,43 @@ pub struct Details {
 }
 
 pub async fn read(details: Details) -> System {
-    let (system, session) = tokio::join!(Connection::system(), Connection::session());
+    let wants = |part| details.only.is_none_or(|only| only == part);
+    let networks = details.networks || details.only == Some(Part::Networks);
     let mut state = System::default();
-    if let Ok(bus) = &system {
-        let connections = async {
-            if details.connections {
-                network::read(bus).await.map(Some)
-            } else {
-                Ok(None)
-            }
-        };
+    if details.only != Some(Part::Brightness)
+        && let Ok(bus) = &bus::system().await
+    {
         let (wifi, connections, vpns, bluetooth, power, keyboard) = tokio::join!(
-            wifi::read(bus, details.adapter.as_deref(), details.networks),
-            connections,
-            network::read_vpns(bus),
-            bluetooth::read(bus),
-            power::read_mode(bus),
-            read_keyboard(bus),
+            when(
+                wants(Part::Network) || wants(Part::Networks),
+                wifi::read(bus, details.adapter.as_deref(), networks)
+            ),
+            when(details.connections, network::read(bus)),
+            when(wants(Part::Network), network::read_vpns(bus)),
+            when(wants(Part::Bluetooth), bluetooth::read(bus)),
+            when(wants(Part::PowerMode), async {
+                Ok(power::read_mode(bus).await)
+            }),
+            when(wants(Part::KeyboardLight), read_keyboard(bus)),
         );
-        state.wifi = wifi.ok().flatten();
-        state.connections = connections.ok().flatten();
+        state.wifi = wifi.flatten();
+        state.connections = connections;
         state.vpns = vpns.unwrap_or_default();
-        state.bluetooth = bluetooth.ok();
-        state.power = power;
-        state.keyboard = keyboard.ok().flatten();
+        state.bluetooth = bluetooth;
+        state.power = power.flatten();
+        state.keyboard = keyboard.flatten();
     }
-    if let Ok(bus) = &session {
+    if wants(Part::Brightness)
+        && let Ok(bus) = &bus::session().await
+    {
         state.brightness = read_brightness(bus).await.ok().flatten();
     }
     state
+}
+
+/// None if nobody wants it, or if it can't be read
+async fn when<T>(wanted: bool, read: impl Future<Output = zbus::Result<T>>) -> Option<T> {
+    if wanted { read.await.ok() } else { None }
 }
 
 pub async fn change(change: Change) {
@@ -180,7 +296,7 @@ pub async fn change(change: Change) {
 
 async fn try_change(change: &Change) -> zbus::Result<()> {
     if let Change::Brightness(percent) = change {
-        let bus = Connection::session().await?;
+        let bus = bus::session().await?;
         let daemon = Proxy::new(&bus, DAEMON, DAEMON_PATH, DAEMON).await?;
         let max: i32 = daemon.get_property("MaxDisplayBrightness").await?;
         daemon
@@ -188,7 +304,7 @@ async fn try_change(change: &Change) -> zbus::Result<()> {
             .await?;
         return Ok(());
     }
-    let bus = Connection::system().await?;
+    let bus = bus::system().await?;
     match change {
         Change::Wifi(on) => wifi::switch(&bus, *on).await?,
         Change::Bluetooth(on) => bluetooth::switch(&bus, None, *on).await?,
@@ -238,7 +354,8 @@ async fn join_or_leave(bus: &Connection, network: &Network) -> zbus::Result<()> 
     if network.connected {
         return wifi::leave(bus, &wifi).await;
     }
-    let join = follow(|steps| async move { wifi::join(bus, &wifi, network, None, &steps).await });
+    let join =
+        attempt::follow(|steps| async move { wifi::join(bus, &wifi, network, None, &steps).await });
     if let Some(News::Ended(Err(failure))) = join.collect::<Vec<_>>().await.pop() {
         eprintln!("{} can't be joined: {}", network.name, failure.why);
     }
@@ -246,8 +363,8 @@ async fn join_or_leave(bus: &Connection, network: &Network) -> zbus::Result<()> 
 }
 
 async fn keyboard_light(bus: &Connection) -> zbus::Result<Proxy<'static>> {
-    let path = "/org/freedesktop/UPower/KbdBacklight";
-    Proxy::new(bus, UPOWER, path, "org.freedesktop.UPower.KbdBacklight").await
+    let interface = "org.freedesktop.UPower.KbdBacklight";
+    Proxy::new(bus, UPOWER, KEYBOARD_PATH, interface).await
 }
 
 async fn read_keyboard(bus: &Connection) -> zbus::Result<Option<KeyboardLight>> {
@@ -279,6 +396,27 @@ fn from_percent(percent: u32, max: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn takes_only_the_part_that_was_read() {
+        let light = KeyboardLight { level: 1, max: 2 };
+        let mut system = System {
+            brightness: Some(40),
+            keyboard: Some(light),
+            ..System::default()
+        };
+        let new = System {
+            brightness: Some(60),
+            ..System::default()
+        };
+        system.take(Part::Brightness, &new);
+        assert_eq!(
+            (system.brightness, system.keyboard),
+            (Some(60), Some(light))
+        );
+        system.take(Part::KeyboardLight, &new);
+        assert_eq!(system.keyboard, None, "it was unplugged");
+    }
 
     #[test]
     fn brightness_in_percent() {

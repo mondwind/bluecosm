@@ -254,8 +254,8 @@ fn files(mode: Mode) -> Result<(Config, Config), cosmic_config::Error> {
     })
 }
 
-/// When the files of the themes last changed, to know whether to read them again
-pub fn changed() -> [Option<SystemTime>; 5] {
+/// Where the files of the themes are
+pub(crate) fn folders() -> Vec<PathBuf> {
     let ids = [
         ("com.system76.CosmicTheme.Dark", 2),
         ("com.system76.CosmicTheme.Dark.Builder", 2),
@@ -264,10 +264,16 @@ pub fn changed() -> [Option<SystemTime>; 5] {
         ("com.system76.CosmicTheme.Mode", 1),
     ];
     let root = crate::config::user_folder().join("cosmic");
-    ids.map(|(id, version)| {
-        let folder = root.join(id).join(format!("v{version}"));
-        fs::metadata(folder).ok()?.modified().ok()
-    })
+    let folders = ids.map(|(id, version)| root.join(id).join(format!("v{version}")));
+    folders.into()
+}
+
+/// When the files of the themes last changed, to know whether to read them again
+pub fn changed() -> Vec<Option<SystemTime>> {
+    let folders = folders().into_iter();
+    folders
+        .map(|folder| fs::metadata(folder).ok()?.modified().ok())
+        .collect()
 }
 
 /// The look of the theme for dark or for light mode

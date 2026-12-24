@@ -15,7 +15,7 @@ use zbus::{
 use crate::attempt::{Failure, LONGEST, Step, Steps};
 
 pub(crate) const NETWORK: &str = "org.freedesktop.NetworkManager";
-const NETWORK_PATH: &str = "/org/freedesktop/NetworkManager";
+pub(crate) const NETWORK_PATH: &str = "/org/freedesktop/NetworkManager";
 pub(crate) const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 pub(crate) const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const VPN: &str = "org.freedesktop.NetworkManager.VPN.Connection";

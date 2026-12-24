@@ -600,20 +600,32 @@ impl Sound {
     }
 }
 
-/// Follows the service, and reconnects when it restarts.
+/// Follows the service, and reconnects when it restarts. If it stays away, it is looked for less
+/// and less often.
 pub fn follow() -> impl Stream<Item = Update> {
     iced::stream::channel(64, async |mut updates| {
+        let mut pause = SOON;
         loop {
+            let start = Instant::now();
             if let Err(why) = session(&mut updates).await {
                 eprintln!("COSMIC's sound service: {why}");
+            }
+            // It worked for a while, so it probably only restarts
+            if start.elapsed() > LATE {
+                pause = SOON;
             }
             if updates.send(Update::Disconnected).await.is_err() {
                 return;
             }
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(LATE);
         }
     })
 }
+
+/// How long to wait for the service at first, and at most
+const SOON: Duration = Duration::from_secs(2);
+const LATE: Duration = Duration::from_secs(64);
 
 async fn session(
     updates: &mut futures::channel::mpsc::Sender<Update>,

@@ -14,13 +14,13 @@ mod tray;
 use std::{
     collections::HashMap,
     process::Command,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 use bluecosm_shell::{
     apps::Picture,
-    clock,
-    config::{DARK_MODE, SCREEN_KEYBOARD_ALWAYS},
+    clock::{self, Extras},
+    config::{DARK_MODE, DO_NOT_DISTURB, SCREEN_KEYBOARD_ALWAYS},
     desk::{self, Asking, Desk, Wish},
     islands::{self, Islands, Setting},
     keyboard::{self, Layout, Source, Typing},
@@ -33,7 +33,9 @@ use bluecosm_shell::{
     region::{Formats, Languages},
     seat, single,
     sound::Direction,
+    system::Part,
     themes,
+    watch::{self, Part as Setup},
 };
 use iced::{
     Color, Element, Length, Size, Subscription, Task, Theme, keyboard as keys,
@@ -42,6 +44,7 @@ use iced::{
 };
 use iced_exwlshell::{
     daemon,
+    redraw::Scope,
     reexport::{
         Anchor, KeyboardInteractivity, Layer, LayerSize, NewLayerShellSettings, OutputOption,
     },
@@ -59,6 +62,8 @@ const TURN: Duration = Duration::from_millis(220);
 /// How long the panel waits before it hides, and how long the volume shows
 const LEAVES: Duration = Duration::from_millis(600);
 const VOLUME: Duration = Duration::from_millis(1800);
+/// How often it measures how busy the computer is, if that is in the panel
+const MEASURE: Duration = Duration::from_secs(3);
 
 /// The panel on one display
 struct Screen {
@@ -94,8 +99,6 @@ struct Opened {
 struct Bar {
     receiver: ShellReceiver,
     panel: Panel,
-    panel_changed: Option<SystemTime>,
-    themes: [Option<SystemTime>; 5],
     kit: Colors,
     screens: Vec<Screen>,
     /// Everything that is connected, whether it has the panel or not
@@ -107,6 +110,8 @@ struct Bar {
     /// The icons of apps by their names. None if one has none.
     pictures: HashMap<String, Option<Picture>>,
     time: ZonedDateTime,
+    /// What shows next to it
+    extras: Extras,
     languages: Languages,
     formats: Formats,
     first_day: usize,
@@ -131,6 +136,10 @@ struct Bar {
     /// The volume as it was, and until when a change shows
     volume: Option<(u32, bool)>,
     volume_until: Option<Instant>,
+    /// When it looks again whether something has to go, if that is planned
+    looks_at: Option<Instant>,
+    /// Whether what is on screen has to be drawn again
+    draws: bool,
     arranges: bool,
     chosen: Option<Applet>,
 }
@@ -149,8 +158,15 @@ enum Message {
     Open(window::Id, Place, Applet),
     CloseMenu,
     Frame,
-    Second,
-    Slow,
+    /// Something that can be seen has changed
+    Draw,
+    /// Another minute, or another second if the clock shows them
+    Tick,
+    /// This was set up in another way
+    Setup(Setup),
+    /// Time to see whether something has to go
+    Look,
+    Measure,
     Languages(Languages),
     Batteries(Batteries),
     Pictures(Vec<(String, Option<Picture>)>),
@@ -195,6 +211,7 @@ fn main() -> Result<(), iced_exwlshell::Error> {
         Bar::update,
         Bar::view,
     )
+    .redraw_scope(scope)
     .subscription(Bar::subscription)
     .style(|_, _: &Theme| iced::theme::Style {
         background_color: Color::TRANSPARENT,
@@ -213,6 +230,46 @@ fn main() -> Result<(), iced_exwlshell::Error> {
     .run()
 }
 
+/// What a message changes on screen. Most news can't be seen, so it asks for a new picture itself if
+/// it can. See PERFORMANCE.md.
+fn scope(message: &Message) -> Scope {
+    if is_quiet(message) {
+        Scope::None
+    } else {
+        Scope::All
+    }
+}
+
+fn is_quiet(message: &Message) -> bool {
+    use quick_menu::Message as Quick;
+    match message {
+        Message::Quick(message) => matches!(
+            message,
+            Quick::Sound(_)
+                | Quick::News(_)
+                | Quick::System(..)
+                | Quick::Changed(_)
+                | Quick::Setting(_)
+        ),
+        Message::Tray(message) => matches!(
+            message,
+            tray::Message::Update(_) | tray::Message::Rows(..) | tray::Message::Changed
+        ),
+        Message::Desk(_)
+        | Message::Setup(_)
+        | Message::Look
+        | Message::Measure
+        | Message::Batteries(_)
+        | Message::Source(_)
+        | Message::Point(..)
+        | Message::Inbox(inbox::Message::Update(_))
+        | Message::Clips(clips::Message::Update(_))
+        | Message::Done(_)
+        | Message::Nothing => true,
+        _ => false,
+    }
+}
+
 fn text_of(result: Result<(), impl std::fmt::Display>) -> Message {
     Message::Done(result.map_err(|why| why.to_string()))
 }
@@ -224,8 +281,6 @@ impl Bar {
         let languages = Languages::default();
         let mut bar = Self {
             receiver,
-            panel_changed: Panel::changed(),
-            themes: themes::changed(),
             kit: kit::colors(true),
             screens: Vec::new(),
             displays: Vec::new(),
@@ -235,6 +290,7 @@ impl Bar {
             asking: None,
             pictures: HashMap::new(),
             time: ZonedDateTime::now(),
+            extras: Extras::default(),
             formats: Formats::of("en_US", None),
             languages,
             first_day: 0,
@@ -254,6 +310,8 @@ impl Bar {
             square: Motion::new(square(&panel), 320),
             volume: None,
             volume_until: None,
+            looks_at: None,
+            draws: false,
             arranges: false,
             chosen: None,
             panel,
@@ -263,14 +321,13 @@ impl Bar {
         let first = Task::batch([
             read.map(Message::Quick),
             Task::perform(Languages::read(), Message::Languages),
-            Task::perform(power::read(false), Message::Batteries),
         ]);
         (bar, first)
     }
 
     fn subscription(&self) -> Subscription<Message> {
         let frames = if self.is_moving() {
-            iced::time::every(Duration::from_millis(12)).map(|_| Message::Frame)
+            window::frames().map(|_| Message::Frame)
         } else {
             Subscription::none()
         };
@@ -296,14 +353,24 @@ impl Bar {
         } else {
             Subscription::none()
         };
+        let load = if self.panel.place_of(Applet::SystemLoad).is_some() {
+            #[expect(clippy::disallowed_methods, reason = "nobody tells how busy it is")]
+            let times = iced::time::every(MEASURE);
+            times.map(|_| Message::Measure)
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
             frames,
             clips,
             shell,
             escape,
-            self.quick
-                .subscription(self.shows(Applet::QuickMenu))
-                .map(Message::Quick),
+            load,
+            self.follow_tray(),
+            self.quick.subscription(&self.needs()).map(Message::Quick),
+            Subscription::run_with(&Setup::ALL[..], watch::follow).map(Message::Setup),
+            Subscription::run_with(self.extras.seconds, clock::ticks).map(|()| Message::Tick),
+            Subscription::run(power::follow).map(Message::Batteries),
             Subscription::run(asked_to_close),
             Subscription::run(bluecosm_shell::tray::follow)
                 .map(|update| Message::Tray(tray::Message::Update(update))),
@@ -311,9 +378,31 @@ impl Bar {
                 .map(|update| Message::Inbox(inbox::Message::Update(update))),
             Subscription::run(desk::follow).map(Message::Desk),
             Subscription::run(seat::layout).map(Message::Source),
-            iced::time::every(Duration::from_secs(1)).map(|_| Message::Second),
-            iced::time::every(Duration::from_secs(30)).map(|_| Message::Slow),
         ])
+    }
+
+    /// The parts of the system that are on screen
+    fn needs(&self) -> Vec<Part> {
+        let mut needs = if self.shows(Applet::QuickMenu) {
+            self.quick.needs()
+        } else {
+            // For the symbol of the quick menu, which is always there
+            vec![Part::Network]
+        };
+        let others = [
+            (Part::Networks, self.shows(Applet::Network)),
+            (
+                Part::Bluetooth,
+                self.panel.place_of(Applet::Bluetooth).is_some(),
+            ),
+            (Part::PowerMode, self.shows(Applet::Battery)),
+        ];
+        for (part, is_needed) in others {
+            if is_needed && !needs.contains(&part) {
+                needs.push(part);
+            }
+        }
+        needs
     }
 
     /// Whether the menu of an applet is open somewhere
@@ -353,14 +442,44 @@ impl Bar {
         self.formats = Formats::of(&self.languages.region, clock::has_24_hours());
         let usual = || self.formats.usual_first_day();
         self.first_day = clock::first_day().unwrap_or_else(usual);
+        self.extras = Extras::read();
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
         self.now = Instant::now();
+        self.draws = false;
+        let is_drawn = !is_quiet(&message);
         let task = self.act(message);
         let settle = self.settle();
         self.forget_clips();
-        Task::batch([task, settle, self.forget_cleared()])
+        let draw = if !is_drawn && (self.draws || self.is_moving()) {
+            Task::done(Message::Draw)
+        } else {
+            Task::none()
+        };
+        Task::batch([task, settle, draw, self.look_later(), self.forget_cleared()])
+    }
+
+    /// Comes back when something has been on screen for long enough.
+    fn look_later(&mut self) -> Task<Message> {
+        let now = self.now;
+        let leaves = self
+            .screens
+            .iter()
+            .filter(|screen| self.panel.hides && !screen.is_pointed && now - screen.left < LEAVES);
+        let leaves = leaves.map(|screen| screen.left + LEAVES);
+        let Some(next) = leaves.chain(self.volume_until).min() else {
+            return Task::none();
+        };
+        if self.looks_at.is_some_and(|planned| planned <= next) {
+            return Task::none();
+        }
+        self.looks_at = Some(next);
+        Task::perform(tokio::time::sleep_until(next.into()), |()| Message::Look)
+    }
+
+    fn has_open_menu(&self) -> bool {
+        self.screens.iter().any(|screen| screen.menu.is_some())
     }
 
     fn act(&mut self, message: Message) -> Task<Message> {
@@ -377,6 +496,9 @@ impl Bar {
             }
             Message::Desk(desk::Update::Ready(asking)) => self.asking = Some(asking),
             Message::Desk(desk::Update::Desk(desk)) => {
+                let titles = self.panel.place_of(Applet::WindowName).is_some();
+                let areas = self.panel.window_lines;
+                self.draws = !desk.looks_like(&self.desk, titles, areas);
                 self.desk = desk;
                 return self.find_pictures();
             }
@@ -384,37 +506,61 @@ impl Bar {
                 if let Some(asking) = &self.asking {
                     asking.ask(&wish);
                 }
-                if self.screens.iter().any(|screen| screen.menu.is_some()) {
+                if self.has_open_menu() {
                     self.close();
                 }
             }
             Message::Turn(window, by) => self.turn(window, by),
             Message::Quick(quick_menu::Message::Close) => self.close(),
             Message::Quick(message) => {
+                let (before, glance) = (self.quick.system.clone(), self.quick.glance());
+                let is_sound = matches!(message, quick_menu::Message::Sound(_));
                 let task = self.quick.update(message).map(Message::Quick);
                 self.look_at_volume();
+                let in_menu = self.has_open_menu() && (is_sound || before != self.quick.system);
+                self.draws |= in_menu || glance != self.quick.glance();
                 return task;
             }
             Message::Open(window, place, applet) => return self.open(window, place, applet),
             Message::CloseMenu if self.arranges => return self.act(Message::Arrange(false)),
             Message::CloseMenu => self.close(),
-            Message::Frame | Message::Nothing => {}
+            Message::Frame | Message::Draw | Message::Nothing => {}
             Message::Quit => return iced::exit(),
-            Message::Second => return self.each_second(),
-            Message::Slow => {
-                self.sources = Typing::read().sources();
-                self.read_time();
-                return Task::perform(power::read(false), Message::Batteries);
+            Message::Tick => {
+                self.time = ZonedDateTime::now();
+                // Without the service that turns it off, this does
+                if self.quiet.until.is_some() || quiet::HOURS.read() {
+                    self.read_quiet();
+                }
+            }
+            Message::Setup(part) => return self.set_up(part),
+            Message::Look => self.looks_at = None,
+            Message::Measure => {
+                let glance = |load: &Load| (load.processor * 100.0).round();
+                let before = glance(&self.load);
+                self.load.measure();
+                self.draws = self.shows(Applet::SystemLoad) || glance(&self.load) != before;
             }
             Message::Languages(languages) => {
                 self.languages = languages;
                 self.read_time();
             }
-            Message::Batteries(batteries) => self.batteries = batteries,
+            Message::Batteries(batteries) => {
+                let glance = |batteries: &Batteries| {
+                    let own = batteries.own.as_ref();
+                    own.map(|own| (own.percent.round(), own.is_plugged_in()))
+                };
+                self.draws = if self.shows(Applet::Battery) {
+                    batteries != self.batteries
+                } else {
+                    glance(&batteries) != glance(&self.batteries)
+                };
+                self.batteries = batteries;
+            }
             Message::Pictures(pictures) => self.pictures.extend(pictures),
             Message::Source(source) => {
+                self.draws = self.source != source;
                 self.source = source;
-                self.sources = Typing::read().sources();
             }
             Message::Layouts(layouts) => self.layouts = layouts,
             Message::ChooseSource(source) => {
@@ -455,8 +601,14 @@ impl Bar {
                 self.close();
             }
             Message::Tray(message) => return self.update_tray(message),
-            Message::Inbox(message) => return self.update_inbox(message),
-            Message::Clips(message) => self.update_clips(message),
+            Message::Inbox(message) => {
+                self.draws = self.panel.place_of(Applet::Notifications).is_some();
+                return self.update_inbox(message);
+            }
+            Message::Clips(message) => {
+                self.draws = self.shows(Applet::Clipboard);
+                self.update_clips(message);
+            }
             Message::Volume(by) => {
                 if let Some(volume) = self.quick.sound.volume() {
                     let volume = volume.saturating_add_signed(by).min(100);
@@ -490,11 +642,6 @@ impl Bar {
                 if let Some(screen) = self.screens.iter_mut().find(|it| it.window == window) {
                     screen.is_pointed = on;
                     screen.left = now;
-                    if !on {
-                        // It hides after a moment
-                        let wait = tokio::time::sleep(LEAVES + Duration::from_millis(20));
-                        return Task::perform(wait, |()| Message::Frame);
-                    }
                 }
             }
             Message::Done(done) => {
@@ -507,32 +654,65 @@ impl Bar {
         Task::none()
     }
 
-    fn each_second(&mut self) -> Task<Message> {
-        self.time = ZonedDateTime::now();
-        let changed = Panel::changed();
-        if changed != self.panel_changed {
-            self.panel_changed = changed;
-            self.panel = Panel::read();
-            self.read_look();
-            return self.fit_displays();
-        }
-        let themes = themes::changed();
-        if themes != self.themes {
-            self.themes = themes;
-            self.read_look();
-        }
-        if self.panel.place_of(Applet::Notifications).is_some() {
-            match quiet::look() {
-                Ok(quiet) => self.quiet = quiet,
-                Err(why) => eprintln!("Do Not Disturb can't be read: {why}"),
+    /// Reads what was set up in another way.
+    fn set_up(&mut self, part: Setup) -> Task<Message> {
+        match part {
+            Setup::Panel => {
+                let panel = Panel::read();
+                if panel == self.panel {
+                    return Task::none();
+                }
+                self.panel = panel;
+                self.read_look();
+                self.read_quiet();
+                self.draws = true;
+                return self.fit_displays();
+            }
+            Setup::Look => {
+                self.read_look();
+                self.draws = true;
+                return self.act(Message::Quick(quick_menu::Message::Setting(part)));
+            }
+            Setup::Quiet => self.read_quiet(),
+            Setup::Clock => {
+                clock::forget_zone();
+                self.time = ZonedDateTime::now();
+                self.read_time();
+                self.draws = true;
+            }
+            Setup::Typing => {
+                let sources = Typing::read().sources();
+                self.draws = sources != self.sources;
+                self.sources = sources;
+            }
+            Setup::ScreenKeyboard => {
+                // It has a button of its own to hide it
+                let shows = SCREEN_KEYBOARD_ALWAYS.read();
+                self.draws = shows != self.has_keyboard;
+                self.has_keyboard = shows;
             }
         }
-        // It has a button of its own to hide it
-        self.has_keyboard = SCREEN_KEYBOARD_ALWAYS.read();
-        if self.panel.place_of(Applet::SystemLoad).is_some() {
-            self.load.measure();
+        Task::none()
+    }
+
+    fn read_quiet(&mut self) {
+        // Only the bell needs to know more than whether it is on
+        let quiet = if self.panel.place_of(Applet::Notifications).is_some() {
+            quiet::look()
+        } else {
+            Ok(Quiet {
+                is_on: DO_NOT_DISTURB.read(),
+                ..Quiet::default()
+            })
+        };
+        match quiet {
+            Ok(quiet) => {
+                self.draws |= quiet != self.quiet;
+                self.quiet = quiet;
+                self.quick.do_not_disturb = quiet.is_on;
+            }
+            Err(why) => eprintln!("Do Not Disturb can't be read: {why}"),
         }
-        self.refresh_tray()
     }
 
     /// Shows the volume for a moment if it isn't as it was.
@@ -614,15 +794,10 @@ impl Bar {
         self.months = 0;
         self.quick.tidy();
         match applet {
-            Applet::QuickMenu | Applet::Network | Applet::Bluetooth => {
-                let refresh = quick_menu::Message::Refresh;
-                self.quick.update(refresh).map(Message::Quick)
-            }
             Applet::InputSource if self.layouts.is_empty() => {
                 let find = tokio::task::spawn_blocking(keyboard::layouts);
                 Task::perform(find, |found| Message::Layouts(found.unwrap_or_default()))
             }
-            Applet::Battery => Task::perform(power::read(false), Message::Batteries),
             _ => Task::none(),
         }
     }
@@ -718,6 +893,7 @@ impl Bar {
         self.square.go(square(&self.panel), now);
         if self.volume_until.is_some_and(|until| until <= now) {
             self.volume_until = None;
+            self.draws = true;
         }
         let mut tasks = Vec::new();
         for index in 0..self.screens.len() {

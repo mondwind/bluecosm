@@ -1,0 +1,35 @@
+# How light the shell is
+
+The shell runs all day, on battery too. Whoever uses the computer should never notice that it does. These
+rules are for everything that stays on screen or in the background: the panel, its menus and
+`bluecosm-saver`. They follow the example of [Isle](https://github.com/mondwind/isle).
+
+## Rules
+
+1. **At rest it wakes up once a minute**, for the clock. The clock wakes it up every second only if it shows
+   seconds.
+2. **It never asks again and again for what can be told.** Settings are files, so watch them
+   (`watch::follow`). Networks, Bluetooth, batteries and brightness send signals (`system::follow`,
+   `power::follow`, `bus::changes`). Windows and workspaces come from the compositor (`desk::follow`).
+3. **It draws only if somebody could see a difference.** A message that brings news is in `is_quiet` in
+   `src/bar/main.rs`, and sets `draws` if it changed something on screen.
+4. **A closed menu asks for nothing.** It reads what it shows when it opens, and listens until it closes. Only
+   what the panel itself shows is followed all the time.
+5. **Movements follow the display** (`window::frames`), and end when they arrive. No timer draws them.
+6. **Drawing reads no files** and starts nothing. What `view` needs is there already.
+7. **What isn't in the panel doesn't run.** An applet that was removed costs nothing.
+8. **What fails is tried less and less often**, not at the same pace for ever.
+
+## Exceptions
+
+- How busy the computer is can only be measured, every three seconds, and only with that applet in the panel.
+- The settings still look every two seconds whether something changed, while their window is open.
+
+## How this is checked
+
+- `clippy.toml` forbids `iced::time::every`. An exception needs an `#[expect]` that says why.
+- `checks/at-rest.sh` runs the panel without a screen and counts how often it wakes up and draws in a minute.
+  Every pull request that changes the shell runs it. It fails above 120 times (one new minute takes 35 to 70, since threads wake each other) and 6 pictures.
+
+That check has no networks, batteries or sound to follow, and no windows. So also try a change on a real
+computer.

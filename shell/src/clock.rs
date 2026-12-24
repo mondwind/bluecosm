@@ -1,9 +1,17 @@
 //! The computer's clock and time zone, through the system's `timedated`, and what time it is elsewhere.
 
-use std::io;
+use std::{io, os::fd::OwnedFd, path::PathBuf};
 
 use futures::{Stream, StreamExt as _, stream};
 use jiff::{Timestamp, ZonedDateTime, civil::DateTime, tz::TimeZone};
+use rustix::{
+    io::Errno,
+    time::{
+        Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, Timespec, timerfd_create,
+        timerfd_settime,
+    },
+};
+use tokio::io::{Interest, unix::AsyncFd};
 use zbus::{Connection, Proxy};
 
 use crate::{
@@ -49,6 +57,104 @@ pub fn places() -> Vec<String> {
 
 pub fn set_places(places: &[String]) -> io::Result<()> {
     config::write(OWN, PLACES, &places)
+}
+
+/// Where all of these are kept
+pub(crate) fn folders() -> Vec<PathBuf> {
+    vec![SECONDS.folder(), BY_PLACE.folder()]
+}
+
+/// What the clock in the panel shows besides the time
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Extras {
+    pub weekday: bool,
+    pub date: bool,
+    pub seconds: bool,
+}
+
+impl Extras {
+    pub fn read() -> Self {
+        Self {
+            weekday: WEEKDAY.read(),
+            date: DATE.read(),
+            seconds: SECONDS.read(),
+        }
+    }
+}
+
+/// Looks up the time zone again the next time, for when it has changed.
+pub fn forget_zone() {
+    jiff::tz::reset_system_time_zone_cache();
+}
+
+/// Something at the start of every minute, or of every second. It also comes when the clock is set
+/// and when the computer wakes up, so what shows the time is never late.
+pub fn ticks(every_second: &bool) -> impl Stream<Item = ()> + use<> {
+    let step = if *every_second { 1 } else { 60 };
+    let start = async move {
+        let clock = TimerfdClockId::Realtime;
+        let flags = TimerfdFlags::NONBLOCK | TimerfdFlags::CLOEXEC;
+        let timer = timerfd_create(clock, flags)?;
+        // SAFETY: The timer stays open for as long as it is owned, and here nobody else has it.
+        let timer = unsafe { AsyncFd::register_with_interest(timer, Interest::READABLE) }?;
+        io::Result::Ok(timer)
+    };
+    let ticks = move |timer: AsyncFd<OwnedFd>| {
+        stream::unfold(timer, move |timer| async move {
+            if let Err(why) = tick(&timer, step).await {
+                eprintln!("The clock stopped: {why}");
+                return None;
+            }
+            Some(((), timer))
+        })
+    };
+    stream::once(start).flat_map(move |timer| {
+        timer.map(ticks).map_or_else(
+            |why| {
+                eprintln!("The clock can't be followed: {why}");
+                stream::empty().boxed()
+            },
+            |ticks| ticks.boxed(),
+        )
+    })
+}
+
+/// Waits for the next time that the clock shows a multiple of this many seconds, or is set.
+async fn tick(timer: &AsyncFd<OwnedFd>, step: i64) -> io::Result<()> {
+    let now = Timestamp::now().as_second();
+    let nothing = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    let next = Itimerspec {
+        it_interval: nothing,
+        it_value: Timespec {
+            tv_sec: next(now, step),
+            ..nothing
+        },
+    };
+    let flags = TimerfdTimerFlags::ABSTIME | TimerfdTimerFlags::CANCEL_ON_SET;
+    match timerfd_settime(timer.get_ref(), flags, &next) {
+        // It was set while nobody waited
+        Ok(_) | Err(Errno::CANCELED) => {}
+        Err(why) => return Err(why.into()),
+    }
+    loop {
+        let mut ready = timer.readable().await?;
+        let read = ready.try_io(|timer| Ok(rustix::io::read(timer, &mut [0_u8; 8])?));
+        match read {
+            Ok(Ok(_)) => return Ok(()),
+            // The clock was set
+            Ok(Err(why)) if Errno::from_io_error(&why) == Some(Errno::CANCELED) => return Ok(()),
+            Ok(Err(why)) => return Err(why),
+            Err(_) => {}
+        }
+    }
+}
+
+/// The next multiple of this many seconds
+fn next(now: i64, step: i64) -> i64 {
+    (now.div_euclid(step) + 1) * step
 }
 
 /// How the clock is set
@@ -213,6 +319,22 @@ mod tests {
         // About 6:50 and 16:50
         assert!((rise * 24.0 - 6.8).abs() < 0.3 && (set * 24.0 - 16.9).abs() < 0.3);
         assert_eq!(light("Etc/UTC", &at("Etc/UTC")), (7.0 / 24.0, 0.75));
+    }
+
+    #[test]
+    fn wakes_at_the_start_of_the_next_minute() {
+        assert_eq!(next(119, 60), 120);
+        assert_eq!(next(120, 60), 180);
+        assert_eq!(next(120, 1), 121);
+    }
+
+    #[tokio::test]
+    async fn ticks_when_a_second_begins() {
+        let mut ticks = Box::pin(ticks(&true));
+        for _ in 0..2 {
+            ticks.next().await.unwrap();
+            assert!(Timestamp::now().subsec_millisecond() < 500);
+        }
     }
 
     #[test]

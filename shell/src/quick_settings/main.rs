@@ -8,7 +8,7 @@ use std::env;
 use bluecosm_shell::{
     kit,
     quick_menu::{self, Menu, WIDTH},
-    single,
+    single, watch,
 };
 use iced::{
     Color, Element, Length, Subscription, Task, Theme, keyboard,
@@ -37,7 +37,9 @@ fn main() -> Result<(), iced_exwlshell::Error> {
     application(new, || NAME.to_owned(), update, view)
         .subscription(|menu: &Menu| {
             Subscription::batch([
-                menu.subscription(true).map(Message::Menu),
+                menu.subscription(&menu.needs()).map(Message::Menu),
+                Subscription::run_with(&[watch::Part::Look, watch::Part::Quiet][..], watch::follow)
+                    .map(|part| Message::Menu(quick_menu::Message::Setting(part))),
                 Subscription::run(close_requests),
                 keyboard::listen().filter_map(|event| match event {
                     keyboard::Event::KeyPressed {

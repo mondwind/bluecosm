@@ -4,9 +4,10 @@
 mod layout;
 
 use std::{
+    collections::HashMap,
     env, io,
     process::{Child, Command},
-    time::{Duration, Instant, SystemTime},
+    time::Instant,
 };
 
 use crate::{
@@ -18,14 +19,15 @@ use crate::{
     power::Mode,
     sound::{self, Direction, Sound},
     symbol::Symbol,
-    system::{self, Change, Details, System},
-    themes,
+    system::{self, Change, Details, Part, System},
+    themes, watch,
     wifi::Wifi,
 };
 
 use iced::{
     Element, Length, Subscription, Task,
     widget::{column, container, mouse_area, opaque, row, space, stack},
+    window,
 };
 
 use layout::{Cell, Hidden};
@@ -37,8 +39,6 @@ const MOST: usize = 6;
 pub struct Menu {
     dark: bool,
     look: Colors,
-    /// When the themes last changed
-    themes: [Option<SystemTime>; 5],
     pub do_not_disturb: bool,
     pub sound: Sound,
     open: Option<List>,
@@ -54,8 +54,9 @@ pub struct Menu {
     pub system: System,
     /// The rows of VPNs, which slide in and out
     vpns: Vec<(ActiveVpn, Motion)>,
-    /// Counts changes, so that an answer from before the last one can't undo it on screen
-    changes: u64,
+    /// Counts the changes of each part, so that an answer from before the last one can't undo it on
+    /// screen
+    changes: HashMap<Part, u64>,
 }
 
 const SCREENSHOT: Message = Message::Open(&["cosmic-screenshot"]);
@@ -89,10 +90,14 @@ pub enum Message {
     Frame,
     /// Takes a setting out of the grid, or puts it back
     Move(Cell),
-    Refresh,
-    System(u64, System),
+    /// This setting was changed somewhere
+    Setting(watch::Part),
+    /// This part of the system may have changed
+    News(Part),
+    /// What was read of one part, or of all at the start, with the changes until then
+    System(Option<Part>, u64, System),
     Change(Change),
-    Changed,
+    Changed(&'static [Part]),
     DarkMode,
     DoNotDisturb,
     Open(&'static [&'static str]),
@@ -106,7 +111,6 @@ impl Menu {
         let menu = Self {
             dark,
             look: themes::look(dark),
-            themes: themes::changed(),
             do_not_disturb: DO_NOT_DISTURB.read(),
             sound: Sound::default(),
             open: None,
@@ -118,42 +122,72 @@ impl Menu {
             now: Instant::now(),
             system: System::default(),
             vpns: Vec::new(),
-            changes: 0,
+            changes: HashMap::new(),
         };
-        let read = menu.read_system(true);
+        let details = Details {
+            networks: true,
+            ..Details::default()
+        };
+        let read = Task::perform(system::read(details), |system| {
+            Message::System(None, 0, system)
+        });
         (menu, read)
+    }
+
+    /// What can be seen of it while it is closed: the symbols and names in the panel
+    pub fn glance(&self) -> impl PartialEq + use<> {
+        let wifi = self.system.wifi.as_ref();
+        let bluetooth = self.system.bluetooth.as_ref();
+        let connected = bluetooth.and_then(|it| it.paired().find(|device| device.connected));
+        (
+            wifi.map(|wifi| (wifi.on, wifi.connected.clone())),
+            bluetooth.is_some_and(|bluetooth| !bluetooth.adapters.is_empty()),
+            connected.map(|device| device.name.clone()),
+            (self.sound.volume(), self.sound.muted(Direction::Output)),
+        )
     }
 
     pub fn look(&self) -> Colors {
         self.look
     }
 
-    /// Reads everything again, and the networks too if they are on screen or asked for.
-    fn read_system(&self, with_networks: bool) -> Task<Message> {
-        let changes = self.changes;
-        let with_networks = with_networks || self.open == Some(List::Wifi);
+    fn count(&self, part: Part) -> u64 {
+        self.changes.get(&part).copied().unwrap_or(0)
+    }
+
+    fn read_system(&self, part: Part) -> Task<Message> {
+        let changes = self.count(part);
         let details = Details {
-            networks: with_networks,
+            only: Some(part),
             ..Details::default()
         };
         Task::perform(system::read(details), move |system| {
-            Message::System(changes, system)
+            Message::System(Some(part), changes, system)
         })
     }
 
-    /// What keeps the menu up to date. It looks for changes more often while it shows.
-    pub fn subscription(&self, shows: bool) -> Subscription<Message> {
+    /// Whatever is in the menu while it shows
+    pub fn needs(&self) -> Vec<Part> {
+        let mut needs = Part::ALL.to_vec();
+        if self.open != Some(List::Wifi) {
+            needs.retain(|part| *part != Part::Networks);
+        }
+        needs
+    }
+
+    /// What keeps these parts up to date. The others stay as they are, and nobody asks about them.
+    pub fn subscription(&self, needs: &[Part]) -> Subscription<Message> {
         let frames = if self.is_moving() {
-            iced::time::every(Duration::from_millis(12)).map(|_| Message::Frame)
+            window::frames().map(|_| Message::Frame)
         } else {
             Subscription::none()
         };
-        let pause = Duration::from_secs(if shows { 2 } else { 5 });
-        Subscription::batch([
-            frames,
-            Subscription::run(sound::follow).map(Message::Sound),
-            iced::time::every(pause).map(|_| Message::Refresh),
-        ])
+        let parts = needs.iter().map(|part| {
+            // Each on its own, so that another one doesn't start them all over
+            Subscription::run_with(*part, system::follow).map(Message::News)
+        });
+        let sound = Subscription::run(sound::follow).map(Message::Sound);
+        Subscription::batch([frames, sound].into_iter().chain(parts))
     }
 
     /// Closes everything inside it, for the next time.
@@ -176,7 +210,6 @@ impl Menu {
                 self.open = (self.open != Some(list)).then_some(list);
                 self.now = Instant::now();
                 self.slide.restart(0.0, 1.0, self.now);
-                return self.read_system(false);
             }
             Message::Point(on) => {
                 self.now = Instant::now();
@@ -205,35 +238,32 @@ impl Menu {
                     eprintln!("The menu's layout wasn't saved: {why}");
                 }
             }
-            Message::Refresh => {
-                let changed = themes::changed();
-                if changed != self.themes {
-                    self.themes = changed;
-                    self.dark = DARK_MODE.read();
-                    self.look = themes::look(self.dark);
-                }
-                self.do_not_disturb = DO_NOT_DISTURB.read();
-                return self.read_system(false);
+            Message::Setting(watch::Part::Look) => {
+                self.dark = DARK_MODE.read();
+                self.look = themes::look(self.dark);
             }
-            Message::System(changes, mut system) if changes == self.changes => {
-                // Keep the networks from last time, so their list opens at its full height
-                if let (Some(new), Some(old)) = (&mut system.wifi, self.system.wifi.take())
-                    && new.networks.is_empty()
-                {
-                    new.networks = old.networks;
+            Message::Setting(watch::Part::Quiet) => self.do_not_disturb = DO_NOT_DISTURB.read(),
+            Message::News(part) => return self.read_system(part),
+            Message::System(only, changes, system) => {
+                for part in Part::ALL {
+                    let is_read = only.is_none_or(|only| only == part);
+                    if is_read && changes == self.count(part) {
+                        self.system.take(part, &system);
+                    }
                 }
-                self.system = system;
                 self.show_vpns();
             }
             Message::Change(change) => {
-                self.changes += 1;
+                let parts = change.parts();
+                self.count_changes(parts);
                 self.system.expect(&change);
                 self.show_vpns();
-                return Task::perform(system::change(change), |()| Message::Changed);
+                return Task::perform(system::change(change), |()| Message::Changed(parts));
             }
-            Message::Changed => {
-                self.changes += 1;
-                return self.read_system(false);
+            Message::Changed(parts) => {
+                self.count_changes(parts);
+                // It may not have worked, which nobody else tells
+                return Task::batch(parts.iter().map(|part| self.read_system(*part)));
             }
             Message::DarkMode => {
                 flip(DARK_MODE, &mut self.dark);
@@ -252,9 +282,15 @@ impl Menu {
                 }
                 return Task::done(Message::Close);
             }
-            Message::Release | Message::System(..) => {}
+            Message::Release | Message::Setting(_) => {}
         }
         Task::none()
+    }
+
+    fn count_changes(&mut self, parts: &[Part]) {
+        for part in parts {
+            *self.changes.entry(*part).or_default() += 1;
+        }
     }
 
     /// Lets rows for new VPNs slide in, and those of others out.
