@@ -3,7 +3,7 @@
 //! One surface, thin separators instead of boxes, and colour only for what is on. The sizes
 //! come from version 4 of the design.
 
-use std::{collections::BTreeSet, f32::consts::PI, sync::Mutex, time::Instant};
+use std::{collections::BTreeSet, sync::Mutex, time::Instant};
 
 use iced::{
     Alignment, Background, Border, Color, Element, Font, Length, Rotation, Shadow, Size, Theme,
@@ -30,13 +30,11 @@ const ICON: f32 = 18.0;
 /// From the edge of the surface to its lines and icons
 const INSET: f32 = 16.0;
 
-/// Cells of the grid
-const CELL: f32 = 72.0;
-const COLUMNS: usize = 3;
-/// The pill behind the icon of a cell
-const PILL: Size = Size::new(48.0, 32.0);
-/// The longest name a cell has room for
-const CELL_NAME: f32 = 96.0;
+/// Between two tiles, and the corners of what opens under them
+const TILE_GAP: f32 = 6.0;
+const TILE_ROUND: f32 = 14.0;
+/// The amount at the end of a line
+const AMOUNT: f32 = 48.0;
 
 /// Rows of a list, and the column in them for the check mark
 const ROW: f32 = 34.0;
@@ -164,6 +162,7 @@ icons! {
     Accessibility = "accessibility",
     Activity = "activity",
     Airplane = "plane",
+    AirplaneOff = "plane-off",
     AppList = "panels-top-left",
     Apps = "layout-grid",
     Back = "arrow-left",
@@ -173,6 +172,7 @@ icons! {
     Bell = "bell",
     Bin = "trash-2",
     Bluetooth = "bluetooth",
+    BluetoothOff = "bluetooth-off",
     Brightness = "sun",
     Calendar = "calendar",
     Car = "car",
@@ -201,6 +201,7 @@ icons! {
     House = "house",
     Info = "info",
     Keyboard = "keyboard",
+    KeyboardOff = "keyboard-off",
     Languages = "languages",
     Laptop = "laptop",
     Layers = "layers",
@@ -508,74 +509,6 @@ impl Colors {
         .into()
     }
 
-    /// A setting in the grid. A click switches it, and a tint behind its icon shows that it is
-    /// on. If it has a list, the arrow in its corner opens that, and so does a right click.
-    pub fn cell<'a, M: Clone + 'a>(
-        self,
-        icon: Icon,
-        name: &str,
-        on: bool,
-        switch: M,
-        corner: Corner<M>,
-    ) -> Element<'a, M> {
-        let (tint, ink) = if on {
-            (self.accent, self.text)
-        } else {
-            (self.quiet, self.quiet)
-        };
-        let pill = container(self.sized(icon, tint, 20.0))
-            .center_x(PILL.width)
-            .center_y(PILL.height)
-            .style(move |_: &Theme| container::Style {
-                background: on.then_some(Background::Color(self.tint)),
-                border: border::rounded(PILL.height / 2.0),
-                ..container::Style::default()
-            });
-        let content = column![pill, self.words(self.fit(name, TINY, CELL_NAME), TINY, ink)]
-            .spacing(5)
-            .align_x(Alignment::Center);
-        let cell = self
-            .press(container(content).center(Length::Fill), switch)
-            .padding(0)
-            .width(Length::Fill)
-            .height(CELL);
-        let in_corner = |content: Element<'a, M>, right: f32| {
-            container(content)
-                .width(Length::Fill)
-                .align_x(Alignment::End)
-                .padding(iced::padding::top(6).right(right))
-        };
-        match corner {
-            Corner::Empty => cell.into(),
-            Corner::Remove => {
-                // Only a sign: the whole cell takes the click
-                let minus = container(self.sized(Icon::Minus, self.text, 12.0))
-                    .center(16)
-                    .style(move |_: &Theme| {
-                        container::Style::default()
-                            .background(self.off)
-                            .border(border::rounded(8))
-                    });
-                stack![cell, in_corner(minus.into(), 14.0)].into()
-            }
-            Corner::List { open, show } => {
-                let arrow = self.arrow(Icon::ChevronDown, 14.0, open.unwrap_or(0.0) * PI);
-                let arrow = button(container(arrow).center(28))
-                    .on_press(show.clone())
-                    .padding(0)
-                    .style(move |_: &Theme, status| button::Style {
-                        background: (open.is_some() || status != button::Status::Active)
-                            .then(|| self.hover.into()),
-                        border: border::rounded(14),
-                        ..button::Style::default()
-                    });
-                mouse_area(stack![cell, in_corner(arrow.into(), 2.0)])
-                    .on_right_press(show)
-                    .into()
-            }
-        }
-    }
-
     /// A quiet arrow, turned by this angle
     pub(crate) fn arrow<'a, M: 'a>(self, icon: Icon, size: f32, turn: f32) -> Element<'a, M> {
         svg(svg::Handle::from_memory(icon.bytes()))
@@ -588,28 +521,27 @@ impl Colors {
             .into()
     }
 
-    /// Cells in rows of three. A list goes right under the row of its cell.
-    pub fn grid<'a, M: 'a>(
+    /// Tiles in rows of two. A list goes right under the row of its tile.
+    pub fn halves<'a, M: 'a>(
         self,
-        cells: Vec<(Element<'a, M>, Option<Element<'a, M>>)>,
+        tiles: Vec<(Element<'a, M>, Option<Element<'a, M>>)>,
     ) -> Element<'a, M> {
         let mut rows = column![];
-        let mut cells = cells.into_iter().peekable();
-        while cells.peek().is_some() {
-            let mut list = None;
-            let mut row = row![];
-            for _ in 0..COLUMNS {
-                let (cell, own_list) = cells.next().unwrap_or_else(|| (space().into(), None));
-                row = row.push(container(cell).width(Length::Fill));
-                list = list.or(own_list);
-            }
-            rows = rows.push(container(row).padding([0, 12])).push(list);
+        let mut tiles = tiles.into_iter().peekable();
+        while tiles.peek().is_some() {
+            let (left, left_list) = tiles.next().unwrap_or_else(|| (space().into(), None));
+            let (right, right_list) = tiles.next().unwrap_or_else(|| (space().into(), None));
+            let both = [left, right].map(|tile| container(tile).width(Length::Fill).into());
+            rows = rows
+                .push(row(both).spacing(TILE_GAP))
+                .push(left_list.or(right_list))
+                .push(space().height(TILE_GAP));
         }
         rows.into()
     }
 
-    /// A list that slides open: a line, its rows, and a link to all the settings. Without progress it
-    /// is always open, and has no line above it.
+    /// Rows, and a link to all the settings. With progress they slide open on a surface of their own,
+    /// and the rows need the colours of `inset`.
     pub fn list<'a, M: Clone + 'a>(
         self,
         rows: Vec<Element<'a, M>>,
@@ -617,11 +549,16 @@ impl Colors {
         open_settings: M,
         progress: Option<f32>,
     ) -> Element<'a, M> {
+        let kit = if progress.is_some() {
+            self.inset()
+        } else {
+            self
+        };
         let line = container(space().width(Length::Fill).height(1))
-            .style(move |_: &Theme| container::Style::default().background(self.line));
+            .style(move |_: &Theme| container::Style::default().background(kit.line));
         // Everything lines up with the names in the rows
         let names = 8.0 + CHECK + 10.0;
-        let link = self
+        let link = kit
             .press(
                 container(self.words(settings, BODY, self.quiet)).center_y(Length::Fill),
                 open_settings,
@@ -632,11 +569,26 @@ impl Colors {
         let rows = column(rows)
             .push(container(line).padding(iced::padding::all(4).right(8).left(names)))
             .push(link);
-        let rows = container(rows).padding([0, 8]);
         let Some(progress) = progress else {
-            return rows.into();
+            return container(rows).padding([0, 8]).into();
         };
-        Slide::new(column![self.separator(), rows], progress, self.surface).into()
+        let own = container(rows).padding(4).style(move |_: &Theme| {
+            container::Style::default()
+                .background(kit.surface)
+                .border(border::rounded(TILE_ROUND))
+        });
+        let own = container(own).padding(iced::padding::top(TILE_GAP));
+        Slide::new(own, progress, self.surface).into()
+    }
+
+    /// The colours for a surface that lies on this one
+    pub fn inset(self) -> Self {
+        Self {
+            surface: self.hover,
+            hover: between(self.hover, self.text, 0.07),
+            line: between(self.hover, self.text, 0.12),
+            ..self
+        }
     }
 
     /// A row in a list, with a check mark if it is in use, and what a click does if that isn't
@@ -800,24 +752,32 @@ impl Colors {
     }
 
     /// A line for something with an amount or a few choices, behind its icon. A click on the
-    /// icon can do something, and an arrow at the end can open a list.
+    /// icon can do something. At its end is how much it is, and a click on that can open a list.
     pub fn line<'a, M: Clone + 'a>(
         self,
         icon: Icon,
         on_icon: Option<M>,
         line: Element<'a, M>,
-        list: Option<(Option<f32>, M)>,
+        amount: Option<(u32, Option<M>)>,
     ) -> Element<'a, M> {
         let start: Element<'a, M> = match on_icon {
             Some(message) => self.press(self.icon(icon), message).padding(7).into(),
             None => container(self.icon(icon)).padding(7).into(),
         };
-        let end: Element<'a, M> = match list {
-            Some((open, show)) => {
-                let turn = open.unwrap_or(0.0) * PI / 2.0;
-                self.press(self.arrow(Icon::ChevronRight, 16.0, turn), show)
-                    .padding([8, 4])
-                    .into()
+        let has_amount = amount.is_some();
+        let end: Element<'a, M> = match amount {
+            Some((amount, open)) => {
+                let words = self.words(amount.to_string(), SMALL, self.quiet);
+                let words = container(words).center(Length::Fill);
+                match open {
+                    Some(open) => self
+                        .press(words, open)
+                        .padding(0)
+                        .width(AMOUNT - 12.0)
+                        .height(28)
+                        .into(),
+                    None => container(words).width(AMOUNT - 12.0).height(28).into(),
+                }
             }
             None => space().width(24).into(),
         };
@@ -826,7 +786,7 @@ impl Colors {
             .padding(iced::padding::right(12));
         // The icon has room around it for a click, which reaches into the inset and the gap
         row![start, space().width(5), line, end]
-            .padding(iced::padding::left(INSET - 7.0).right(INSET))
+            .padding(iced::padding::left(INSET - 7.0).right(if has_amount { 6.0 } else { INSET }))
             .align_y(Alignment::Center)
             .into()
     }
@@ -838,17 +798,6 @@ pub struct SymbolEvents<M> {
     pub exit: M,
     pub press: M,
     pub release: M,
-}
-
-/// What is in the top right corner of a cell
-pub enum Corner<M> {
-    Empty,
-    Remove,
-    /// An arrow for its list, which is this far open, if it is
-    List {
-        open: Option<f32>,
-        show: M,
-    },
 }
 
 /// What is at the end of a row in a list
@@ -876,6 +825,11 @@ impl Colors {
         .min_width()
     }
 
+    /// The same for words in this font
+    pub(crate) fn fit_in(self, words: &str, size: f32, room: f32, font: Font) -> String {
+        Self { font, ..self }.fit(words, size, room)
+    }
+
     /// Shortens words that are wider than there is room for.
     pub(crate) fn fit(self, words: &str, size: f32, room: f32) -> String {
         let mut words = words.to_owned();
@@ -896,11 +850,13 @@ impl Colors {
 mod tests {
     use super::*;
 
+    const ROOM: f32 = 96.0;
+
     #[test]
     fn shortens_only_what_is_too_long() {
-        assert_eq!(DARK.fit("Fjord", TINY, CELL_NAME), "Fjord");
-        let long = DARK.fit("Modern Mobile Mouse in the kitchen", TINY, CELL_NAME);
+        assert_eq!(DARK.fit("Fjord", TINY, ROOM), "Fjord");
+        let long = DARK.fit("Modern Mobile Mouse in the kitchen", TINY, ROOM);
         assert!(long.starts_with("Modern") && long.ends_with('…'));
-        assert!(DARK.width(&long, TINY) <= CELL_NAME);
+        assert!(DARK.width(&long, TINY) <= ROOM);
     }
 }

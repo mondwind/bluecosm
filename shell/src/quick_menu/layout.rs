@@ -32,11 +32,11 @@ impl Cell {
         match self {
             Self::Wifi => "Wi-Fi",
             Self::Bluetooth => "Bluetooth",
-            Self::Keyboard => "Keyboard",
+            Self::Keyboard => "Keyboard light",
             Self::Microphone => "Microphone",
-            Self::Quiet => "Quiet",
+            Self::Quiet => "Do Not Disturb",
             Self::DarkMode => "Dark mode",
-            Self::Airplane => "Airplane",
+            Self::Airplane => "Airplane mode",
             Self::Screenshot => "Screenshot",
         }
     }

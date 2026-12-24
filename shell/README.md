@@ -19,18 +19,20 @@ desktop off first.
 
 ## Quick settings
 
-One menu in the top right corner. The top row has the menu symbol, settings, lock and power off.
-Below are a grid of settings (Wi-Fi, Bluetooth, keyboard light, microphone, quiet and dark mode) and
-lines for volume, screen brightness and power mode. A setting that is on has a soft tint. The
-Wi-Fi setting shows the name of the network you are connected to. A VPN that is on has a row under the
-grid, with a button that disconnects it.
+One menu in the top right corner, with a tile for each setting: Wi-Fi, Bluetooth, keyboard light,
+microphone, Do Not Disturb and dark mode. Beside them are power off, lock, the menu symbol and the
+settings, and below them the lines for volume, screen brightness and power mode. The Wi-Fi tile shows
+the name of the network you are connected to. A VPN that is on has a row under the tiles, with a button
+that disconnects it.
 
-Click a setting to switch it. Click its arrow, or right-click it, for its choices, which slide in
-under its row. The last choice opens the settings page for it.
+A tile has two halves. Click the icon to switch the setting. Click the name, or right-click the tile,
+for what belongs to it, such as the networks, which slides in under its row. The last line there opens
+the settings page for it. Under the pointer each half says what a click does: "Go offline", or
+"3 networks". A tile in one piece only switches. Click the volume in numbers to choose where sound plays.
 
 The menu symbol opens a short list: add or remove settings, and take a screenshot. While you add or
 remove, the symbol is a tick, and clicking it finishes. Airplane mode and screenshot start outside
-the grid. Parts your computer doesn't have are left out.
+the tiles. Parts your computer doesn't have are left out.
 
 Run `bluecosm-quick-settings` to open it. Run it again, press Escape or click elsewhere to close it.
 To open it with a key, add a custom shortcut for that command on the Keyboard page of the settings.
@@ -152,6 +154,7 @@ All programs share these files:
 - `src/gallery.rs`: the controls for choosing how something looks, such as pictures and colours
 - `src/drawing.rs`: small pictures made of rounded shapes
 - `src/switch.rs`: the switch
+- `src/tile.rs`: a setting in the quick menu, in two halves
 - `src/dots.rs`: the dotted line for what you can set, and the dashed one for what you can only read
 - `src/symbol.rs`: the menu symbol, and how it changes into a tick
 - `src/motion.rs`: movements, and lists that slide open
