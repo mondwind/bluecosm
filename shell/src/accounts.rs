@@ -13,7 +13,7 @@ use std::{
 use iced::{Color, Size, color, widget::image::Handle};
 use image::RgbImage;
 use resvg::{tiny_skia, usvg};
-use zbus::{Connection, OwnedObjectPath, Proxy};
+use zbus::{Connection, OwnedObjectPath, Proxy, fdo};
 
 use crate::pictures;
 
@@ -309,6 +309,10 @@ fn failed(why: impl std::fmt::Display) -> zbus::Error {
 pub fn was_refused(why: &zbus::Error) -> bool {
     match why {
         zbus::Error::MethodError(name, ..) => name.ends_with(".PermissionDenied"),
+        zbus::Error::FDO(why) => matches!(
+            **why,
+            fdo::Error::AccessDenied(_) | fdo::Error::InteractiveAuthorizationRequired(_)
+        ),
         zbus::Error::InputOutput(why) => why.kind() == io::ErrorKind::PermissionDenied,
         _ => false,
     }

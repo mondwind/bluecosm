@@ -84,6 +84,8 @@ One window with every page in a quiet sidebar. So far it has these pages:
   and removing people. It needs AccountsService. Logging in automatically is a setting of the login screen,
   `/etc/greetd/cosmic-greeter.toml`, which `bluecosm-auto-login` writes. That program belongs in
   `/usr/libexec`, and `system/org.bluecosm.auto-login.policy` in `/usr/share/polkit-1/actions`.
+- About: the name of the computer, its hardware and what runs on it. The names of graphics cards come from
+  `hwdata` and `libdrm`. Changing the name needs systemd's `hostnamed`.
 - Accessibility: pointer size, shake to find, mono audio, magnifier options and the on-screen keyboard
 
 While something connects, a dashed line fills along its row. If it doesn't connect, the row offers to
@@ -103,8 +105,8 @@ of a connection open `nm-connection-editor`, which is in the image.
 
 Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network`, `appearance`, `wallpaper`,
 `sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`, `notifications`,
-`apps`, `time`, `language`, `users` or `accessibility` for a page. Quick settings opens it too, if both programs
-are in the same folder or on the `PATH`.
+`apps`, `time`, `language`, `users`, `about` or `accessibility` for a page. Quick settings opens it too, if
+both programs are in the same folder or on the `PATH`.
 
 ## Code
 
@@ -154,6 +156,7 @@ All programs share these files:
 - `src/accounts.rs`: the people who use this computer, through AccountsService
 - `src/auto_login.rs`: who logs in without a password
 - `src/people.rs`: the controls of the Users page
+- `src/machine.rs`: what this computer is, and its name
 - `src/manager.rs`: NetworkManager, and how it tells whether a connection works
 - `src/wifi.rs`: Wi-Fi
 - `src/network.rs`: cable and VPN
