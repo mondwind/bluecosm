@@ -49,8 +49,9 @@ come back until the menu closes.
 The clipboard has the last 30 things that you copied, also pictures and files. A click puts one back into
 the clipboard. They stay in memory only, and passwords from password managers are left out.
 
-COSMIC's own panel should not run at the same edge. The on-screen keyboard is in the list of
-applets, but it shows nothing yet. "Show keys while Super is held" has no effect yet.
+The on-screen keyboard is COSMIC's own. Its applet shows and hides it.
+
+COSMIC's own panel should not run at the same edge. "Show keys while Super is held" has no effect yet.
 
 ## Settings
 
