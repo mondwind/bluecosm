@@ -129,6 +129,14 @@ pub(crate) fn read<T: DeserializeOwned>(program: &str, name: &str) -> Option<T> 
     read_first(folders.map(|folder| folder.join("cosmic").join(program).join("v1").join(name)))
 }
 
+/// What the system sets up, whatever the user has changed
+pub(crate) fn read_system<T: DeserializeOwned>(program: &str, name: &str) -> Option<T> {
+    read_first([PathBuf::from("/usr/share/cosmic")
+        .join(program)
+        .join("v1")
+        .join(name)])
+}
+
 pub(crate) fn write<T: Serialize>(program: &str, name: &str, value: &T) -> io::Result<()> {
     let words = ron::to_string(value).map_err(io::Error::other)?;
     let file = user_folder()

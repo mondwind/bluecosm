@@ -3,8 +3,8 @@
 //!
 //! It can start on a page: `bluecosm-settings wifi`, `bluetooth`, `network`, `appearance`,
 //! `wallpaper`, `sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`,
-//! `notifications`, `apps`, `time`, `language`, `users`, `about`, `panel` or
-//! `accessibility`. With the name of a network after `wifi`, it asks for that network's password.
+//! `notifications`, `apps`, `time`, `language`, `users`, `about`, `panel`,
+//! `dock`, `displays` or `accessibility`. With the name of a network after `wifi`, it asks for that network's password.
 
 mod about;
 mod accessibility;
@@ -12,6 +12,7 @@ mod appearance;
 mod apps;
 mod bluetooth;
 mod displays;
+mod dock;
 mod keyboard;
 mod mouse;
 mod network;
@@ -101,7 +102,7 @@ pub enum Page {
     Time(time::Tab),
     Users,
     About,
-    Panel,
+    Panel(panel::Tab),
     Displays,
     Accessibility,
     Magnifier,
@@ -132,7 +133,7 @@ impl Page {
             Self::Time(_) => "Time & language",
             Self::Users => "Users",
             Self::About => "About",
-            Self::Panel => "Panel",
+            Self::Panel(_) => "Panel & dock",
             Self::Displays => "Displays",
             Self::AllApps => "All apps",
             Self::X11 => "X11 applications compatibility",
@@ -166,7 +167,7 @@ impl Page {
             | Self::Time(_)
             | Self::Users
             | Self::About
-            | Self::Panel
+            | Self::Panel(_)
             | Self::Displays
             | Self::Accessibility => None,
         }
@@ -177,6 +178,7 @@ impl Page {
         match self {
             Self::Mouse(_) => Self::Mouse(Tab::Mouse),
             Self::Time(_) => Self::Time(time::Tab::Date),
+            Self::Panel(_) => Self::Panel(panel::Tab::Panel),
             _ => self.parent().map_or(self, Self::root),
         }
     }
@@ -270,9 +272,9 @@ const SIDEBAR: [&[Entry]; 4] = [
         ),
         entry(
             Icon::Panel,
-            "Panel",
-            Page::Panel,
-            "workspaces top bar dock applets islands notches",
+            "Panel & dock",
+            Page::Panel(panel::Tab::Panel),
+            "workspaces top bar dock applets islands notches pinned favorites",
         ),
     ],
     &[
@@ -381,6 +383,7 @@ pub enum Message {
     Users(users::Message),
     About(about::Message),
     Panel(panel::Message),
+    Dock(dock::Message),
     Displays(displays::Message),
     /// Opens the quick menu to choose what is in it
     QuickMenu,
@@ -471,6 +474,7 @@ struct Window {
     users: users::State,
     about: about::State,
     panel: panel::State,
+    dock: dock::State,
     displays: displays::State,
     /// The circle in which the window turns from light to dark, or back
     spread: Spread,
@@ -547,7 +551,8 @@ impl Window {
             Some("language") => Page::Time(time::Tab::Region),
             Some("users") => Page::Users,
             Some("about") => Page::About,
-            Some("panel") => Page::Panel,
+            Some("panel") => Page::Panel(panel::Tab::Panel),
+            Some("dock") => Page::Panel(panel::Tab::Dock),
             Some("displays") => Page::Displays,
             Some("accessibility") => Page::Accessibility,
             _ => Page::Wifi,
@@ -580,6 +585,7 @@ impl Window {
             users: users::State::new(),
             about: about::State::new(),
             panel: panel::State::new(),
+            dock: dock::State::new(),
             displays: displays::State::new(),
             spread: Spread::default(),
             accessibility: accessibility::State::read(),
@@ -597,6 +603,7 @@ impl Window {
         let users = window.users.go(page, window.now);
         let about = window.about.go(page, window.now);
         let panel = window.panel.go(page, window.now);
+        let dock = window.dock.go(page, window.now);
         let displays = window.displays.go(page, window.now);
         let tasks = [
             read,
@@ -608,6 +615,7 @@ impl Window {
             users.map(Message::from),
             about.map(Message::from),
             panel.map(Message::from),
+            dock.map(Message::from),
             displays.map(Message::from),
             power.map(Message::from),
             appearance.map(Message::from),
@@ -635,6 +643,7 @@ impl Window {
             || self.users.is_moving(self.now)
             || self.about.is_moving(self.now)
             || self.panel.is_moving(self.now)
+            || self.dock.is_moving(self.now)
             || self.displays.is_moving(self.now)
             || self.spread.is_moving(self.now);
         let frames = if moving {
@@ -764,6 +773,7 @@ impl Window {
                     let users = self.users.go(page, self.now).map(Message::from);
                     let about = self.about.go(page, self.now).map(Message::from);
                     let panel = self.panel.go(page, self.now).map(Message::from);
+                    let dock = self.dock.go(page, self.now).map(Message::from);
                     let displays = self.displays.go(page, self.now).map(Message::from);
                     let read = self.read_system();
                     let all = [
@@ -779,6 +789,7 @@ impl Window {
                         users,
                         about,
                         panel,
+                        dock,
                         displays,
                         read,
                         to_top(),
@@ -809,6 +820,7 @@ impl Window {
                 self.apps.refresh(self.now);
                 self.time.refresh();
                 self.panel.refresh();
+                self.dock.refresh();
                 let notifications = self.notifications.refresh(self.now);
                 let notifications = notifications.map(Message::from);
                 let users = self.users.refresh().map(Message::from);
@@ -865,6 +877,7 @@ impl Window {
                     || self.time.is_opening(before)
                     || self.users.is_opening(before)
                     || self.panel.is_opening(before)
+                    || self.dock.is_opening(before)
                     || self.displays.is_opening(before);
                 let reveal = if opening { reveal() } else { Task::none() };
                 return Task::batch(fields).chain(reveal);
@@ -907,6 +920,9 @@ impl Window {
             Message::Panel(message) => {
                 return self.panel.update(message, self.now).map(Message::from);
             }
+            Message::Dock(message) => {
+                return self.dock.update(message, self.now).map(Message::from);
+            }
             Message::Displays(message) => return self.displays.update(message, self.now),
             Message::QuickMenu => return run(QUICK_MENU, vec!["edit".to_owned()]),
             Message::About(message) => {
@@ -944,6 +960,7 @@ impl Window {
                 self.users.reset(self.now);
                 self.about.reset(self.now);
                 self.panel.reset(self.now);
+                self.dock.reset(self.now);
                 let displays = self.displays.reset(self.now).map(Message::from);
                 return Task::batch([displays, self.bluetooth.reset(self.now)]);
             }
@@ -1141,6 +1158,7 @@ impl Window {
             Page::BluetoothAdapter => self.bluetooth.main_switch(kit, self.bluetooth.adapter()),
             Page::Mouse(_) if room >= TIGHT => Some(self.mouse.tabs(kit)),
             Page::Time(_) if room >= ROOM_FOR_TABS => Some(self.time.tabs(kit)),
+            Page::Panel(tab) if room >= TIGHT => Some(panel::tabs(kit, tab)),
             Page::Displays if room >= TIGHT => self.displays.tabs(kit, room >= ROOM_FOR_NAMES),
             _ => None,
         };
@@ -1182,7 +1200,8 @@ impl Window {
                 Page::Time(_) => self.time.view(kit, self.now),
                 Page::Users => self.users.view(kit, self.now),
                 Page::About => self.about.view(kit),
-                Page::Panel => self.panel.view(kit, self.now),
+                Page::Panel(panel::Tab::Panel) => self.panel.view(kit, self.now),
+                Page::Panel(panel::Tab::Dock) => self.dock.view(kit, self.now),
                 Page::Displays => self.displays.view(kit, &self.system, self.now),
                 Page::AllApps => self.apps.view_all(kit, self.now),
                 Page::X11 => self.apps.view_x11(kit, self.now),
@@ -1205,6 +1224,7 @@ impl Window {
         let offer = self.users.offer_view(kit, self.now).or(offer);
         let offer = self.about.offer_view(kit, self.now).or(offer);
         let offer = self.panel.offer_view(kit, self.now).or(offer);
+        let offer = self.dock.offer_view(kit, self.now).or(offer);
         let offer = self.displays.offer_view(kit, self.now).or(offer);
         let picture = match self.page {
             _ if searching => None,
@@ -1213,6 +1233,7 @@ impl Window {
             Page::Time(_) => Some(self.time.picture(kit, width)),
             Page::Users => Some(self.users.picture(kit, width, self.now)),
             Page::Displays => self.displays.picture(kit, width),
+            Page::Panel(panel::Tab::Dock) => self.dock.picture(kit, width),
             _ => None,
         };
         let (above, page) = if self.size.height < ROOMY_HEIGHT {
@@ -1225,6 +1246,7 @@ impl Window {
             _ if searching => None,
             Page::Mouse(_) if room < TIGHT => Some(self.mouse.tabs(kit)),
             Page::Time(_) if room < ROOM_FOR_TABS => Some(self.time.tabs(kit)),
+            Page::Panel(tab) if room < TIGHT => Some(panel::tabs(kit, tab)),
             Page::Displays if room < TIGHT => self.displays.tabs(kit, false),
             _ => None,
         };
@@ -1303,8 +1325,8 @@ impl Window {
                     let settings = displays::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
-                Page::Panel => {
-                    let settings = panel::SETTINGS.iter();
+                Page::Panel(_) => {
+                    let settings = panel::SETTINGS.iter().chain(dock::SETTINGS);
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
                 Page::About => {

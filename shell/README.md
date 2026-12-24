@@ -91,9 +91,10 @@ One window with every page in a quiet sidebar. So far it has these pages:
   asks the system's location service, GeoClue. It needs `system/geoclue.conf`, and `system/time-zone.rules`
   to do that without a password. `bluecosm-saver` looks again every half hour. COSMIC 1.12 doesn't tell apps
   which language comes second, so this page writes the order to `~/.i18n`, which Fedora reads at login.
-- Panel: the shape of `bluecosm-panel`, its applets and where they are, and how it looks. Drag an applet to
-  another place, or move it with the arrow keys. A click shows what else it can do. The dock stays in COSMIC
-  Settings.
+- Panel & dock: the shape of `bluecosm-panel`, its applets and where they are, and how it looks. Drag an applet to
+  another place, or move it with the arrow keys. A click shows what else it can do. The Dock
+  tab does the same for COSMIC's dock, and shows it on all displays as it will look. Its app tray's pinned
+  apps are there too. The dock can take over how the panel looks, which `~/.config/bluecosm/dock.ron` keeps.
 - Displays: where the displays are next to each other, and the resolution, refresh rate, scale and orientation
   of each, through `cosmic-randr`. Anything that could leave a screen dark goes back after ten seconds unless
   you keep it. `bluecosm-display-numbers` shows which display is which. COSMIC has one brightness for all
@@ -123,7 +124,8 @@ of a connection open `nm-connection-editor`, which is in the image.
 
 Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network`, `appearance`, `wallpaper`,
 `sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`, `notifications`,
-`apps`, `time`, `language`, `users`, `about`, `panel`, `displays` or `accessibility` for a page. Quick settings opens it
+`apps`, `time`, `language`, `users`, `about`, `panel`, `dock`, `displays` or
+`accessibility` for a page. Quick settings opens it
 too, if both programs are in the same folder or on the `PATH`.
 
 ## Code
@@ -163,7 +165,9 @@ All programs share these files:
 - `src/inbox.rs`: the notifications that arrived, for the panel
 - `src/notices.rs`: the controls of the Notifications page
 - `src/mixer.rs`: the controls of the Sound page
-- `src/lanes.rs`: the controls of the Panel page, with applets that can be dragged
+- `src/lanes.rs`: the controls of the Panel & dock page, with applets that can be dragged
+- `src/dock.rs`: COSMIC's dock, and its settings
+- `src/stage.rs` and `src/miniature.rs`: pictures that act out what a setting does
 - `src/displays.rs` and `src/arrangement.rs`: the displays, and the drawing of them that can be rearranged.
   `src/display_numbers/` is the program with the large numbers.
 - `src/listen.rs`: how loud a microphone hears, and the sound that tests an output, through `pw-cat`
