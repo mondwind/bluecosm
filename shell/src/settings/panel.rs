@@ -1,4 +1,4 @@
-//! The Panel page: how the panel looks, and which applets are where in it. All of it is in one file,
+//! The Panel tab: how the panel looks, and which applets are where in it. All of it is in one file,
 //! which the panel follows.
 
 use std::time::{Duration, Instant, SystemTime};
@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 use bluecosm_shell::{
     gallery::{Choice, Offer},
     kit::Colors,
-    lanes::{Act, Lane},
+    lanes::{Act, Chip, Lane, Sign},
     motion::{Motion, Shown},
     page::Group,
     panel::{Appearance, Applet, Edge, MOST_GAP, Panel, PanelSize, Place, Shape},
@@ -15,7 +15,7 @@ use bluecosm_shell::{
 };
 use iced::{Element, Task, widget::column};
 
-use crate::{Found, Page, time::Tab};
+use crate::{Found, Page, dock::label, time};
 
 const MAXIMIZED: &str = "One line while a window is maximized";
 const ADD: &str = "Add applet";
@@ -32,20 +32,20 @@ const ALL: &str = "All displays";
 /// How long the pill at the bottom stays
 const PILL: Duration = Duration::from_secs(6);
 
+const HERE: Page = Page::Panel(Tab::Panel);
 pub const SETTINGS: &[Found] = &[
-    Found(Page::Panel, MAXIMIZED),
-    Found(Page::Panel, "Applets"),
-    Found(Page::Panel, ADD),
-    Found(Page::Panel, POSITION),
-    Found(Page::Panel, DISPLAY),
-    Found(Page::Panel, HIDE),
-    Found(Page::Panel, APPEARANCE),
-    Found(Page::Panel, SIZE),
-    Found(Page::Panel, OPACITY),
-    Found(Page::Panel, GAP),
-    Found(Page::Panel, VOLUME),
-    Found(Page::Panel, KEYS),
-    Found(Page::Panel, "Dock"),
+    Found(HERE, MAXIMIZED),
+    Found(HERE, "Applets"),
+    Found(HERE, ADD),
+    Found(HERE, POSITION),
+    Found(HERE, DISPLAY),
+    Found(HERE, HIDE),
+    Found(HERE, APPEARANCE),
+    Found(HERE, SIZE),
+    Found(HERE, OPACITY),
+    Found(HERE, GAP),
+    Found(HERE, VOLUME),
+    Found(HERE, KEYS),
 ];
 
 const SHAPES: [(Shape, &str); 3] = [
@@ -59,6 +59,22 @@ const LOOKS: [(Appearance, &str); 3] = [
     (Appearance::Light, "Light"),
     (Appearance::Dark, "Dark"),
 ];
+
+/// The two halves of the page
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Tab {
+    Panel,
+    Dock,
+}
+
+/// The tabs next to the title
+pub fn tabs<'a>(kit: Colors, used: Tab) -> Element<'a, crate::Message> {
+    let tabs = [(Tab::Panel, "Panel"), (Tab::Dock, "Dock")];
+    kit.tabs(tabs.map(|(tab, name)| {
+        let go = crate::Message::Go(Page::Panel(tab));
+        (name, tab == used, go)
+    }))
+}
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -144,7 +160,7 @@ impl State {
 
     pub fn go(&mut self, page: Page, now: Instant) -> Task<Message> {
         self.reset(now);
-        self.is_here = page == Page::Panel;
+        self.is_here = page == Page::Panel(Tab::Panel);
         if !self.is_here {
             return Task::none();
         }
@@ -350,9 +366,9 @@ impl State {
                 set(Change::Keys),
             ),
         ];
-        let mut end = vec![kit.elsewhere("Dock", crate::Message::Cosmic("dock"))];
+        let mut end = Vec::new();
         if *panel != Panel::default() {
-            end.insert(0, kit.reset_row("Reset to default", Message::Reset.into()));
+            end.push(kit.reset_row("Reset to default", Message::Reset.into()));
         }
 
         let group = |title: Option<&'static str>, rows| Group {
@@ -410,13 +426,6 @@ impl State {
 
     fn view_displays(&self, kit: Colors, now: Instant) -> Vec<Element<'_, crate::Message>> {
         let used = self.panel.display.as_deref();
-        let label = |display: &Display| {
-            if display.is_built_in {
-                "Built-in display".to_owned()
-            } else {
-                display.name.clone()
-            }
-        };
         let mut all = vec![(None, ALL.to_owned())];
         let displays = self.displays.iter();
         all.extend(displays.map(|display| (Some(display.id.clone()), label(display))));
@@ -452,9 +461,19 @@ impl State {
             (Some(one), Some(other)) => Some(column![one, other].into()),
             (one, _) => one,
         };
+        let chips = applets.into_iter().map(|applet| Chip {
+            it: applet,
+            name: applet.label().to_owned(),
+            sign: Sign::Icon(applet.icon()),
+            is_fixed: applet.is_fixed(),
+        });
         Lane {
             place,
-            applets,
+            name: place.label(),
+            chips: chips.collect(),
+            empty: "Empty",
+            // Workspaces stay first
+            takes_after: (place != Place::Middle).then_some(usize::from(place == Place::FarLeft)),
             more,
         }
     }
@@ -499,11 +518,12 @@ impl State {
             )),
             Applet::DateTime | Applet::Centre => Some((
                 "Date and time settings",
-                crate::Message::Go(Page::Time(Tab::Date)),
+                crate::Message::Go(Page::Time(time::Tab::Date)),
             )),
             _ => None,
         };
-        let remove = (!applet.is_fixed()).then(|| Message::Act(applet, Act::Remove).into());
+        let remove =
+            (!applet.is_fixed()).then(|| ("Remove", Message::Act(applet, Act::Remove).into()));
         if more.is_some() || remove.is_some() {
             rows.push(kit.applet_end(more, remove));
         }
@@ -519,8 +539,12 @@ impl State {
         let field = kit
             .field("Search applets", &self.query)
             .on_change(|words| Message::Search(words).into());
-        let found = found.map(|applet| (applet, Message::Add(applet).into()));
-        kit.new_applets(field, found)
+        let found = found.map(|applet| {
+            let sign = Sign::Icon(applet.icon());
+            let name = applet.label().to_owned();
+            (sign, name, Message::Add(applet).into())
+        });
+        kit.new_applets(field, ("Add", "No applets found"), found)
     }
 
     pub fn offer_view(&self, kit: Colors, now: Instant) -> Option<Element<'_, crate::Message>> {

@@ -5,7 +5,7 @@ use std::{fs, io, path::PathBuf, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{config, kit::Icon};
+use crate::{config, dock, kit::Icon};
 
 /// Something in the panel
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -323,7 +323,8 @@ impl Panel {
     pub fn write(&self) -> io::Result<()> {
         let pretty = ron::ser::PrettyConfig::default();
         let words = ron::ser::to_string_pretty(self, pretty).map_err(io::Error::other)?;
-        config::write_whole(file(), &words)
+        config::write_whole(file(), &words)?;
+        dock::follow(self)
     }
 
     /// When the file last changed, to know whether to read it again

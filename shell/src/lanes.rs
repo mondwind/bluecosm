@@ -1,7 +1,7 @@
 //! The places of the panel under each other, with the applets that are in them. An applet can be
 //! dragged to another place, or moved there with the arrow keys.
 
-use std::{collections::HashMap, time::Instant};
+use std::{collections::HashMap, hash::Hash, time::Instant};
 
 use iced::{
     Alignment, Background, Border, Color, Element, Event, Length, Point, Rectangle, Renderer,
@@ -19,9 +19,11 @@ use iced::{
 };
 
 use crate::{
+    applets::shown,
+    apps::Picture,
     dotted,
     drawing::Drawing,
-    kit::Colors,
+    kit::{Colors, Icon},
     motion::Motion,
     page::{EDGE, MEDIUM, SMALL, START, TEXT},
     panel::{Applet, Edge, Place, Shape},
@@ -41,52 +43,92 @@ const MARK: Size = Size::new(2.0, 22.0);
 /// How far the pointer moves before it drags something
 pub(crate) const DRAG: f32 = 5.0;
 
+/// Something in a place, such as an applet
+pub struct Chip<T> {
+    pub it: T,
+    pub name: String,
+    pub sign: Sign,
+    /// Whether it stays where it is
+    pub is_fixed: bool,
+}
+
+/// What is in front of a name
+#[derive(Debug, Clone)]
+pub enum Sign {
+    Icon(Icon),
+    /// The app's own, and whether it takes the colour of the words
+    App(Option<Picture>, bool),
+}
+
 /// A place, with what is in it
-pub struct Lane<'a, M> {
-    pub place: Place,
-    pub applets: Vec<Applet>,
-    /// What opens under it, for one of its applets
+pub struct Lane<'a, M, P = Place, T = Applet> {
+    pub place: P,
+    pub name: &'a str,
+    pub chips: Vec<Chip<T>>,
+    /// What it says if there is nothing in it
+    pub empty: &'a str,
+    /// How many at the start stay there. None if nothing can be put here.
+    pub takes_after: Option<usize>,
+    /// What opens under it, for one of them
     pub more: Option<Element<'a, M>>,
 }
 
 /// What somebody does with an applet
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Act {
+pub enum Act<P = Place> {
     Press,
     /// Goes to this place, in front of what is at the index now
-    Drop(Place, usize),
+    Drop(P, usize),
     /// Goes one step on, or back
     Shift(bool),
     Remove,
 }
 
-pub struct Lanes<'a, M> {
-    lanes: Vec<Row<'a, M>>,
-    chosen: Option<Applet>,
+type OnAct<'a, M, P, T> = Box<dyn Fn(T, Act<P>) -> M + 'a>;
+
+pub struct Lanes<'a, M, P, T> {
+    lanes: Vec<Row<'a, M, P, T>>,
+    chosen: Option<T>,
     kit: Colors,
-    on_act: Box<dyn Fn(Applet, Act) -> M + 'a>,
+    on_act: OnAct<'a, M, P, T>,
 }
 
-struct Row<'a, M> {
-    place: Place,
-    applets: Vec<Applet>,
+struct Row<'a, M, P, T> {
+    place: P,
+    takes_after: Option<usize>,
+    /// What is in it, and whether that stays
+    applets: Vec<(T, bool)>,
     /// The name, the applets or a word that there are none, and what is open
     content: Vec<Element<'a, M>>,
     has_more: bool,
 }
 
-#[derive(Default)]
-struct State {
+struct State<P, T> {
     /// Where the applets of each place can be dropped, from the top left of all
     areas: Vec<Rectangle>,
     /// What was where at the last layout
-    order: Vec<(Place, Applet)>,
-    spots: HashMap<Applet, Spot>,
+    order: Vec<(P, T)>,
+    spots: HashMap<T, Spot>,
     moved: Option<Motion>,
     now: Option<Instant>,
-    focus: HashMap<Applet, Focus>,
-    held: Option<Held>,
-    pointed: Option<Applet>,
+    focus: HashMap<T, Focus>,
+    held: Option<Held<T>>,
+    pointed: Option<T>,
+}
+
+impl<P, T> Default for State<P, T> {
+    fn default() -> Self {
+        Self {
+            areas: Vec::new(),
+            order: Vec::new(),
+            spots: HashMap::new(),
+            moved: None,
+            now: None,
+            focus: HashMap::new(),
+            held: None,
+            pointed: None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -121,8 +163,9 @@ impl Focusable for Focus {
     }
 }
 
-struct Held {
-    applet: Applet,
+struct Held<T> {
+    applet: T,
+    is_fixed: bool,
     start: Point,
     at: Point,
     /// The pointer on the applet
@@ -130,15 +173,19 @@ struct Held {
     is_dragged: bool,
 }
 
-impl State {
+/// What can be a place, or be in one
+pub trait Known: Clone + Eq + Hash + 'static {}
+impl<T: Clone + Eq + Hash + 'static> Known for T {}
+
+impl<P: Copy + PartialEq, T: Known> State<P, T> {
     /// How far an applet still is from its place
-    fn offset(&self, applet: Applet) -> Vector {
+    fn offset(&self, applet: &T) -> Vector {
         let left = match (self.moved, self.now) {
             (Some(moved), Some(now)) => 1.0 - moved.at(now),
             _ => 0.0,
         };
         self.spots
-            .get(&applet)
+            .get(applet)
             .map_or(Vector::ZERO, |spot| spot.from * left)
     }
 
@@ -148,15 +195,18 @@ impl State {
     }
 
     /// Notes where the applets are now. If something else is where, they are on their way.
-    fn settle(&mut self, places: Vec<(Place, Applet, Point)>) {
-        let order: Vec<_> = places.iter().map(|(lane, it, _)| (*lane, *it)).collect();
+    fn settle(&mut self, places: Vec<(P, T, Point)>) {
+        let order: Vec<_> = places
+            .iter()
+            .map(|(lane, it, _)| (*lane, it.clone()))
+            .collect();
         let changes = !self.order.is_empty() && order != self.order;
         let mut spots = HashMap::new();
         for (_, applet, at) in places {
             let shown = self
                 .spots
                 .get(&applet)
-                .map(|spot| spot.at + self.offset(applet));
+                .map(|spot| spot.at + self.offset(&applet));
             let from = match (changes, shown) {
                 (true, Some(shown)) => shown - at,
                 (true, None) => Vector::ZERO,
@@ -205,30 +255,40 @@ fn index_at(chips: &[Rectangle], at: Point) -> usize {
     chips.iter().position(before).unwrap_or(chips.len())
 }
 
-impl<'a, M> Row<'a, M> {
-    fn chips<'b>(&'b self, layout: Layout<'b>) -> impl Iterator<Item = (Applet, Rectangle)> + 'b {
+impl<M, P: Copy + PartialEq, T: Known> Row<'_, M, P, T> {
+    fn chips<'b>(
+        &'b self,
+        layout: Layout<'b>,
+    ) -> impl Iterator<Item = (&'b (T, bool), Rectangle)> + 'b {
         let areas = layout.children().skip(1).map(|chip| chip.bounds());
-        self.applets.iter().copied().zip(areas)
+        self.applets.iter().zip(areas)
     }
 }
 
-impl<'a, M> Lanes<'a, M> {
-    fn chips<'b>(&'b self, layout: Layout<'b>) -> impl Iterator<Item = (Applet, Rectangle)> + 'b {
+impl<M, P: Copy + PartialEq, T: Known> Lanes<'_, M, P, T> {
+    fn chips<'b>(
+        &'b self,
+        layout: Layout<'b>,
+    ) -> impl Iterator<Item = (&'b (T, bool), Rectangle)> + 'b {
         let lanes = self.lanes.iter().zip(layout.children());
         lanes.flat_map(|(lane, layout)| lane.chips(layout))
     }
 
-    fn chip_at(&self, layout: Layout<'_>, cursor: mouse::Cursor) -> Option<(Applet, Rectangle)> {
+    fn chip_at<'b>(
+        &'b self,
+        layout: Layout<'b>,
+        cursor: mouse::Cursor,
+    ) -> Option<(&'b (T, bool), Rectangle)> {
         self.chips(layout).find(|(_, area)| cursor.is_over(*area))
     }
 
     /// Where an applet goes that is dropped here
-    fn target(&self, state: &State, layout: Layout<'_>, at: Point) -> Option<(Place, usize)> {
+    fn target(&self, state: &State<P, T>, layout: Layout<'_>, at: Point) -> Option<(P, usize)> {
         let bounds = layout.bounds();
         let lanes = self.lanes.iter().zip(layout.children()).zip(&state.areas);
         // All of the row counts, with the name of the place
         let ((lane, layout), _) = lanes
-            .filter(|((lane, _), _)| lane.place != Place::Middle)
+            .filter(|((lane, _), _)| lane.takes_after.is_some())
             .find(|((_, layout), area)| {
                 let top = layout.bounds().y;
                 let bottom = bounds.y + area.y + area.height;
@@ -236,18 +296,22 @@ impl<'a, M> Lanes<'a, M> {
             })?;
         let chips: Vec<_> = lane.chips(layout).map(|(_, area)| area).collect();
         let index = index_at(&chips, at);
-        // Workspaces stay first
-        let first = usize::from(lane.place == Place::FarLeft);
-        Some((lane.place, index.max(first)))
+        Some((lane.place, index.max(lane.takes_after?)))
     }
 
-    fn draw_chip(&self, renderer: &mut Renderer, area: Rectangle, applet: Applet, state: &State) {
+    fn draw_chip(
+        &self,
+        renderer: &mut Renderer,
+        area: Rectangle,
+        (applet, is_fixed): &(T, bool),
+        state: &State<P, T>,
+    ) {
         let kit = self.kit;
-        let is_chosen = self.chosen == Some(applet);
-        let is_marked = state.focus.get(&applet).is_some_and(|focus| focus.shows);
+        let is_chosen = self.chosen.as_ref() == Some(applet);
+        let is_marked = state.focus.get(applet).is_some_and(|focus| focus.shows);
         let background = if is_chosen {
             Some(kit.tint)
-        } else if applet.is_fixed() || state.pointed == Some(applet) {
+        } else if *is_fixed || state.pointed.as_ref() == Some(applet) {
             Some(kit.hover)
         } else {
             None
@@ -270,19 +334,19 @@ impl<'a, M> Lanes<'a, M> {
             quad,
             background.map_or(Background::Color(Color::TRANSPARENT), Background::Color),
         );
-        if !is_chosen && !is_marked && !applet.is_fixed() {
+        if !is_chosen && !is_marked && !is_fixed {
             dotted::draw(renderer, area, kit.dots);
         }
     }
 }
 
-impl<M> Widget<M, Theme, Renderer> for Lanes<'_, M> {
+impl<M, P: Copy + PartialEq + 'static, T: Known> Widget<M, Theme, Renderer> for Lanes<'_, M, P, T> {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<State>()
+        tree::Tag::of::<State<P, T>>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(State::default())
+        tree::State::new(State::<P, T>::default())
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -365,8 +429,8 @@ impl<M> Widget<M, Theme, Renderer> for Lanes<'_, M> {
             for (index, (chip, (x, line))) in children.zip(spots).enumerate() {
                 let y = above + PAD.y + line as f32 * (CHIP + GAP);
                 let at = Point::new(left + PAD.x + x, y);
-                if let Some(applet) = lane.applets.get(index) {
-                    places.push((lane.place, *applet, at + Vector::new(0.0, top)));
+                if let Some((applet, _)) = lane.applets.get(index) {
+                    places.push((lane.place, applet.clone(), at + Vector::new(0.0, top)));
                 }
                 all.push(chip.move_to(at));
             }
@@ -380,7 +444,7 @@ impl<M> Widget<M, Theme, Renderer> for Lanes<'_, M> {
             nodes.push(node.move_to(Point::new(0.0, top)));
             top += full;
         }
-        let state = tree.state.downcast_mut::<State>();
+        let state = tree.state.downcast_mut::<State<P, T>>();
         state.areas = areas;
         state.settle(places);
         layout::Node::with_children(Size::new(width, top), nodes)
@@ -393,11 +457,11 @@ impl<M> Widget<M, Theme, Renderer> for Lanes<'_, M> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        let state = tree.state.downcast_mut::<State>();
+        let state = tree.state.downcast_mut::<State<P, T>>();
         let lanes = self.lanes.iter_mut().zip(&mut tree.children);
         for ((lane, tree), layout) in lanes.zip(layout.children()) {
-            for (applet, area) in lane.chips(layout) {
-                let focus = state.focus.entry(applet).or_default();
+            for ((applet, _), area) in lane.chips(layout) {
+                let focus = state.focus.entry(applet.clone()).or_default();
                 operation.focusable(None, area, focus);
             }
             if lane.has_more
@@ -436,7 +500,7 @@ impl<M> Widget<M, Theme, Renderer> for Lanes<'_, M> {
             }
         }
 
-        let state = tree.state.downcast_mut::<State>();
+        let state = tree.state.downcast_mut::<State<P, T>>();
         // Nothing outside of what shows of the page can be taken
         let cursor_here = if cursor.is_over(*viewport) {
             cursor
@@ -454,16 +518,17 @@ impl<M> Widget<M, Theme, Renderer> for Lanes<'_, M> {
             | Event::Touch(touch::Event::FingerPressed { .. }) => {
                 let pressed = self.chip_at(layout, cursor_here);
                 state.focus.clear();
-                if let (Some((applet, area)), Some(at)) = (pressed, cursor.position())
+                if let (Some(((applet, is_fixed), area)), Some(at)) = (pressed, cursor.position())
                     && !shell.is_event_captured()
                 {
                     let focus = Focus {
                         is_focused: true,
                         shows: false,
                     };
-                    state.focus.insert(applet, focus);
+                    state.focus.insert(applet.clone(), focus);
                     state.held = Some(Held {
-                        applet,
+                        applet: applet.clone(),
+                        is_fixed: *is_fixed,
                         start: at,
                         at,
                         grip: at - area.position(),
@@ -492,7 +557,10 @@ impl<M> Widget<M, Theme, Renderer> for Lanes<'_, M> {
                     if let Some((place, index)) = self.target(state, layout, held.at) {
                         shell.publish((self.on_act)(held.applet, Act::Drop(place, index)));
                     }
-                } else if self.chip_at(layout, cursor_here).map(|it| it.0) == Some(held.applet) {
+                } else if self
+                    .chip_at(layout, cursor_here)
+                    .is_some_and(|((applet, _), _)| *applet == held.applet)
+                {
                     shell.publish((self.on_act)(held.applet, Act::Press));
                 }
                 shell.capture_event();
@@ -502,23 +570,24 @@ impl<M> Widget<M, Theme, Renderer> for Lanes<'_, M> {
             | Event::Touch(touch::Event::FingerMoved { .. }) => {
                 if let (Some(held), Some(at)) = (&mut state.held, cursor.position()) {
                     held.at = at;
-                    held.is_dragged |=
-                        !held.applet.is_fixed() && held.start.distance(held.at) >= DRAG;
+                    held.is_dragged |= !held.is_fixed && held.start.distance(held.at) >= DRAG;
                     shell.capture_event();
                     shell.request_redraw();
                 }
             }
             Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) => {
                 let mut focused = state.focus.iter().filter(|(_, focus)| focus.is_focused);
-                let Some(applet) = focused.next().map(|(applet, _)| *applet) else {
+                let Some(applet) = focused.next().map(|(applet, _)| applet.clone()) else {
                     return;
                 };
                 if shell.is_event_captured() || state.held.is_some() {
                     return;
                 }
+                let mut all = self.lanes.iter().flat_map(|lane| &lane.applets);
+                let is_fixed = all.any(|(it, is_fixed)| *it == applet && *is_fixed);
                 let act = match key {
                     keyboard::Key::Named(Named::Enter | Named::Space) => Act::Press,
-                    _ if applet.is_fixed() => return,
+                    _ if is_fixed => return,
                     keyboard::Key::Named(Named::ArrowLeft) => Act::Shift(false),
                     keyboard::Key::Named(Named::ArrowRight) => Act::Shift(true),
                     keyboard::Key::Named(Named::Delete) => Act::Remove,
@@ -529,7 +598,8 @@ impl<M> Widget<M, Theme, Renderer> for Lanes<'_, M> {
             }
             _ => {}
         }
-        let pointed = self.chip_at(layout, cursor_here).map(|(applet, _)| applet);
+        let pointed = self.chip_at(layout, cursor_here);
+        let pointed = pointed.map(|((applet, _), _)| applet.clone());
         if pointed != state.pointed {
             state.pointed = pointed;
             shell.request_redraw();
@@ -544,12 +614,12 @@ impl<M> Widget<M, Theme, Renderer> for Lanes<'_, M> {
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        let state = tree.state.downcast_ref::<State>();
+        let state = tree.state.downcast_ref::<State<P, T>>();
         if state.held.as_ref().is_some_and(|held| held.is_dragged) {
             return mouse::Interaction::Grabbing;
         }
-        if let Some((applet, _)) = self.chip_at(layout, cursor) {
-            return if applet.is_fixed() {
+        if let Some(((_, is_fixed), _)) = self.chip_at(layout, cursor) {
+            return if *is_fixed {
                 mouse::Interaction::Pointer
             } else {
                 mouse::Interaction::Grab
@@ -577,7 +647,7 @@ impl<M> Widget<M, Theme, Renderer> for Lanes<'_, M> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let state = tree.state.downcast_ref::<State>();
+        let state = tree.state.downcast_ref::<State<P, T>>();
         let kit = self.kit;
         let origin = layout.position() - Point::ORIGIN;
         let held = state.held.as_ref().filter(|held| held.is_dragged);
@@ -607,7 +677,7 @@ impl<M> Widget<M, Theme, Renderer> for Lanes<'_, M> {
                     draw(renderer);
                     continue;
                 };
-                if let Some(held) = held.filter(|held| held.applet == *applet) {
+                if let Some(held) = held.filter(|held| held.applet == applet.0) {
                     // Its place stays, and it is under the pointer itself
                     dotted::draw(renderer, area, kit.dots.scale_alpha(0.4));
                     flying = Some((
@@ -619,8 +689,8 @@ impl<M> Widget<M, Theme, Renderer> for Lanes<'_, M> {
                     ));
                     continue;
                 }
-                renderer.with_translation(state.offset(*applet), |renderer| {
-                    self.draw_chip(renderer, area, *applet, state);
+                renderer.with_translation(state.offset(&applet.0), |renderer| {
+                    self.draw_chip(renderer, area, applet, state);
                     draw(renderer);
                 });
             }
@@ -678,36 +748,41 @@ impl<M> Widget<M, Theme, Renderer> for Lanes<'_, M> {
     }
 }
 
-impl<'a, M: 'a> From<Lanes<'a, M>> for Element<'a, M> {
-    fn from(lanes: Lanes<'a, M>) -> Self {
+impl<'a, M: 'a, P: Copy + PartialEq + 'static, T: Known> From<Lanes<'a, M, P, T>>
+    for Element<'a, M>
+{
+    fn from(lanes: Lanes<'a, M, P, T>) -> Self {
         Element::new(lanes)
     }
 }
 
 impl Colors {
-    pub fn lanes<'a, M: 'a>(
+    pub fn lanes<'a, M: 'a, P: Copy + PartialEq + 'static, T: Known>(
         self,
-        lanes: Vec<Lane<'a, M>>,
-        chosen: Option<Applet>,
-        on_act: impl Fn(Applet, Act) -> M + 'a,
+        lanes: Vec<Lane<'a, M, P, T>>,
+        chosen: Option<T>,
+        on_act: impl Fn(T, Act<P>) -> M + 'a,
     ) -> Element<'a, M> {
         let lanes = lanes.into_iter().map(|lane| {
-            let mut content = vec![self.words(lane.place.label(), TEXT, self.text)];
-            content.extend(lane.applets.iter().map(|applet| {
+            let mut content = vec![self.words(lane.name, TEXT, self.text)];
+            let mut applets = Vec::new();
+            for chip in lane.chips {
                 let words = row![
-                    self.sized(applet.icon(), self.quiet, 15.0),
-                    self.words(applet.label(), SMALL, self.text)
+                    self.sign(&chip.sign, 15.0),
+                    self.words(chip.name, SMALL, self.text)
                 ]
                 .spacing(7)
                 .align_y(Alignment::Center);
-                container(words)
+                let words = container(words)
                     .center_y(CHIP)
-                    .padding(iced::padding::left(10).right(12))
-                    .into()
-            }));
-            if lane.applets.is_empty() {
-                let width = (self.width("Empty", SMALL) + 28.0).ceil();
-                let word = container(self.words("Empty", SMALL, self.quiet)).center(Length::Fill);
+                    .padding(iced::padding::left(10).right(12));
+                content.push(words.into());
+                applets.push((chip.it, chip.is_fixed));
+            }
+            if applets.is_empty() {
+                let width = (self.width(lane.empty, SMALL) + 28.0).ceil();
+                let word = self.words(lane.empty, SMALL, self.quiet);
+                let word = container(word).center(Length::Fill);
                 let word = container(word).width(width).height(CHIP);
                 content.push(iced::widget::stack![word, self.dashes(width, CHIP)].into());
             }
@@ -715,7 +790,8 @@ impl Colors {
             content.extend(lane.more);
             Row {
                 place: lane.place,
-                applets: lane.applets,
+                takes_after: lane.takes_after,
+                applets,
                 content,
                 has_more,
             }
@@ -727,6 +803,16 @@ impl Colors {
             on_act: Box::new(on_act),
         }
         .into()
+    }
+
+    pub(crate) fn sign<'a, M: 'a>(self, sign: &Sign, size: f32) -> Element<'a, M> {
+        match sign {
+            Sign::Icon(icon) => self.sized(*icon, self.quiet, size),
+            Sign::App(Some(picture), is_plain) => {
+                shown(picture, size, is_plain.then_some(self.quiet))
+            }
+            Sign::App(None, _) => self.sized(Icon::Apps, self.quiet, size),
+        }
     }
 
     /// The panel on a small screen
@@ -828,10 +914,10 @@ impl Colors {
     pub fn applet_end<'a, M: Clone + 'a>(
         self,
         more: Option<(&'a str, M)>,
-        remove: Option<M>,
+        remove: Option<(&'a str, M)>,
     ) -> Element<'a, M> {
         let more = more.map(|(words, message)| self.ink_button(words, self.accent, message));
-        let remove = remove.map(|message| self.ink_button("Remove", self.danger, message));
+        let remove = remove.map(|(words, message)| self.ink_button(words, self.danger, message));
         let start = iced::padding::left(START - EDGE).top(2).bottom(8);
         let content: Element<'a, M> = if self.is_narrow {
             column![].push(more).push(remove).into()
@@ -856,22 +942,20 @@ impl Colors {
     pub fn new_applets<'a, M: Clone + 'a>(
         self,
         field: impl Into<Element<'a, M>>,
-        applets: impl Iterator<Item = (Applet, M)>,
+        (word, none): (&'a str, &'a str),
+        applets: impl Iterator<Item = (Sign, String, M)>,
     ) -> Element<'a, M> {
         let rows: Vec<_> = applets
-            .map(|(applet, add)| {
-                let name = row![
-                    self.sized(applet.icon(), self.quiet, 16.0),
-                    self.words(applet.label(), 13.0, self.text)
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center);
-                let end = self.words("Add", SMALL, self.accent);
+            .map(|(sign, name, add)| {
+                let name = row![self.sign(&sign, 16.0), self.words(name, 13.0, self.text)]
+                    .spacing(10)
+                    .align_y(Alignment::Center);
+                let end = self.words(word, SMALL, self.accent);
                 self.small_row(name, Some(end), Some(add))
             })
             .collect();
         let none = rows.is_empty().then(|| {
-            let words = text("No applets found").size(MEDIUM).font(self.font);
+            let words = text(none).size(MEDIUM).font(self.font);
             container(words.color(self.quiet)).padding([6.0, EDGE])
         });
         let field = container(field).padding(iced::padding::horizontal(EDGE).bottom(4));

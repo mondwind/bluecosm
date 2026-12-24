@@ -94,6 +94,37 @@ pub fn all() -> Vec<App> {
     apps
 }
 
+/// Something that COSMIC's panel or dock can show
+#[derive(Debug, Clone)]
+pub struct Applet {
+    pub id: String,
+    pub name: String,
+    pub icon: Option<Picture>,
+    /// Whether its icon takes the colour of the words around it
+    pub is_plain: bool,
+}
+
+/// The applets for COSMIC's panel and dock, by their names
+pub fn applets() -> Vec<Applet> {
+    let languages = get_languages_from_env();
+    let mut seen = HashSet::new();
+    let mut applets: Vec<_> = desktop_entries(&languages)
+        .iter()
+        .filter(|entry| seen.insert(entry.appid.clone()))
+        .filter(|entry| !entry.hidden() && entry.desktop_entry("X-CosmicApplet").is_some())
+        .map(|entry| Applet {
+            id: entry.appid.clone(),
+            name: entry
+                .name(&languages)
+                .map_or_else(|| entry.appid.clone(), |name| name.into_owned()),
+            icon: entry.icon().and_then(named),
+            is_plain: entry.icon().is_some_and(|icon| icon.ends_with("-symbolic")),
+        })
+        .collect();
+    applets.sort_by_cached_key(|applet| applet.name.to_lowercase());
+    applets
+}
+
 fn start_folder() -> PathBuf {
     user_folder().join("autostart")
 }

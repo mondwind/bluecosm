@@ -548,7 +548,7 @@ pub fn with_wheel<'a, M: Clone + 'a>(
         .into()
 }
 
-fn shown<'a, M: 'a>(picture: &Picture, size: f32, ink: Option<Color>) -> Element<'a, M> {
+pub(crate) fn shown<'a, M: 'a>(picture: &Picture, size: f32, ink: Option<Color>) -> Element<'a, M> {
     match picture {
         Picture::Svg(handle) => iced::widget::svg(handle.clone())
             .width(size)
