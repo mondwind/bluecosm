@@ -238,7 +238,7 @@ impl Colors {
             .into()
     }
 
-    fn small_row<'a, M: Clone + 'a>(
+    pub(crate) fn small_row<'a, M: Clone + 'a>(
         self,
         content: impl Into<Element<'a, M>>,
         end: Option<Element<'a, M>>,
@@ -610,7 +610,7 @@ impl Colors {
     }
 
     /// For words of warning. Amber is hard to read on a light surface, so it is darker there.
-    fn amber(self) -> Color {
+    pub(crate) fn amber(self) -> Color {
         if self.text.relative_luminance() > 0.5 {
             LOW
         } else {

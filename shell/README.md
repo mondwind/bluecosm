@@ -52,6 +52,10 @@ One window with every page in a quiet sidebar. So far it has these pages:
   and how many banners show. `bluecosm-saver` turns it on and off, and counts what arrives meanwhile. It uses
   `pw-dump` from `pipewire-utils` to know whether the screen is shared. COSMIC always shows banners next to the
   panel's bell, whatever its setting for that says, so there is no such setting here.
+- Apps: which app opens what, by file type too, what starts when you log in, and for Flatpaks what they may use
+  and removing them, through `flatpak`. X11 apps have their own page. Flatpak has one permission for sound and
+  the microphone, so they share a switch. COSMIC 1.12 can't tell which X11 apps may type for you, so that
+  part isn't here yet.
 - Accessibility: pointer size, shake to find, mono audio, magnifier options and the on-screen keyboard
 
 While something connects, a dashed line fills along its row. If it doesn't connect, the row offers to
@@ -69,8 +73,8 @@ pages open COSMIC Settings until they are designed. "Add network", "Add profile"
 a connection open `nm-connection-editor`, which is in the image.
 
 Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network`, `appearance`, `wallpaper`,
-`sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`, `notifications` or
-`accessibility` for a page. Quick settings opens it too, if both programs are in the same folder or on the `PATH`.
+`sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`, `notifications`,
+`apps` or `accessibility` for a page. Quick settings opens it too, if both programs are in the same folder or on the `PATH`.
 
 ## Code
 
@@ -107,7 +111,12 @@ Both programs share these files:
 - `src/notices.rs`: the controls of the Notifications page
 - `src/mixer.rs`: the controls of the Sound page
 - `src/listen.rs`: how loud a microphone hears, and the sound that tests an output, through `pw-cat`
-- `src/apps.rs`: the icons of apps
+- `src/apps.rs`: the apps that are installed, their icons, and those that start when you log in
+- `src/defaults.rs`: which app opens what, in `mimeapps.list`
+- `src/flatpak.rs`: what Flatpaks may use, and removing them
+- `src/x11.rs`: COSMIC's settings for X11 apps
+- `src/shelf.rs`: the controls of the Apps page
+- `src/short.rs`: words that end in "…" if there isn't enough room
 - `src/manager.rs`: NetworkManager, and how it tells whether a connection works
 - `src/wifi.rs`: Wi-Fi
 - `src/network.rs`: cable and VPN

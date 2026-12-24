@@ -307,12 +307,7 @@ impl Colors {
     }
 
     pub fn title<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
-        text(words)
-            .size(19)
-            .font(self.strong())
-            .color(self.text)
-            .wrapping(text::Wrapping::None)
-            .into()
+        crate::short::Short::new(words, 19.0, self.strong(), self.text).into()
     }
 
     /// The top of a page: its title in line with what is below, and the button that closes the
@@ -919,7 +914,7 @@ impl Colors {
     }
 
     /// A question under a row
-    pub fn question<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
+    pub fn question<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
         text(words)
             .size(TEXT)
             .font(self.strong())

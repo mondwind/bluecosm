@@ -255,6 +255,11 @@ impl Colors {
         Self { is_narrow, ..self }
     }
 
+    /// Whether there is only room for short names
+    pub fn narrow_words(self) -> bool {
+        self.is_narrow
+    }
+
     /// Whether what is behind a window shows through. It needs to be blurred then.
     pub fn is_glass(self) -> bool {
         self.glass < 1.0

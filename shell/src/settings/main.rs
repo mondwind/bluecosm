@@ -3,11 +3,12 @@
 //!
 //! It can start on a page: `bluecosm-settings wifi`, `bluetooth`, `network`, `appearance`,
 //! `wallpaper`, `sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`,
-//! `notifications` or `accessibility`. With
+//! `notifications`, `apps` or `accessibility`. With
 //! the name of a network after `wifi`, it asks for that network's password.
 
 mod accessibility;
 mod appearance;
+mod apps;
 mod bluetooth;
 mod keyboard;
 mod mouse;
@@ -84,6 +85,9 @@ pub enum Page {
     ShortcutGroup(Category),
     Mouse(Tab),
     Notifications,
+    Apps,
+    AllApps,
+    X11,
     Accessibility,
     Magnifier,
     ScreenKeyboard,
@@ -109,6 +113,9 @@ impl Page {
             Self::ShortcutGroup(category) => category.name(),
             Self::Mouse(_) => "Mouse & touchpad",
             Self::Notifications => "Notifications",
+            Self::Apps => "Apps",
+            Self::AllApps => "All apps",
+            Self::X11 => "X11 applications compatibility",
             Self::Accessibility => "Accessibility",
             Self::Magnifier => "Magnifier",
             Self::ScreenKeyboard => "On-screen keyboard",
@@ -124,6 +131,7 @@ impl Page {
             Self::SoundApps | Self::SoundCards => Some(Self::Sound),
             Self::Shortcuts => Some(Self::Keyboard),
             Self::ShortcutGroup(_) => Some(Self::Shortcuts),
+            Self::AllApps | Self::X11 => Some(Self::Apps),
             Self::Wifi
             | Self::Bluetooth
             | Self::Network
@@ -134,6 +142,7 @@ impl Page {
             | Self::Keyboard
             | Self::Mouse(_)
             | Self::Notifications
+            | Self::Apps
             | Self::Accessibility => None,
         }
     }
@@ -154,6 +163,7 @@ impl Page {
                 | Self::SoundCards
                 | Self::ShortcutGroup(_)
                 | Self::Shortcuts
+                | Self::AllApps
                 | Self::ScreenKeyboard
                 | Self::Magnifier
         )
@@ -288,8 +298,8 @@ const SIDEBAR: [&[Entry]; 4] = [
         entry(
             Icon::Apps,
             "Apps",
-            Place::Cosmic("applications"),
-            "default startup",
+            Place::Here(Page::Apps),
+            "default startup autostart flatpak permissions x11",
         ),
         entry(
             Icon::Accessibility,
@@ -349,6 +359,7 @@ pub enum Message {
     Keyboard(keyboard::Message),
     Mouse(mouse::Message),
     Notifications(notifications::Message),
+    Apps(apps::Message),
     Accessibility(accessibility::Message),
     /// This, once there is a picture of the window from before it
     Turn(window::Screenshot, Box<Message>),
@@ -432,6 +443,7 @@ struct Window {
     keyboard: keyboard::State,
     mouse: mouse::State,
     notifications: notifications::State,
+    apps: apps::State,
     /// The circle in which the window turns from light to dark, or back
     spread: Spread,
     accessibility: accessibility::State,
@@ -499,6 +511,7 @@ impl Window {
             Some("touchpad") => Page::Mouse(Tab::Touchpad),
             Some("tablet") => Page::Mouse(Tab::Tablet),
             Some("notifications") => Page::Notifications,
+            Some("apps") => Page::Apps,
             Some("accessibility") => Page::Accessibility,
             _ => Page::Wifi,
         };
@@ -526,6 +539,7 @@ impl Window {
             keyboard: keyboard::State::new(),
             mouse: mouse::State::new(),
             notifications: notifications::State::new(),
+            apps: apps::State::new(),
             spread: Spread::default(),
             accessibility: accessibility::State::read(),
         };
@@ -537,11 +551,13 @@ impl Window {
         let keyboard = window.keyboard.go(page, window.now);
         let mouse = window.mouse.go(page, window.now);
         let notifications = window.notifications.go(page, window.now);
+        let apps = window.apps.go(page, window.now);
         let tasks = [
             read,
             keyboard.map(Message::from),
             mouse.map(Message::from),
             notifications.map(Message::from),
+            apps.map(Message::from),
             power.map(Message::from),
             appearance.map(Message::from),
             wallpaper.map(Message::from),
@@ -563,6 +579,7 @@ impl Window {
             || self.keyboard.is_moving(self.now)
             || self.mouse.is_moving(self.now)
             || self.notifications.is_moving(self.now)
+            || self.apps.is_moving(self.now)
             || self.spread.is_moving(self.now);
         let frames = if moving {
             window::frames().map(|_| Message::Frame)
@@ -685,6 +702,7 @@ impl Window {
                     let keyboard = self.keyboard.go(page, self.now).map(Message::from);
                     let mouse = self.mouse.go(page, self.now).map(Message::from);
                     let notifications = self.notifications.go(page, self.now);
+                    let apps = self.apps.go(page, self.now).map(Message::from);
                     let read = self.read_system();
                     let all = [
                         left,
@@ -694,6 +712,7 @@ impl Window {
                         keyboard,
                         mouse,
                         notifications.map(Message::from),
+                        apps,
                         read,
                         to_top(),
                     ];
@@ -721,6 +740,7 @@ impl Window {
                 let looks = self.appearance.refresh().map(Message::from);
                 let wallpaper = self.wallpaper.refresh().map(Message::from);
                 let mouse = self.mouse.refresh(self.now).map(Message::from);
+                self.apps.refresh(self.now);
                 let notifications = self.notifications.refresh(self.now);
                 let notifications = notifications.map(Message::from);
                 let system = self.read_system();
@@ -760,7 +780,8 @@ impl Window {
                     || self.sound.is_opening(before)
                     || self.power.is_opening(before)
                     || self.keyboard.is_opening(before)
-                    || self.mouse.is_opening(before);
+                    || self.mouse.is_opening(before)
+                    || self.apps.is_opening(before);
                 let reveal = if opening { reveal() } else { Task::none() };
                 return Task::batch(fields).chain(reveal);
             }
@@ -790,6 +811,9 @@ impl Window {
             Message::Mouse(mouse::Message::SetUp) => {
                 return self.apply(Message::Go(Page::Mouse(Tab::Tablet)));
             }
+            Message::Apps(message) => {
+                return self.apps.update(message, self.now).map(Message::from);
+            }
             Message::Notifications(message) => {
                 let task = self.notifications.update(message, self.now);
                 return task.map(Message::from);
@@ -817,6 +841,7 @@ impl Window {
                 self.keyboard.reset(self.now);
                 self.mouse.reset(self.now);
                 self.notifications.reset(self.now);
+                self.apps.reset(self.now);
                 return self.bluetooth.reset(self.now);
             }
             Message::Move => return window::latest().and_then(window::drag),
@@ -1048,6 +1073,9 @@ impl Window {
                 }
                 Page::Mouse(_) => self.mouse.view(kit, self.now),
                 Page::Notifications => self.notifications.view(kit, self.now),
+                Page::Apps => self.apps.view(kit, self.now),
+                Page::AllApps => self.apps.view_all(kit, self.now),
+                Page::X11 => self.apps.view_x11(kit, self.now),
                 Page::Accessibility => self.accessibility.view(kit),
                 Page::Magnifier => self.accessibility.magnifier(kit),
                 Page::ScreenKeyboard => self.accessibility.screen_keyboard(kit),
@@ -1062,6 +1090,7 @@ impl Window {
         let offer = self.keyboard.offer_view(kit, self.now).or(offer);
         let offer = self.mouse.offer_view(kit, self.now).or(offer);
         let offer = self.notifications.offer_view(kit, self.now).or(offer);
+        let offer = self.apps.offer_view(kit, self.now).or(offer);
         let picture = match self.page {
             _ if searching => None,
             Page::Mouse(_) => Some(self.mouse.picture(kit, width, self.now)),
@@ -1139,6 +1168,7 @@ impl Window {
                     let settings = self.mouse.settings();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
+                Place::Here(Page::Apps) => names.extend(apps::State::settings()),
                 Place::Here(Page::Notifications) => {
                     let settings = notifications::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
