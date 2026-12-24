@@ -27,6 +27,31 @@ pub const MAGNIFIER: Setting<Magnifier> = Setting::new(
 pub const MONO_SOUND: Setting<bool> =
     Setting::new("com.system76.CosmicSettingsDaemon", "mono_sound", false);
 
+pub const WORKSPACES: Setting<Workspaces> = Setting::new(
+    COMPOSITOR,
+    "workspaces",
+    Workspaces {
+        workspace_mode: WorkspaceMode::OutputBound,
+        workspace_layout: WorkspaceLayout::Vertical,
+        action_on_typing: OnTyping::None,
+        workspace_wraparound: true,
+    },
+);
+pub const ACTIVE_HINT: Setting<bool> = Setting::new(COMPOSITOR, "active_hint", true);
+pub const FOCUS_FOLLOWS_CURSOR: Setting<bool> =
+    Setting::new(COMPOSITOR, "focus_follows_cursor", false);
+/// In milliseconds
+pub const FOCUS_DELAY: Setting<u64> = Setting::new(COMPOSITOR, "focus_follows_cursor_delay", 250);
+pub const CURSOR_FOLLOWS_FOCUS: Setting<bool> =
+    Setting::new(COMPOSITOR, "cursor_follows_focus", false);
+/// How close to an edge, in pixels, a window is pulled there. 0 leaves them alone.
+pub const EDGE_PULL: Setting<u32> = Setting::new(COMPOSITOR, "edge_snap_threshold", 0);
+pub const HEADERS: Setting<Headers> =
+    Setting::new(COMPOSITOR, "decoration_preference", Headers::ServerSide);
+const TOOLKIT: &str = "com.system76.CosmicTk";
+pub const MAXIMIZE_BUTTON: Setting<bool> = Setting::new(TOOLKIT, "show_maximize", true);
+pub const MINIMIZE_BUTTON: Setting<bool> = Setting::new(TOOLKIT, "show_minimize", true);
+
 const SCREEN_KEYBOARD: &str = "com.system76.CosmicOSK";
 pub const SCREEN_KEYBOARD_ALWAYS: Setting<bool> =
     Setting::for_this_computer(SCREEN_KEYBOARD, "always_shown", false);
@@ -51,6 +76,52 @@ pub enum ViewMoves {
     OnEdge,
     Centered,
     Continuously,
+}
+
+/// How COSMIC's workspaces work. The names are those in its file.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Workspaces {
+    pub workspace_mode: WorkspaceMode,
+    #[serde(default)]
+    pub workspace_layout: WorkspaceLayout,
+    #[serde(default)]
+    pub action_on_typing: OnTyping,
+    #[serde(default = "yes")]
+    pub workspace_wraparound: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum WorkspaceMode {
+    /// Each display has its own
+    OutputBound,
+    Global,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub enum WorkspaceLayout {
+    #[default]
+    Vertical,
+    Horizontal,
+}
+
+/// What typing in the overview of workspaces does
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub enum OnTyping {
+    #[default]
+    None,
+    OpenLauncher,
+    OpenApplications,
+}
+
+/// Who draws the title of a window, if the app can leave that to the system
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Headers {
+    ClientSide,
+    ServerSide,
 }
 
 /// A setting: the program it belongs to, its name and COSMIC's default.
@@ -200,6 +271,15 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "true");
         assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reads_the_workspaces_that_the_system_sets_up() {
+        let file = "(\n    workspace_mode: OutputBound,\n    workspace_layout: Horizontal,\n)";
+        let workspaces: Workspaces = ron::from_str(file).unwrap();
+        assert_eq!(workspaces.workspace_layout, WorkspaceLayout::Horizontal);
+        assert_eq!(workspaces.action_on_typing, OnTyping::None);
+        assert!(workspaces.workspace_wraparound);
     }
 
     #[test]

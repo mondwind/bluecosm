@@ -36,6 +36,8 @@ pub(crate) const EDGE: f32 = 10.0;
 pub(crate) const START: f32 = EDGE + CHECK + 10.0;
 /// How long the name of a switch can be for one line where there is little room
 const SHORT: f32 = 190.0;
+/// How long a name and what is next to it can be together there
+const BESIDE: f32 = 214.0;
 /// The words in front of a line of choices
 const LABEL: f32 = 120.0;
 
@@ -652,12 +654,18 @@ impl Colors {
         value: impl text::IntoFragment<'a>,
         message: M,
     ) -> Element<'a, M> {
+        let value = value.into_fragment();
+        let taken = self.width(name, TEXT) + self.width(&value, MEDIUM);
         let end = row![
             self.words(value, MEDIUM, self.quiet),
             self.sized(Icon::ChevronRight, self.quiet, 14.0)
         ]
         .spacing(10)
         .align_y(Alignment::Center);
+        if self.is_narrow && taken > BESIDE {
+            let name = text(name).size(TEXT).font(self.font).color(self.text);
+            return self.page_row(name, end, self.row + 8.0, message);
+        }
         self.page_row(self.words(name, TEXT, self.text), end, self.row, message)
     }
 

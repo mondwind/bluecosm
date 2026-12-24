@@ -95,6 +95,8 @@ One window with every page in a quiet sidebar. So far it has these pages:
   another place, or move it with the arrow keys. A click shows what else it can do. The Dock
   tab does the same for COSMIC's dock, and shows it on all displays as it will look. Its app tray's pinned
   apps are there too. The dock can take over how the panel looks, which `~/.config/bluecosm/dock.ron` keeps.
+- Windows & workspaces: how workspaces lie next to each other on one or more displays, what Super does by itself,
+  the headers and buttons of windows, and how windows get the focus. The pictures above can be tried.
 - Displays: where the displays are next to each other, and the resolution, refresh rate, scale and orientation
   of each, through `cosmic-randr`. Anything that could leave a screen dark goes back after ten seconds unless
   you keep it. `bluecosm-display-numbers` shows which display is which. COSMIC has one brightness for all
@@ -124,8 +126,8 @@ of a connection open `nm-connection-editor`, which is in the image.
 
 Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network`, `appearance`, `wallpaper`,
 `sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`, `notifications`,
-`apps`, `time`, `language`, `users`, `about`, `panel`, `dock`, `displays` or
-`accessibility` for a page. Quick settings opens it
+`apps`, `time`, `language`, `users`, `about`, `panel`, `dock`,
+`workspaces`, `windows`, `displays` or `accessibility` for a page. Quick settings opens it
 too, if both programs are in the same folder or on the `PATH`.
 
 ## Code
