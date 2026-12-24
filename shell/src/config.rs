@@ -1,0 +1,174 @@
+//! COSMIC keeps each setting in a small file of its own. COSMIC's programs watch these
+//! files, so a change made here takes effect in them right away.
+
+use std::{env, fs, io, path::PathBuf};
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+pub(crate) const COMPOSITOR: &str = "com.system76.CosmicComp";
+pub const SHAKE_TO_FIND: Setting<bool> = Setting::new(COMPOSITOR, "cursor_shake_to_find", true);
+/// In pixels. None is the size that the system starts with.
+pub const POINTER_SIZE: Setting<Option<u32>> = Setting::new(COMPOSITOR, "cursor_size", None);
+pub const MAGNIFIER: Setting<Magnifier> = Setting::new(
+    COMPOSITOR,
+    "accessibility_zoom",
+    Magnifier {
+        start_on_login: false,
+        show_overlay: true,
+        increment: 50,
+        view_moves: ViewMoves::Continuously,
+        enable_mouse_zoom_shortcuts: true,
+    },
+);
+pub const MONO_SOUND: Setting<bool> =
+    Setting::new("com.system76.CosmicSettingsDaemon", "mono_sound", false);
+
+const SCREEN_KEYBOARD: &str = "com.system76.CosmicOSK";
+pub const SCREEN_KEYBOARD_ALWAYS: Setting<bool> =
+    Setting::for_this_computer(SCREEN_KEYBOARD, "always_shown", false);
+pub const SCREEN_KEYBOARD_GAMEPAD: Setting<bool> =
+    Setting::for_this_computer(SCREEN_KEYBOARD, "gamepad_shortcut", false);
+pub const SCREEN_KEYBOARD_TEXT: Setting<bool> =
+    Setting::for_this_computer(SCREEN_KEYBOARD, "ime_activation", false);
+
+/// COSMIC's magnifier. The names are those in its file.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Magnifier {
+    pub start_on_login: bool,
+    pub show_overlay: bool,
+    /// How much each step zooms, in percent
+    pub increment: u32,
+    pub view_moves: ViewMoves,
+    pub enable_mouse_zoom_shortcuts: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum ViewMoves {
+    OnEdge,
+    Centered,
+    Continuously,
+}
+
+/// A setting: the program it belongs to, its name and COSMIC's default.
+#[derive(Debug, Clone, Copy)]
+pub struct Setting<T> {
+    program: &'static str,
+    name: &'static str,
+    default: T,
+    /// Whether it is about this computer, so that it stays out of the user's settings
+    local: bool,
+}
+
+impl<T> Setting<T> {
+    pub(crate) const fn new(program: &'static str, name: &'static str, default: T) -> Self {
+        Self {
+            program,
+            name,
+            default,
+            local: false,
+        }
+    }
+
+    pub(crate) const fn for_this_computer(
+        program: &'static str,
+        name: &'static str,
+        default: T,
+    ) -> Self {
+        Self {
+            program,
+            name,
+            default,
+            local: true,
+        }
+    }
+}
+
+impl<T: Copy + Serialize + DeserializeOwned> Setting<T> {
+    fn user_file(self) -> PathBuf {
+        self.file_in(if self.local {
+            state_folder()
+        } else {
+            user_folder()
+        })
+    }
+
+    fn file_in(self, root: PathBuf) -> PathBuf {
+        root.join("cosmic")
+            .join(self.program)
+            .join("v1")
+            .join(self.name)
+    }
+
+    pub fn read(self) -> T {
+        read_first([self.user_file(), self.file_in("/usr/share".into())]).unwrap_or(self.default)
+    }
+
+    pub fn write(self, value: T) -> io::Result<()> {
+        let words = ron::to_string(&value).map_err(io::Error::other)?;
+        write_whole(self.user_file(), &words)
+    }
+}
+
+fn read_first<T: DeserializeOwned>(files: impl IntoIterator<Item = PathBuf>) -> Option<T> {
+    let mut files = files.into_iter();
+    files.find_map(|file| ron::from_str(&fs::read_to_string(file).ok()?).ok())
+}
+
+/// Where programs keep the user's settings
+pub fn user_folder() -> PathBuf {
+    folder("XDG_CONFIG_HOME", ".config")
+}
+
+/// Where programs keep what is only true for this computer
+pub fn state_folder() -> PathBuf {
+    folder("XDG_STATE_HOME", ".local/state")
+}
+
+fn folder(variable: &str, usual: &str) -> PathBuf {
+    env::var_os(variable)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(usual))
+}
+
+/// Replaces the file in one step, so a program that is watching never reads half of it.
+pub fn write_whole(file: PathBuf, words: &str) -> io::Result<()> {
+    let folder = file.parent().expect("the file is inside a folder");
+    fs::create_dir_all(folder)?;
+    let new = folder.join(format!(".bluecosm-{}", std::process::id()));
+    fs::write(&new, words)?;
+    fs::rename(new, file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writes_the_file_cosmic_reads() {
+        let root = env::temp_dir().join(format!("bluecosm-shell-{}", std::process::id()));
+        let file = SHAKE_TO_FIND.file_in(root.clone());
+        assert!(file.ends_with("cosmic/com.system76.CosmicComp/v1/cursor_shake_to_find"));
+        write_whole(file.clone(), "false").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "false");
+        write_whole(file.clone(), "true").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "true");
+        assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn speaks_the_language_of_cosmics_files() {
+        assert_eq!(ron::to_string(&Some(48)).unwrap(), "Some(48)");
+        let file = "(\n    start_on_login: true,\n    show_overlay: false,\n    increment: 25,\n    \
+                    view_moves: OnEdge,\n    enable_mouse_zoom_shortcuts: true,\n)";
+        let magnifier: Magnifier = ron::from_str(file).unwrap();
+        assert_eq!(
+            (magnifier.increment, magnifier.view_moves),
+            (25, ViewMoves::OnEdge)
+        );
+        let written = ron::to_string(&magnifier).unwrap();
+        assert_eq!(ron::from_str::<Magnifier>(&written).unwrap(), magnifier);
+        assert!(written.starts_with("(start_on_login:true,"));
+    }
+}

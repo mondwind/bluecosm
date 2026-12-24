@@ -1,0 +1,34 @@
+[package]
+name = "bluecosm-shell"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Bluecosm's own desktop interface, starting with its settings"
+repository = "https://github.com/mondwind/bluecosm"
+
+[[bin]]
+name = "bluecosm-settings"
+path = "src/settings/main.rs"
+
+[dependencies]
+futures = "0.3"
+iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "svg", "wayland", "advanced"] }
+raw-window-handle = "0.6"
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["net", "process", "sync", "time", "macros", "rt"] }
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+
+[dependencies.cosmic-theme]
+git = "https://github.com/pop-os/libcosmic"
+default-features = false
+
+[dependencies.cosmic-config]
+git = "https://github.com/pop-os/libcosmic"
+default-features = false
+
+[profile.release]
+lto = "thin"
+strip = true
