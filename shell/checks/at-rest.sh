@@ -29,8 +29,10 @@ unset DISPLAY WAYLAND_DISPLAY
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=${root}/no-system"
 
 echo 'output HEADLESS-1 resolution 1920x1080' >"${root}/sway"
+# Fedora's may raise its own priority, which containers don't let any program do. A copy may not, so it runs.
+cp "$(command -v sway)" "${root}/compositor"
 WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
-    sway --config "${root}/sway" >"${root}/sway.log" 2>&1 &
+    "${root}/compositor" --config "${root}/sway" >"${root}/sway.log" 2>&1 &
 for _ in {1..50}; do
     socket=$(find "${XDG_RUNTIME_DIR}" -name 'wayland-*' -type s -printf '%f\n' | head -n 1)
     [[ -n "${socket}" ]] && break
