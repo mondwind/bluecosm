@@ -180,7 +180,7 @@ pub async fn close(ids: Vec<u32>) {
         zbus::Result::Ok(())
     };
     if let Err(why) = close.await {
-        eprintln!("The test banners didn't close: {why}");
+        eprintln!("The notifications didn't close: {why}");
     }
 }
 

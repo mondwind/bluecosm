@@ -180,7 +180,11 @@ impl Bar {
                 } else {
                     String::new()
                 };
-                plain(with_text(icon, words))
+                let mut signs = with_text(icon, words);
+                if !self.notes.inbox.is_empty() {
+                    signs[0] = Sign::New(icon);
+                }
+                plain(signs)
             }
             Applet::Network => {
                 let wifi = system.wifi.as_ref();

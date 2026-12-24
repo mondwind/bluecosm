@@ -61,7 +61,7 @@ impl Bar {
                 let list = kit.list(rows.collect(), "Keyboard settings", settings, None);
                 Some((self.framed(kit, vec![list]), 260.0))
             }
-            Applet::Notifications => Some((self.quiet_menu(), 280.0)),
+            Applet::Notifications => Some((self.notifications(), 340.0)),
             Applet::Battery => Some((self.battery(self.batteries.own.as_ref()?), 300.0)),
             Applet::Power => Some((self.power(), 240.0)),
             Applet::WindowName => {
@@ -141,7 +141,7 @@ impl Bar {
         self.framed(kit, rows)
     }
 
-    fn quiet_menu(&self) -> Element<'_, Message> {
+    fn notifications(&self) -> Element<'_, Message> {
         let kit = self.kit;
         let is_on = self.quiet.is_on;
         let turn = Message::Quiet((!is_on).then_some(quiet::Length::Open));
@@ -163,6 +163,7 @@ impl Bar {
             }
         }
         rows.push(kit.separator());
+        rows.extend(self.note_rows());
         let settings = Message::Settings("notifications");
         rows.push(kit.menu_row(Icon::Settings, "Notification settings", None, settings));
         self.framed(kit, rows)

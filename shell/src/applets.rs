@@ -44,6 +44,8 @@ pub struct Space<M> {
 /// What an applet shows
 pub enum Sign<'a> {
     Icon(Icon),
+    /// One with a dot, since there is something new
+    New(Icon),
     /// Such as "de"
     Words(String),
     /// Of a program from elsewhere
@@ -116,6 +118,17 @@ impl Colors {
                 .center_x(LEAST - 14.0)
                 .into(),
             Sign::Icon(icon) => self.sized(icon, ink, SYMBOL),
+            Sign::New(icon) => {
+                let dot = container(space().width(6).height(6)).style(move |_: &Theme| {
+                    container::Style {
+                        background: Some(self.accent.into()),
+                        border: border::rounded(3),
+                        ..container::Style::default()
+                    }
+                });
+                let symbol = container(self.sized(icon, ink, SYMBOL)).padding([0, 1]);
+                stack![symbol, container(dot).align_right(Length::Fill)].into()
+            }
             Sign::Words(words) => self.words(words, WORDS, ink),
             Sign::Picture(picture) => shown(picture, FOREIGN, None),
             Sign::Symbol(picture) => shown(picture, FOREIGN, Some(ink)),
@@ -425,6 +438,55 @@ impl Colors {
         .spacing(8)
         .align_y(Alignment::Center)
         .into()
+    }
+
+    /// A notification: its title, where and when it is from, and its words
+    pub fn menu_note<'a, M: Clone + 'a>(
+        self,
+        picture: Option<Picture>,
+        [title, about, words]: [&str; 3],
+        show: M,
+        clear: M,
+    ) -> Element<'a, M> {
+        // Next to the picture and the button that clears it
+        const ROOM: f32 = 254.0;
+        let picture = match picture {
+            Some(picture) => shown(&picture, FOREIGN, None),
+            None => self.sized(Icon::Bell, self.quiet, SYMBOL),
+        };
+        let title_room = ROOM - self.width(about, TINY) - 8.0;
+        let title = text(self.fit(title, BODY, title_room))
+            .size(BODY)
+            .font(self.strong())
+            .color(self.text)
+            .wrapping(text::Wrapping::None);
+        let top = row![
+            title,
+            space().width(Length::Fill),
+            self.words(about.to_owned(), TINY, self.quiet)
+        ]
+        .align_y(Alignment::Center);
+        let words = (!words.is_empty()).then(|| {
+            // Two lines, of which the first rarely ends at the edge
+            text(self.fit(words, SMALL, ROOM * 1.8))
+                .size(SMALL)
+                .font(self.font)
+                .color(self.quiet)
+        });
+        let clear = self
+            .press(self.sized(Icon::Close, self.quiet, 14.0), clear)
+            .padding(3);
+        let content = row![
+            container(picture).padding(iced::padding::top(1)),
+            column![top].push(words).spacing(2).width(ROOM),
+            clear,
+        ]
+        .spacing(10);
+        let press = self
+            .press(content, show)
+            .padding(iced::padding::all(8).right(4))
+            .width(Length::Fill);
+        container(press).padding([0, 8]).into()
     }
 
     /// A small remark in a menu, which can take several lines

@@ -23,6 +23,7 @@ pub mod flatpak;
 pub mod frost;
 pub mod gallery;
 pub mod hands;
+pub mod inbox;
 pub mod islands;
 pub mod keyboard;
 pub mod keys;
