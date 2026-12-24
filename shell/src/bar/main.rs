@@ -1,0 +1,795 @@
+//! The panel: islands at the edge of the screen for workspaces, Centre, the quick menu and applets.
+//!
+//! It runs for as long as the session. A click on an applet opens its menu inside its island, and a
+//! right click lets everything be arranged.
+
+mod arrange;
+mod faces;
+mod menus;
+mod status;
+
+use std::{
+    collections::HashMap,
+    process::Command,
+    time::{Duration, Instant, SystemTime},
+};
+
+use bluecosm_shell::{
+    apps::Picture,
+    clock,
+    config::DARK_MODE,
+    desk::{self, Asking, Desk, Wish},
+    islands::{self, Islands, Setting},
+    keyboard::{self, Layout, Source, Typing},
+    kit::{self, Colors},
+    motion::Motion,
+    panel::{Appearance, Applet, Edge, Panel, Place, Shape},
+    power::{self, Batteries},
+    quick_menu::{self, Menu},
+    quiet::{self, Quiet},
+    region::{Formats, Languages},
+    seat, single,
+    sound::Direction,
+    themes,
+};
+use iced::{
+    Color, Element, Length, Size, Subscription, Task, Theme, keyboard as keys,
+    widget::{container, mouse_area, space, stack},
+    window,
+};
+use iced_exwlshell::{
+    daemon,
+    reexport::{
+        Anchor, KeyboardInteractivity, Layer, LayerSize, NewLayerShellSettings, OutputOption,
+    },
+    settings::{ExWlSettings, LayerShellSettings, StartMode},
+    to_layer_message,
+};
+use iced_wayland_subscriber::shell::{self, ShellEvent, ShellReceiver};
+use jiff::ZonedDateTime;
+
+use status::Load;
+
+const NAME: &str = "bluecosm-panel";
+/// Between two turns of the wheel that go to another workspace
+const TURN: Duration = Duration::from_millis(220);
+/// How long the panel waits before it hides, and how long the volume shows
+const LEAVES: Duration = Duration::from_millis(600);
+const VOLUME: Duration = Duration::from_millis(1800);
+
+/// The panel on one display
+struct Screen {
+    window: window::Id,
+    display: String,
+    size: Size,
+    /// The menu that shows, also while it closes
+    menu: Option<Opened>,
+    /// How far that is open
+    open: Motion,
+    /// How much it looks like one line, and how far it has moved out of the screen
+    strip: Motion,
+    hidden: Motion,
+    is_pointed: bool,
+    /// When the pointer left
+    left: Instant,
+    /// Whether the surface covers the screen, for a menu
+    is_grown: bool,
+    /// The space that windows keep clear of
+    zone: i32,
+    /// Where the surface is, and how high
+    layout: (Edge, u32),
+    /// When the wheel last went to another workspace
+    turned: Instant,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Opened {
+    place: Place,
+    applet: Applet,
+}
+
+struct Bar {
+    receiver: ShellReceiver,
+    panel: Panel,
+    panel_changed: Option<SystemTime>,
+    themes: [Option<SystemTime>; 5],
+    kit: Colors,
+    screens: Vec<Screen>,
+    /// Everything that is connected, whether it has the panel or not
+    displays: Vec<(String, Size)>,
+    now: Instant,
+    quick: Menu,
+    desk: Desk,
+    asking: Option<Asking>,
+    /// The icons of apps by their names. None if one has none.
+    pictures: HashMap<String, Option<Picture>>,
+    time: ZonedDateTime,
+    languages: Languages,
+    formats: Formats,
+    first_day: usize,
+    /// How many months the calendar is away from this one
+    months: i32,
+    sources: Vec<Source>,
+    source: usize,
+    /// The full names of all layouts, for the menu
+    layouts: Vec<Layout>,
+    batteries: Batteries,
+    quiet: Quiet,
+    load: Load,
+    awake: Option<status::Awake>,
+    /// The size of islands, and how square they are at the edge
+    gap: Motion,
+    square: Motion,
+    /// The volume as it was, and until when a change shows
+    volume: Option<(u32, bool)>,
+    volume_until: Option<Instant>,
+    arranges: bool,
+    chosen: Option<Applet>,
+}
+
+#[to_layer_message(multi)]
+#[derive(Debug, Clone)]
+enum Message {
+    Display(String, Size),
+    DisplayGone(String),
+    Desk(desk::Update),
+    Wish(Wish),
+    /// To the next workspace of this window's display, or the one before
+    Turn(window::Id, f32),
+    Quick(quick_menu::Message),
+    /// Opens the menu of an applet, or closes it
+    Open(window::Id, Place, Applet),
+    CloseMenu,
+    Frame,
+    Second,
+    Slow,
+    Languages(Languages),
+    Batteries(Batteries),
+    Pictures(Vec<(String, Option<Picture>)>),
+    Source(usize),
+    Layouts(Vec<Layout>),
+    ChooseSource(usize),
+    Month(i32),
+    Quiet(Option<quiet::Length>),
+    PowerMode(power::Mode),
+    Awake,
+    Volume(i32),
+    Mute,
+    Start(&'static [&'static str]),
+    Settings(&'static str),
+    LogOut,
+    Point(window::Id, bool),
+    Arrange(bool),
+    Choose(Applet),
+    Drop(Applet, Option<(Place, usize)>),
+    Put(Applet, Place),
+    Add(Applet),
+    Text(Applet),
+    Shape(Shape),
+    Reset,
+    Done(Result<(), String>),
+    Nothing,
+}
+
+fn main() -> Result<(), iced_exwlshell::Error> {
+    if single::close_running(NAME) {
+        return Ok(());
+    }
+    let (sender, receiver) = shell::channel();
+    daemon(
+        move || Bar::new(receiver.clone()),
+        || NAME.to_owned(),
+        Bar::update,
+        Bar::view,
+    )
+    .subscription(Bar::subscription)
+    .style(|_, _: &Theme| iced::theme::Style {
+        background_color: Color::TRANSPARENT,
+        text_color: Color::BLACK,
+    })
+    .scale_factor(|bar, _| bar.panel.size.scale())
+    .default_font(kit::FONT)
+    .wl_settings(ExWlSettings {
+        layer_settings: LayerShellSettings {
+            start_mode: StartMode::Background,
+            ..LayerShellSettings::default()
+        },
+        shell_broadcast: sender,
+        ..ExWlSettings::default()
+    })
+    .run()
+}
+
+fn text_of(result: Result<(), impl std::fmt::Display>) -> Message {
+    Message::Done(result.map_err(|why| why.to_string()))
+}
+
+impl Bar {
+    fn new(receiver: ShellReceiver) -> (Self, Task<Message>) {
+        let (quick, read) = Menu::new();
+        let panel = Panel::read();
+        let languages = Languages::default();
+        let mut bar = Self {
+            receiver,
+            panel_changed: Panel::changed(),
+            themes: themes::changed(),
+            kit: kit::colors(true),
+            screens: Vec::new(),
+            displays: Vec::new(),
+            now: Instant::now(),
+            quick,
+            desk: Desk::default(),
+            asking: None,
+            pictures: HashMap::new(),
+            time: ZonedDateTime::now(),
+            formats: Formats::of("en_US", None),
+            languages,
+            first_day: 0,
+            months: 0,
+            sources: Typing::read().sources(),
+            source: 0,
+            layouts: Vec::new(),
+            batteries: Batteries::default(),
+            quiet: Quiet::default(),
+            load: Load::default(),
+            awake: None,
+            gap: Motion::new(gap(&panel), 320),
+            square: Motion::new(square(&panel), 320),
+            volume: None,
+            volume_until: None,
+            arranges: false,
+            chosen: None,
+            panel,
+        };
+        bar.read_look();
+        bar.read_time();
+        let first = Task::batch([
+            read.map(Message::Quick),
+            Task::perform(Languages::read(), Message::Languages),
+            Task::perform(power::read(false), Message::Batteries),
+        ]);
+        (bar, first)
+    }
+
+    fn subscription(&self) -> Subscription<Message> {
+        let frames = if self.is_moving() {
+            iced::time::every(Duration::from_millis(12)).map(|_| Message::Frame)
+        } else {
+            Subscription::none()
+        };
+        let shell = self.receiver.listen().filter_map(|event| match event {
+            ShellEvent::OutputAdded(output) | ShellEvent::OutputUpdated(output) => {
+                let (width, height) = output.logical_size?;
+                let size = Size::new(width as f32, height as f32);
+                Some(Message::Display(output.name.clone()?, size))
+            }
+            ShellEvent::OutputRemoved(output) => Some(Message::DisplayGone(output.name.clone()?)),
+            _ => None,
+        });
+        let escape = keys::listen().filter_map(|event| match event {
+            keys::Event::KeyPressed {
+                key: keys::Key::Named(keys::key::Named::Escape),
+                ..
+            } => Some(Message::CloseMenu),
+            _ => None,
+        });
+        Subscription::batch([
+            frames,
+            shell,
+            escape,
+            self.quick
+                .subscription(self.shows(Applet::QuickMenu))
+                .map(Message::Quick),
+            Subscription::run(desk::follow).map(Message::Desk),
+            Subscription::run(seat::layout).map(Message::Source),
+            iced::time::every(Duration::from_secs(1)).map(|_| Message::Second),
+            iced::time::every(Duration::from_secs(30)).map(|_| Message::Slow),
+        ])
+    }
+
+    /// Whether the menu of an applet is open somewhere
+    fn shows(&self, applet: Applet) -> bool {
+        let mut menus = self.screens.iter().filter_map(|screen| screen.menu);
+        menus.any(|menu| menu.applet == applet)
+    }
+
+    fn is_moving(&self) -> bool {
+        let now = self.now;
+        self.gap.is_moving(now)
+            || self.square.is_moving(now)
+            || self.screens.iter().any(|screen| {
+                let motions = [screen.open, screen.strip, screen.hidden];
+                motions.into_iter().any(|motion| motion.is_moving(now))
+            })
+    }
+
+    fn read_look(&mut self) {
+        let dark = match self.panel.appearance {
+            Appearance::MatchDesktop => DARK_MODE.read(),
+            Appearance::Light => false,
+            Appearance::Dark => true,
+        };
+        self.kit = themes::look(dark).opaque();
+    }
+
+    fn read_time(&mut self) {
+        self.formats = Formats::of(&self.languages.region, clock::has_24_hours());
+        let usual = || self.formats.usual_first_day();
+        self.first_day = clock::first_day().unwrap_or_else(usual);
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        self.now = Instant::now();
+        let task = self.act(message);
+        Task::batch([task, self.settle()])
+    }
+
+    fn act(&mut self, message: Message) -> Task<Message> {
+        let now = self.now;
+        match message {
+            Message::Display(name, size) => {
+                self.displays.retain(|(known, _)| *known != name);
+                self.displays.push((name, size));
+                return self.fit_displays();
+            }
+            Message::DisplayGone(name) => {
+                self.displays.retain(|(known, _)| *known != name);
+                return self.fit_displays();
+            }
+            Message::Desk(desk::Update::Ready(asking)) => self.asking = Some(asking),
+            Message::Desk(desk::Update::Desk(desk)) => {
+                self.desk = desk;
+                return self.find_pictures();
+            }
+            Message::Wish(wish) => {
+                if let Some(asking) = &self.asking {
+                    asking.ask(&wish);
+                }
+                if self.screens.iter().any(|screen| screen.menu.is_some()) {
+                    self.close();
+                }
+            }
+            Message::Turn(window, by) => self.turn(window, by),
+            Message::Quick(quick_menu::Message::Close) => self.close(),
+            Message::Quick(message) => {
+                let task = self.quick.update(message).map(Message::Quick);
+                self.look_at_volume();
+                return task;
+            }
+            Message::Open(window, place, applet) => return self.open(window, place, applet),
+            Message::CloseMenu if self.arranges => return self.act(Message::Arrange(false)),
+            Message::CloseMenu => self.close(),
+            Message::Frame | Message::Nothing => {}
+            Message::Second => return self.each_second(),
+            Message::Slow => {
+                self.sources = Typing::read().sources();
+                self.read_time();
+                return Task::perform(power::read(false), Message::Batteries);
+            }
+            Message::Languages(languages) => {
+                self.languages = languages;
+                self.read_time();
+            }
+            Message::Batteries(batteries) => self.batteries = batteries,
+            Message::Pictures(pictures) => self.pictures.extend(pictures),
+            Message::Source(source) => {
+                self.source = source;
+                self.sources = Typing::read().sources();
+            }
+            Message::Layouts(layouts) => self.layouts = layouts,
+            Message::ChooseSource(source) => {
+                let choose = tokio::task::spawn_blocking(move || {
+                    seat::choose(source).map_err(|why| why.to_string())
+                });
+                return Task::perform(choose, |done| {
+                    text_of(done.unwrap_or_else(|why| Err(why.to_string())))
+                });
+            }
+            Message::Month(by) => self.months = if by == 0 { 0 } else { self.months + by },
+            Message::Quiet(length) => match quiet::turn(length) {
+                Ok(quiet) => {
+                    self.quiet = quiet;
+                    self.quick.do_not_disturb = quiet.is_on;
+                }
+                Err(why) => return Task::done(text_of(Err(why))),
+            },
+            Message::PowerMode(mode) => {
+                let change = bluecosm_shell::system::Change::PowerMode(mode);
+                return self.act(Message::Quick(quick_menu::Message::Change(change)));
+            }
+            Message::Awake => {
+                if self.awake.take().is_none() {
+                    match status::Awake::start() {
+                        Ok(awake) => self.awake = Some(awake),
+                        Err(why) => return Task::done(text_of(Err(why))),
+                    }
+                }
+            }
+            Message::Volume(by) => {
+                if let Some(volume) = self.quick.sound.volume() {
+                    let volume = volume.saturating_add_signed(by).min(100);
+                    return self.act(Message::Quick(quick_menu::Message::Volume(volume)));
+                }
+            }
+            Message::Mute => {
+                let mute = quick_menu::Message::Mute(Direction::Output);
+                return self.act(Message::Quick(mute));
+            }
+            Message::Start(command) => {
+                self.close();
+                let start = Command::new(command[0]).args(&command[1..]).spawn();
+                if let Err(why) = start {
+                    eprintln!("{} didn't start: {why}", command[0]);
+                }
+            }
+            Message::Settings(page) => {
+                self.close();
+                let arguments = (!page.is_empty()).then(|| page.to_owned());
+                let arguments: Vec<_> = arguments.into_iter().collect();
+                if let Err(why) = quick_menu::open_settings(&arguments) {
+                    eprintln!("The settings didn't open: {why}");
+                }
+            }
+            Message::LogOut => {
+                self.close();
+                return Task::perform(bluecosm_shell::region::log_out(), text_of);
+            }
+            Message::Point(window, on) => {
+                if let Some(screen) = self.screens.iter_mut().find(|it| it.window == window) {
+                    screen.is_pointed = on;
+                    screen.left = now;
+                    if !on {
+                        // It hides after a moment
+                        let wait = tokio::time::sleep(LEAVES + Duration::from_millis(20));
+                        return Task::perform(wait, |()| Message::Frame);
+                    }
+                }
+            }
+            Message::Done(done) => {
+                if let Err(why) = done {
+                    eprintln!("That didn't work: {why}");
+                }
+            }
+            message => return self.arrange(message),
+        }
+        Task::none()
+    }
+
+    fn each_second(&mut self) -> Task<Message> {
+        self.time = ZonedDateTime::now();
+        let changed = Panel::changed();
+        if changed != self.panel_changed {
+            self.panel_changed = changed;
+            self.panel = Panel::read();
+            self.read_look();
+            return self.fit_displays();
+        }
+        let themes = themes::changed();
+        if themes != self.themes {
+            self.themes = themes;
+            self.read_look();
+        }
+        if self.panel.place_of(Applet::Notifications).is_some() {
+            match quiet::look() {
+                Ok(quiet) => self.quiet = quiet,
+                Err(why) => eprintln!("Do Not Disturb can't be read: {why}"),
+            }
+        }
+        if self.panel.place_of(Applet::SystemLoad).is_some() {
+            self.load.measure();
+        }
+        Task::none()
+    }
+
+    /// Shows the volume for a moment if it isn't as it was.
+    fn look_at_volume(&mut self) {
+        let muted = self.quick.sound.muted(Direction::Output) == Some(true);
+        let volume = self.quick.sound.volume().map(|volume| (volume, muted));
+        // The first time isn't a change
+        let is_change = self.volume.is_some() && volume != self.volume;
+        if is_change && self.panel.shows_volume && !self.shows(Applet::QuickMenu) {
+            self.volume_until = Some(self.now + VOLUME);
+        }
+        if volume.is_some() {
+            self.volume = volume;
+        }
+    }
+
+    fn find_pictures(&mut self) -> Task<Message> {
+        let mut new = Vec::new();
+        for window in &self.desk.windows {
+            if !self.pictures.contains_key(&window.app) {
+                self.pictures.insert(window.app.clone(), None);
+                new.push(window.app.clone());
+            }
+        }
+        if new.is_empty() {
+            return Task::none();
+        }
+        let find = tokio::task::spawn_blocking(move || {
+            let find = |name: String| {
+                let picture = bluecosm_shell::apps::icon(std::slice::from_ref(&name));
+                (name, picture)
+            };
+            new.into_iter().map(find).collect()
+        });
+        Task::perform(find, |found| Message::Pictures(found.unwrap_or_default()))
+    }
+
+    fn turn(&mut self, window: window::Id, by: f32) {
+        let Some(screen) = self.screens.iter_mut().find(|it| it.window == window) else {
+            return;
+        };
+        if by == 0.0 || self.now - screen.turned < TURN {
+            return;
+        }
+        let spaces: Vec<_> = self.desk.on(&screen.display).collect();
+        let Some(active) = spaces.iter().position(|space| space.is_active) else {
+            return;
+        };
+        let next = if by < 0.0 {
+            active + 1
+        } else {
+            active.wrapping_sub(1)
+        };
+        if let Some((space, asking)) = spaces.get(next).zip(self.asking.as_ref()) {
+            asking.ask(&Wish::Go(space.id.clone()));
+            screen.turned = self.now;
+        }
+    }
+
+    fn open(&mut self, window: window::Id, place: Place, applet: Applet) -> Task<Message> {
+        if self.arranges {
+            self.chosen = (self.chosen != Some(applet)).then_some(applet);
+            return Task::none();
+        }
+        let now = self.now;
+        let opened = Opened { place, applet };
+        for screen in &mut self.screens {
+            let was = screen.menu.filter(|_| screen.open.at(now) > 0.0);
+            if screen.window != window || was == Some(opened) {
+                screen.open.go(0.0, now);
+                continue;
+            }
+            if was.is_none_or(|was| was.place != place) {
+                screen.open.jump(0.0);
+            }
+            screen.menu = Some(opened);
+            screen.open.go(1.0, now);
+        }
+        self.months = 0;
+        self.quick.tidy();
+        match applet {
+            Applet::QuickMenu | Applet::Network | Applet::Bluetooth => {
+                let refresh = quick_menu::Message::Refresh;
+                self.quick.update(refresh).map(Message::Quick)
+            }
+            Applet::InputSource if self.layouts.is_empty() => {
+                let find = tokio::task::spawn_blocking(keyboard::layouts);
+                Task::perform(find, |found| Message::Layouts(found.unwrap_or_default()))
+            }
+            Applet::Battery => Task::perform(power::read(false), Message::Batteries),
+            _ => Task::none(),
+        }
+    }
+
+    fn close(&mut self) {
+        for screen in &mut self.screens {
+            screen.open.go(0.0, self.now);
+        }
+    }
+
+    /// Gives every display that is to have a panel one, and takes it from others.
+    fn fit_displays(&mut self) -> Task<Message> {
+        let wants = |name: &str| self.panel.display.as_deref().is_none_or(|it| it == name);
+        // A display that isn't there now must not leave the computer without a panel
+        let is_there = self.displays.iter().any(|(name, _)| wants(name));
+        let wanted: Vec<_> = self
+            .displays
+            .iter()
+            .filter(|(name, _)| !is_there || wants(name))
+            .cloned()
+            .collect();
+        let mut tasks = Vec::new();
+        self.screens.retain(|screen| {
+            let stays = wanted.iter().any(|(name, _)| *name == screen.display);
+            if !stays {
+                tasks.push(Task::done(Message::RemoveWindow(screen.window)));
+            }
+            stays
+        });
+        for (name, size) in wanted {
+            if let Some(screen) = self.screens.iter_mut().find(|it| it.display == name) {
+                screen.size = size;
+                continue;
+            }
+            let zone = self.zone(0.0);
+            let (window, open) = Message::layershell_open(NewLayerShellSettings {
+                size: LayerSize::fill_width(self.height()),
+                layer: Layer::Top,
+                anchor: self.anchor(),
+                exclusive_zone: Some(zone),
+                keyboard_interactivity: KeyboardInteractivity::None,
+                output_option: OutputOption::OutputName(name.clone()),
+                namespace: Some(NAME.to_owned()),
+                ..NewLayerShellSettings::default()
+            });
+            tasks.push(open);
+            self.screens.push(Screen {
+                window,
+                display: name,
+                size,
+                menu: None,
+                open: Motion::new(0.0, islands::OPENING.as_millis() as u64),
+                strip: Motion::new(0.0, 320),
+                hidden: Motion::new(0.0, 300),
+                is_pointed: false,
+                left: self.now,
+                is_grown: false,
+                zone,
+                layout: (self.panel.edge, self.height()),
+                turned: self.now,
+            });
+        }
+        Task::batch(tasks)
+    }
+
+    fn anchor(&self) -> Anchor {
+        let edge = match self.panel.edge {
+            Edge::Top => Anchor::Top,
+            Edge::Bottom => Anchor::Bottom,
+        };
+        edge | Anchor::Left | Anchor::Right
+    }
+
+    /// How high the surface is without a menu. It has room for the panel in every shape.
+    fn height(&self) -> u32 {
+        let height = self.panel.gap as f32 + islands::HEIGHT;
+        (height * self.panel.size.scale()).ceil() as u32
+    }
+
+    /// The space that windows keep clear of
+    fn zone(&self, strip: f32) -> i32 {
+        if self.panel.hides {
+            return 0;
+        }
+        let gap = if strip > 0.5 { 0.0 } else { gap(&self.panel) };
+        ((gap + islands::HEIGHT) * self.panel.size.scale()).ceil() as i32
+    }
+
+    /// Brings everything on its way to where it belongs, and the surfaces to their sizes.
+    fn settle(&mut self) -> Task<Message> {
+        let now = self.now;
+        self.gap.go(gap(&self.panel), now);
+        self.square.go(square(&self.panel), now);
+        if self.volume_until.is_some_and(|until| until <= now) {
+            self.volume_until = None;
+        }
+        let mut tasks = Vec::new();
+        for index in 0..self.screens.len() {
+            let screen = &self.screens[index];
+            let strip = f32::from(u8::from(self.is_one_line(screen)));
+            let stays = screen.is_pointed
+                || screen.menu.is_some()
+                || self.arranges
+                || self.volume_until.is_some()
+                || now - screen.left < LEAVES;
+            let hides = self.panel.hides && !stays;
+            let (zone, height, window) = (self.zone(strip), self.height(), screen.window);
+            let anchor = self.anchor();
+            // COSMIC gives windows the new space only when the size of a panel changes with it
+            let height = height + strip as u32 + 2 * u32::from(self.panel.hides);
+
+            let screen = &mut self.screens[index];
+            screen.strip.go(strip, now);
+            screen.hidden.go(f32::from(u8::from(hides)), now);
+            if screen.open.at(now) <= 0.0 && !screen.open.is_moving(now) {
+                screen.menu = None;
+            }
+            if screen.zone != zone {
+                screen.zone = zone;
+                tasks.push(Task::done(Message::ExclusiveZoneChange {
+                    id: window,
+                    zone_size: zone,
+                }));
+            }
+            let grows = screen.menu.is_some() || self.arranges;
+            let height = if grows {
+                screen.size.height as u32
+            } else {
+                height
+            };
+            if screen.layout != (self.panel.edge, height) {
+                screen.layout = (self.panel.edge, height);
+                tasks.push(Task::done(Message::LayoutChange {
+                    id: window,
+                    anchor,
+                    size: LayerSize::fill_width(height),
+                }));
+            }
+            if screen.is_grown != grows {
+                screen.is_grown = grows;
+                let keyboard = if grows {
+                    // For Escape
+                    KeyboardInteractivity::Exclusive
+                } else {
+                    KeyboardInteractivity::None
+                };
+                tasks.push(Task::done(Message::KeyboardInteractivityChange {
+                    id: window,
+                    keyboard_interactivity: keyboard,
+                }));
+            }
+        }
+        Task::batch(tasks)
+    }
+
+    fn is_one_line(&self, screen: &Screen) -> bool {
+        let is_maximized = || {
+            let Some(space) = self.desk.active_on(&screen.display) else {
+                return false;
+            };
+            self.desk
+                .windows_on(&space.id)
+                .any(|window| window.is_maximized)
+        };
+        self.panel.shape == Shape::OneLine || (self.panel.one_line_when_maximized && is_maximized())
+    }
+
+    fn view(&self, window: window::Id) -> Element<'_, Message> {
+        let Some(screen) = self.screens.iter().find(|it| it.window == window) else {
+            return space().into();
+        };
+        let strip = screen.strip.at(self.now);
+        let open = screen.open.at(self.now);
+        let setting = Setting {
+            edge: self.panel.edge,
+            gap: self.gap.at(self.now) * (1.0 - strip),
+            square: self.square.at(self.now).max(strip),
+            strip,
+            hidden: screen.hidden.at(self.now),
+            scale: self.panel.size.scale(),
+            arranges: self.arranges,
+            is_open: screen.is_grown,
+        };
+        let islands = Islands::new(self.islands(screen, open), self.kit, setting)
+            .on_outside(if self.arranges {
+                Message::Nothing
+            } else {
+                Message::CloseMenu
+            })
+            .on_right(Message::Arrange(!self.arranges))
+            .on_drop(Message::Drop);
+        let mut content = stack![islands];
+        if self.arranges {
+            let below = setting.gap + islands::HEIGHT + 12.0;
+            let (padding, align) = match self.panel.edge {
+                Edge::Top => (iced::padding::top(below), iced::Top),
+                Edge::Bottom => (iced::padding::bottom(below), iced::Bottom),
+            };
+            let tray = iced::widget::opaque(self.arranging());
+            let tray = container(tray).padding(padding);
+            content = content.push(
+                tray.center_x(Length::Fill)
+                    .height(Length::Fill)
+                    .align_y(align),
+            );
+        }
+        mouse_area(content)
+            .on_enter(Message::Point(window, true))
+            .on_exit(Message::Point(window, false))
+            .into()
+    }
+}
+
+/// Between the islands and the edge of the screen
+fn gap(panel: &Panel) -> f32 {
+    match panel.shape {
+        Shape::Islands => panel.gap as f32,
+        Shape::Notches | Shape::OneLine => 0.0,
+    }
+}
+
+fn square(panel: &Panel) -> f32 {
+    f32::from(u8::from(panel.shape != Shape::Islands))
+}
