@@ -37,6 +37,8 @@ const WORDS: f32 = 12.0;
 const WAVE: f32 = 24.0;
 const WAVES: usize = 56;
 const PASS: f32 = 1.5;
+/// It moves half a pixel in this time, so it looks smooth without being drawn for every frame
+const FRAME: Duration = Duration::from_millis(33);
 /// How long the wave takes to lie down, in milliseconds
 const LIE: u64 = 450;
 /// How high the line is when it is flat, and the dots after it
@@ -127,8 +129,10 @@ impl<M> Widget<M, Theme, Renderer> for SongLine<'_, M> {
                 state.now = *now;
                 let is_playing = f32::from(u8::from(self.song.is_playing));
                 state.wave.go(is_playing, *now);
-                if self.song.is_playing || state.wave.is_moving(*now) {
+                if state.wave.is_moving(*now) {
                     shell.request_redraw();
+                } else if self.song.is_playing {
+                    shell.request_redraw_at(*now + FRAME);
                 }
                 return;
             }

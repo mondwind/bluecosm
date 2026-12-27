@@ -320,6 +320,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tabs<'_, M> {
                 if state.pill.is_moving(*now) {
                     shell.request_redraw();
                 }
+                // The tabs came to the pointer while the hub opened
+                if self.open >= 1.0 && spot.is_some() && state.pointed != spot {
+                    self.point(state, spot, *now + SOON, shell);
+                }
                 if let Some(opens) = state.opens {
                     if opens > *now {
                         shell.request_redraw_at(opens);
@@ -355,7 +359,6 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tabs<'_, M> {
         }
         let now = Instant::now();
         let at = cursor.position();
-        let turns = |spot| self.setup.turns_by_pointing && spot != Spot::Tab(self.tab);
         let is_down = state.trail.zip(at).is_some_and(|(from, to)| {
             let (from, to) = (
                 from - (bounds.position() - Point::ORIGIN),
@@ -364,12 +367,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tabs<'_, M> {
             goes_down(from, to, bounds.height, bounds.width)
         });
         if state.pointed != spot {
-            state.pointed = spot;
-            state.opens = spot
-                .filter(|spot| *spot != Spot::Settings && turns(*spot))
-                .map(|_| now + if is_down { LATER } else { SOON });
-            shell.publish((self.on)(Action::Point(spot)));
-            shell.request_redraw();
+            let opens = now + if is_down { LATER } else { SOON };
+            self.point(state, spot, opens, shell);
         } else if state.opens.is_some() && is_down {
             // It waits for as long as the pointer goes on
             state.opens = Some(now + LATER);
@@ -454,6 +453,22 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tabs<'_, M> {
 }
 
 impl<M> Tabs<'_, M> {
+    /// Takes note of what the pointer is on now. A tab opens after a moment.
+    fn point(
+        &self,
+        state: &mut State,
+        spot: Option<Spot>,
+        opens: Instant,
+        shell: &mut Shell<'_, M>,
+    ) {
+        state.pointed = spot;
+        let turns = self.setup.turns_by_pointing;
+        let is_other = |spot| spot != Spot::Settings && spot != Spot::Tab(self.tab);
+        state.opens = spot.filter(|spot| turns && is_other(*spot)).map(|_| opens);
+        shell.publish((self.on)(Action::Point(spot)));
+        shell.request_redraw();
+    }
+
     fn draw_icon(
         &self,
         renderer: &mut Renderer,

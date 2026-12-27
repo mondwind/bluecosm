@@ -1035,12 +1035,14 @@ impl Bar {
         let open = screen.open.at(self.now);
         let setting = Setting {
             edge: self.panel.edge,
+            menus: self.panel.menus,
             gap: self.gap.at(self.now) * (1.0 - strip),
             square: self.square.at(self.now).max(strip),
             strip,
             hidden: screen.hidden.at(self.now),
             scale: self.panel.size.scale(),
             arranges: self.arranges,
+            height: screen.size.height / self.panel.size.scale(),
             is_open: screen.takes_all,
         };
         let islands = Islands::new(self.islands(screen, open), self.kit, setting)

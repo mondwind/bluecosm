@@ -479,8 +479,17 @@ impl Bar {
             Tab::Todo => self.todo(kit),
             Tab::Calendar | Tab::Weather | Tab::Shelf => self.month(kit),
         };
+        let (top, bottom) = match self.panel.edge {
+            Edge::Top => (14, 22),
+            Edge::Bottom => (22, 14),
+        };
         let content = container(content.map(super::Message::Hub))
-            .padding(iced::padding::top(14).bottom(22).left(INSET).right(INSET))
+            .padding(
+                iced::padding::top(top)
+                    .bottom(bottom)
+                    .left(INSET)
+                    .right(INSET),
+            )
             .width(Length::Fill)
             .height(HEIGHT - islands::HEIGHT);
         let aside = if self.hub.from_right { ASIDE } else { -ASIDE };

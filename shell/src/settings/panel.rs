@@ -9,7 +9,7 @@ use bluecosm_shell::{
     lanes::{Act, Chip, Lane, Sign},
     motion::{Motion, Shown},
     page::Group,
-    panel::{Appearance, Applet, Edge, MOST_GAP, Panel, PanelSize, Place, Shape},
+    panel::{Appearance, Applet, Edge, MOST_GAP, Menus, Panel, PanelSize, Place, Shape},
     reveal::reveal,
     wallpapers::{self, Display},
 };
@@ -22,6 +22,7 @@ const ADD: &str = "Add applet";
 const POSITION: &str = "Position on screen";
 const DISPLAY: &str = "Show on display";
 const HIDE: &str = "Automatically hide";
+const MENUS: &str = "Menus";
 const APPEARANCE: &str = "Appearance";
 const SIZE: &str = "Size";
 const OPACITY: &str = "Background opacity";
@@ -40,6 +41,7 @@ pub const SETTINGS: &[Found] = &[
     Found(HERE, POSITION),
     Found(HERE, DISPLAY),
     Found(HERE, HIDE),
+    Found(HERE, MENUS),
     Found(HERE, APPEARANCE),
     Found(HERE, SIZE),
     Found(HERE, OPACITY),
@@ -54,6 +56,7 @@ const SHAPES: [(Shape, &str); 3] = [
     (Shape::OneLine, "One line"),
 ];
 const EDGES: [(Edge, &str); 2] = [(Edge::Top, "Top"), (Edge::Bottom, "Bottom")];
+const JOINTS: [(Menus, &str); 2] = [(Menus::Tab, "Tab"), (Menus::Pieces, "Two pieces")];
 const LOOKS: [(Appearance, &str); 3] = [
     (Appearance::MatchDesktop, "Match desktop"),
     (Appearance::Light, "Light"),
@@ -100,6 +103,7 @@ pub enum Change {
     Edge(Edge),
     Display(Option<String>),
     Hides,
+    Menus(Menus),
     Appearance(Appearance),
     Size(u32),
     Opacity(u32),
@@ -115,6 +119,7 @@ pub enum Fold {
     Add,
     Edge,
     Display,
+    Menus,
     Appearance,
 }
 
@@ -323,6 +328,8 @@ impl State {
             used,
             Change::Appearance,
         );
+        let joints = Change::Menus;
+        style.extend(self.choices(kit, MENUS, Fold::Menus, now, JOINTS, panel.menus, joints));
         let size = PanelSize::ALL.iter().position(|size| *size == panel.size);
         let size = size.unwrap_or_default() as u32;
         let last = PanelSize::ALL.len() as u32 - 1;
@@ -567,6 +574,7 @@ impl Change {
             Self::Edge(edge) => panel.edge = edge,
             Self::Display(display) => panel.display = display,
             Self::Hides => panel.hides = !panel.hides,
+            Self::Menus(menus) => panel.menus = menus,
             Self::Appearance(appearance) => panel.appearance = appearance,
             Self::Size(at) => {
                 let size = PanelSize::ALL.get(at as usize);
