@@ -1,4 +1,4 @@
-//! The panel: islands at the edge of the screen for workspaces, Centre, the quick menu and applets.
+//! The panel: islands at the edge of the screen for workspaces, the hub, the quick menu and applets.
 //!
 //! It runs for as long as the session. A click on an applet opens its menu inside its island, and a
 //! right click lets everything be arranged. Running it a second time closes it.
@@ -6,6 +6,7 @@
 mod arrange;
 mod clips;
 mod faces;
+mod hub;
 mod inbox;
 mod menus;
 mod status;
@@ -22,6 +23,7 @@ use bluecosm_shell::{
     clock::{self, Extras},
     config::{DARK_MODE, DO_NOT_DISTURB, SCREEN_KEYBOARD_ALWAYS},
     desk::{self, Asking, Desk, Wish},
+    hub::Tab,
     islands::{self, Islands, Setting},
     keyboard::{self, Layout, Source, Typing},
     kit::{self, Colors},
@@ -57,6 +59,8 @@ use jiff::ZonedDateTime;
 use status::Load;
 
 const NAME: &str = "bluecosm-panel";
+/// What a second start can ask for
+const HUB: &str = "hub";
 /// Between two turns of the wheel that go to another workspace
 const TURN: Duration = Duration::from_millis(220);
 /// How long the panel waits before it hides, and how long the volume shows
@@ -82,6 +86,9 @@ struct Screen {
     left: Instant,
     /// Whether the surface covers the screen, for a menu
     is_grown: bool,
+    /// Whether it takes the keyboard, and clicks anywhere. The hub doesn't if only pointing opened it.
+    takes_all: bool,
+    keyboard: KeyboardInteractivity,
     /// The space that windows keep clear of
     zone: i32,
     /// Where the surface is, and how high
@@ -100,6 +107,8 @@ struct Bar {
     receiver: ShellReceiver,
     panel: Panel,
     kit: Colors,
+    hub_kit: Colors,
+    hub: hub::Hub,
     screens: Vec<Screen>,
     /// Everything that is connected, whether it has the panel or not
     displays: Vec<(String, Size)>,
@@ -181,6 +190,7 @@ enum Message {
     Tray(tray::Message),
     Inbox(inbox::Message),
     Clips(clips::Message),
+    Hub(hub::Message),
     Volume(i32),
     Mute,
     Start(&'static [&'static str]),
@@ -201,6 +211,15 @@ enum Message {
 }
 
 fn main() -> Result<(), iced_exwlshell::Error> {
+    if let Some(wish) = std::env::args().nth(1) {
+        // For a shortcut on the keyboard
+        if wish != HUB {
+            eprintln!("`{NAME} {HUB}` opens the hub. Nothing else can be asked for.");
+        } else if !single::ask(NAME, HUB) {
+            eprintln!("The panel doesn't run, so there is no hub to open.");
+        }
+        return Ok(());
+    }
     if single::close_running(NAME) {
         return Ok(());
     }
@@ -251,6 +270,7 @@ fn is_quiet(message: &Message) -> bool {
                 | Quick::Changed(_)
                 | Quick::Setting(_)
         ),
+        Message::Hub(message) => hub::is_quiet(message),
         Message::Tray(message) => matches!(
             message,
             tray::Message::Update(_) | tray::Message::Rows(..) | tray::Message::Changed
@@ -282,6 +302,8 @@ impl Bar {
         let mut bar = Self {
             receiver,
             kit: kit::colors(true),
+            hub_kit: kit::colors(true).on_hub(),
+            hub: hub::Hub::new(),
             screens: Vec::new(),
             displays: Vec::new(),
             now: Instant::now(),
@@ -340,13 +362,34 @@ impl Bar {
             ShellEvent::OutputRemoved(output) => Some(Message::DisplayGone(output.name.clone()?)),
             _ => None,
         });
-        let escape = keys::listen().filter_map(|event| match event {
-            keys::Event::KeyPressed {
+        // A field that is in use takes Escape for itself, and what is open is to close at once
+        let escape = iced::event::listen_with(|event, _, _| match event {
+            iced::Event::Keyboard(keys::Event::KeyPressed {
                 key: keys::Key::Named(keys::key::Named::Escape),
                 ..
-            } => Some(Message::CloseMenu),
+            }) => Some(Message::CloseMenu),
             _ => None,
         });
+        let hub_keys = keys::listen().filter_map(|event| match event {
+            keys::Event::KeyPressed { key, .. } => {
+                let key = match key {
+                    keys::Key::Named(keys::key::Named::ArrowLeft) => hub::Key::Left,
+                    keys::Key::Named(keys::key::Named::ArrowRight) => hub::Key::Right,
+                    keys::Key::Named(keys::key::Named::ArrowDown) => hub::Key::Down,
+                    keys::Key::Named(keys::key::Named::Space) => hub::Key::Space,
+                    _ => return None,
+                };
+                Some(Message::Hub(hub::Message::Key(key)))
+            }
+            _ => None,
+        });
+        let songs = if self.panel.hub.has(Tab::Music) {
+            Subscription::run(bluecosm_shell::players::follow)
+                .map(|song| Message::Hub(hub::Message::Song(song)))
+        } else {
+            Subscription::none()
+        };
+        let seconds = self.extras.seconds || self.hub.counts(&self.panel.hub);
         let clips = if self.panel.place_of(Applet::Clipboard).is_some() {
             Subscription::run(bluecosm_shell::clips::follow)
                 .map(|update| Message::Clips(clips::Message::Update(update)))
@@ -363,15 +406,17 @@ impl Bar {
         Subscription::batch([
             frames,
             clips,
+            songs,
             shell,
             escape,
+            hub_keys,
             load,
             self.follow_tray(),
             self.quick.subscription(&self.needs()).map(Message::Quick),
             Subscription::run_with(&Setup::ALL[..], watch::follow).map(Message::Setup),
-            Subscription::run_with(self.extras.seconds, clock::ticks).map(|()| Message::Tick),
+            Subscription::run_with(seconds, clock::ticks).map(|()| Message::Tick),
             Subscription::run(power::follow).map(Message::Batteries),
-            Subscription::run(asked_to_close),
+            Subscription::run(asked),
             Subscription::run(bluecosm_shell::tray::follow)
                 .map(|update| Message::Tray(tray::Message::Update(update))),
             Subscription::run(bluecosm_shell::inbox::follow)
@@ -420,6 +465,7 @@ impl Bar {
     fn is_moving(&self) -> bool {
         let now = self.now;
         self.gap.is_moving(now)
+            || self.hub.is_moving(now)
             || self.tray.is_moving(now)
             || self.notes.is_moving(now)
             || self.square.is_moving(now)
@@ -436,6 +482,7 @@ impl Bar {
             Appearance::Dark => true,
         };
         self.kit = themes::look(dark).opaque();
+        self.hub_kit = themes::look(true).opaque().on_hub();
     }
 
     fn read_time(&mut self) {
@@ -521,6 +568,8 @@ impl Bar {
                 self.draws |= in_menu || glance != self.quick.glance();
                 return task;
             }
+            Message::Open(window, Place::Middle, _) if !self.arranges => self.click_clock(window),
+            Message::Hub(message) => return self.update_hub(message),
             Message::Open(window, place, applet) => return self.open(window, place, applet),
             Message::CloseMenu if self.arranges => return self.act(Message::Arrange(false)),
             Message::CloseMenu => self.close(),
@@ -528,10 +577,12 @@ impl Bar {
             Message::Quit => return iced::exit(),
             Message::Tick => {
                 self.time = ZonedDateTime::now();
+                let task = self.look_at_timer();
                 // Without the service that turns it off, this does
                 if self.quiet.until.is_some() || quiet::HOURS.read() {
                     self.read_quiet();
                 }
+                return task;
             }
             Message::Setup(part) => return self.set_up(part),
             Message::Look => self.looks_at = None,
@@ -779,6 +830,7 @@ impl Bar {
         }
         let now = self.now;
         let opened = Opened { place, applet };
+        self.hub.closed();
         for screen in &mut self.screens {
             let was = screen.menu.filter(|_| screen.open.at(now) > 0.0);
             if screen.window != window || was == Some(opened) {
@@ -803,6 +855,7 @@ impl Bar {
     }
 
     fn close(&mut self) {
+        self.hub.closed();
         for screen in &mut self.screens {
             screen.open.go(0.0, self.now);
         }
@@ -855,6 +908,8 @@ impl Bar {
                 is_pointed: false,
                 left: self.now,
                 is_grown: false,
+                takes_all: false,
+                keyboard: KeyboardInteractivity::None,
                 zone,
                 layout: (self.panel.edge, self.height()),
                 turned: self.now,
@@ -896,6 +951,7 @@ impl Bar {
             self.draws = true;
         }
         let mut tasks = Vec::new();
+        let is_held = self.hub.is_held || self.arranges;
         for index in 0..self.screens.len() {
             let screen = &self.screens[index];
             let strip = f32::from(u8::from(self.is_one_line(screen)));
@@ -937,14 +993,19 @@ impl Bar {
                     size: LayerSize::fill_width(height),
                 }));
             }
-            if screen.is_grown != grows {
-                screen.is_grown = grows;
-                let keyboard = if grows {
-                    // For Escape
-                    KeyboardInteractivity::Exclusive
-                } else {
-                    KeyboardInteractivity::None
-                };
+            screen.is_grown = grows;
+            let is_hub = |menu: Opened| menu.place == Place::Middle;
+            let takes_all = grows && (is_held || !screen.menu.is_some_and(is_hub));
+            screen.takes_all = takes_all;
+            let keyboard = match (takes_all, grows) {
+                // For Escape
+                (true, _) => KeyboardInteractivity::Exclusive,
+                // A click in the hub is to give it the keyboard, even if there is no window
+                (_, true) => KeyboardInteractivity::OnDemand,
+                _ => KeyboardInteractivity::None,
+            };
+            if screen.keyboard != keyboard {
+                screen.keyboard = keyboard;
                 tasks.push(Task::done(Message::KeyboardInteractivityChange {
                     id: window,
                     keyboard_interactivity: keyboard,
@@ -981,7 +1042,8 @@ impl Bar {
             hidden: screen.hidden.at(self.now),
             scale: self.panel.size.scale(),
             arranges: self.arranges,
-            is_open: screen.is_grown,
+            height: screen.size.height / self.panel.size.scale(),
+            is_open: screen.takes_all,
         };
         let islands = Islands::new(self.islands(screen, open), self.kit, setting)
             .on_outside(if self.arranges {
@@ -990,6 +1052,7 @@ impl Bar {
                 Message::CloseMenu
             })
             .on_right(Message::Arrange(!self.arranges))
+            .on_middle(move |middle| Message::Hub(hub::Message::Middle(window, middle)))
             .on_drop(Message::Drop);
         let mut content = stack![islands];
         if self.arranges {
@@ -1013,11 +1076,15 @@ impl Bar {
     }
 }
 
-/// Closes the panel when it is started a second time.
-fn asked_to_close() -> impl futures::Stream<Item = Message> {
-    let asked = futures::stream::once(single::asked_to_close(NAME));
-    futures::StreamExt::filter_map(asked, async |asked| match asked {
-        Ok(()) => Some(Message::Quit),
+/// A second start closes the panel, or opens the hub.
+fn asked() -> impl futures::Stream<Item = Message> {
+    futures::StreamExt::filter_map(single::wishes(NAME), async |wish| match wish.as_deref() {
+        Ok("") => Some(Message::Quit),
+        Ok(HUB) => Some(Message::Hub(hub::Message::Toggle)),
+        Ok(wish) => {
+            eprintln!("Something asked for {wish}, which isn't there");
+            None
+        }
         Err(why) => {
             eprintln!("Starting this again won't close the panel: {why}");
             None

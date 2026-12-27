@@ -44,11 +44,24 @@ as the session. Run it a second time to close it.
 
 - On the left are the workspaces. The one in use shows a line for each of its windows, as wide as the
   window and at its height. Click a line to go to its window, or turn the wheel to change workspaces.
-- In the middle are date and time with a calendar, until Centre takes that place. A change of the
-  volume shows there too.
+- In the middle is the hub, with date and time, the song that plays and a timer that runs. A change of
+  the volume shows there too.
 - On the right are applets and the quick menu. A menu opens from its island, and other applets slide
   in next to its symbols. "Menus" in the settings of the panel is about how the two meet: as a tab,
   where the symbols stand on a menu with the corners of a leaf, or as two pieces with a gap between them.
+
+Point at the hub to open it, and at the symbols beside the clock to change what it shows: music, a timer
+and stopwatch, a to-do list, or a month with what there is to do on each day. It closes when the pointer
+leaves. Click anywhere in it to keep it open until you press Escape or click elsewhere. The arrow keys change
+the tab, and Space starts or pauses.
+
+- To open the hub with a key, add a custom shortcut for `bluecosm-panel hub` on the Keyboard page of the
+  settings. On a workspace without windows, COSMIC gives it the keyboard only after a click.
+- Music is what any app plays that other programs can control (MPRIS). Covers show if they are files on the
+  computer. Nothing is loaded from the internet.
+- A timer that ends opens the hub for a moment, with a sound if `sound-theme-freedesktop` and `pw-play` are
+  there. It doesn't go on after the panel was closed.
+- The to-do list is in `~/.local/state/bluecosm/todo.ron`.
 
 Right-click the panel to arrange it: drag applets to another place, or away from the panel to remove
 them. It can also be notches or one line, which it becomes by itself while a window is maximized, and

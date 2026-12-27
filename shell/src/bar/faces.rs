@@ -2,17 +2,14 @@
 
 use bluecosm_shell::{
     applets::{Sign, Space, with_wheel},
+    hub::{Spot, Tab},
     islands::{Island, Item},
     kit::Icon,
     panel::{Applet, Place},
     sound::Direction,
     window_lines::Line,
 };
-use iced::{
-    Element, Rectangle,
-    widget::{container, row},
-    window,
-};
+use iced::{Element, Rectangle, widget::row};
 
 use super::{Bar, Message, Screen};
 
@@ -42,7 +39,7 @@ impl Bar {
                 _ => Vec::new(),
             };
             let kit = if place == Place::Middle {
-                self.kit.on_centre()
+                self.hub_kit()
             } else {
                 self.kit
             };
@@ -51,21 +48,30 @@ impl Bar {
             } else {
                 self.panel.opacity as f32 / 100.0
             };
-            let radius = if place == Place::Middle { 26.0 } else { 17.0 };
+            let radius = if place == Place::Middle { 24.0 } else { 17.0 };
+            let mut paint = kit.paint(cover, radius);
+            if place == Place::Middle {
+                // It has no line around it
+                paint.line = paint.surface;
+            }
             Island {
                 place,
                 items,
                 extras,
                 menu: menu.and_then(|menu| {
-                    let (content, width) = self.menu(menu.applet)?;
+                    let (content, width) = match menu.applet {
+                        Applet::Centre => self.hub(open),
+                        applet => self.menu(applet)?,
+                    };
                     let several = match menu.applet {
                         Applet::StatusArea => self.tray.menus,
                         _ => 0,
                     };
                     Some((content, (menu.applet, several), width))
                 }),
+                is_behind: place == Place::Middle,
                 open: if menu.is_some() { open } else { 0.0 },
-                paint: kit.paint(cover, radius),
+                paint,
             }
         });
         islands.into()
@@ -124,7 +130,7 @@ impl Bar {
         let system = &self.quick.system;
         match applet {
             Applet::Workspaces => Some(self.spaces(screen)),
-            Applet::Centre => Some(self.centre(window, is_open)),
+            Applet::Centre => Some(self.clock(screen)),
             Applet::QuickMenu => {
                 let mut signs = Vec::new();
                 if let Some(wifi) = &system.wifi {
@@ -309,18 +315,53 @@ impl Bar {
         })
     }
 
-    /// Date and time, until Centre is there. The volume shows here for a moment when it changes.
-    fn centre(&self, window: window::Id, is_open: bool) -> Element<'_, Message> {
-        let kit = self.kit.on_centre();
-        let content = match (self.volume_until, self.volume) {
-            (Some(_), Some((volume, _))) => {
-                kit.amount_in_centre(self.volume_icon().unwrap_or(Icon::Volume), volume)
-            }
-            _ => kit.signs(vec![Sign::Words(self.date_and_time())], kit.text()),
+    /// What the closed hub shows. While it opens, all but the date and the time goes. The volume shows
+    /// here for a moment when it changes.
+    fn clock(&self, screen: &Screen) -> Element<'_, Message> {
+        let kit = self.hub_kit();
+        let hub = &self.hub;
+        let setup = &self.panel.hub;
+        let is_hub = screen.menu.is_some_and(|menu| menu.place == Place::Middle);
+        let open = if is_hub {
+            screen.open.at(self.now)
+        } else {
+            0.0
         };
-        let content = container(content).padding([0, 7]);
-        let press = Message::Open(window, Place::Middle, Applet::Centre);
-        kit.applet(content, is_open, press)
+        let content = match (self.volume_until, self.volume) {
+            (Some(_), Some((volume, _))) if open == 0.0 => {
+                kit.amount_in_hub(self.volume_icon().unwrap_or(Icon::Volume), volume)
+            }
+            _ => {
+                let playing = hub.song.as_ref().filter(|song| song.is_playing);
+                let song = playing.filter(|_| setup.song && setup.has(Tab::Music));
+                let shows = (1.0 - 2.0 * open).max(0.0);
+                let song = song.map(|song| kit.hub_song(&song.title, shows));
+                let shows_timer = setup.timer && setup.has(Tab::Timer);
+                let left = hub.glance().filter(|_| shows_timer);
+                let has_other = setup.date || song.is_some() || left.is_some();
+                let left = left.map(|left| kit.hub_left(&left, shows));
+
+                let time = self.time.datetime();
+                let mut date = self.formats.short_day(time);
+                if self.extras.weekday {
+                    date = format!("{}  {date}", self.formats.short_weekday(time));
+                }
+                let name = hub.spot.filter(|_| open > 0.0).map(Spot::name);
+                let date = kit.hub_date(date, name, (setup.date, open));
+                let shows_time = setup.time || !has_other || open > 0.0;
+                let time = self.formats.time(time, self.extras.seconds);
+                let time = shows_time.then(|| kit.hub_time(time));
+                row![]
+                    .push(song)
+                    .push(date)
+                    .push(time)
+                    .push(left)
+                    .align_y(iced::Alignment::Center)
+                    .into()
+            }
+        };
+        let press = Message::Open(screen.window, Place::Middle, Applet::Centre);
+        kit.hub_clock(content, press)
     }
 
     fn date_and_time(&self) -> String {

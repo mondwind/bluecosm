@@ -7,7 +7,7 @@ rules are for everything that stays on screen or in the background: the panel, i
 ## Rules
 
 1. **At rest it wakes up once a minute**, for the clock. The clock wakes it up every second only if it shows
-   seconds.
+   seconds, or a timer or stopwatch that runs.
 2. **It never asks again and again for what can be told.** Settings are files, so watch them
    (`watch::follow`). Networks, Bluetooth, batteries and brightness send signals (`system::follow`,
    `power::follow`, `bus::changes`). Windows and workspaces come from the compositor (`desk::follow`).
@@ -22,6 +22,8 @@ rules are for everything that stays on screen or in the background: the panel, i
 
 ## Exceptions
 
+- The wave under a song moves while Music is open in the hub and the song plays, 30 times a second. In the closed
+  hub, the bars beside a song stand still.
 - How busy the computer is can only be measured, every three seconds, and only with that applet in the panel.
 - The settings still look every two seconds whether something changed, while their window is open.
 

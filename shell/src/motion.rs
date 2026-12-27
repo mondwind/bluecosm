@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use iced::{
-    Color, Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector,
+    Color, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector,
     advanced::{
         Clipboard, Layout, Shell, Widget, layout, mouse, overlay,
         renderer::{Quad, Renderer as _, Style},
@@ -149,6 +149,8 @@ pub struct Slide<'a, M> {
     content: Element<'a, M>,
     progress: f32,
     surface: Color,
+    /// How far beside its place it starts, if it comes from there and not out of a line
+    aside: Option<f32>,
 }
 
 impl<'a, M> Slide<'a, M> {
@@ -157,7 +159,14 @@ impl<'a, M> Slide<'a, M> {
             content: content.into(),
             progress,
             surface,
+            aside: None,
         }
+    }
+
+    /// Lets it come from this far beside its place. It has its whole height from the start.
+    pub fn aside(mut self, from: f32) -> Self {
+        self.aside = Some(from);
+        self
     }
 }
 
@@ -185,6 +194,10 @@ impl<M> Widget<M, Theme, Renderer> for Slide<'_, M> {
             .as_widget_mut()
             .layout(&mut tree.children[0], renderer, limits);
         let size = content.size();
+        if let Some(aside) = self.aside {
+            let content = content.move_to(Point::new(aside * (1.0 - self.progress), 0.0));
+            return layout::Node::with_children(size, vec![content]);
+        }
         let height = (size.height * self.progress).round();
         layout::Node::with_children(Size::new(size.width, height), vec![content])
     }
@@ -276,8 +289,11 @@ impl<M> Widget<M, Theme, Renderer> for Slide<'_, M> {
         renderer.with_layer(visible, draw);
         // A veil in the colour of the surface makes the content fade in
         renderer.with_layer(visible, |renderer| {
+            // What comes from beside is in the hub, whose corners are round
+            let radius = if self.aside.is_some() { 24.0 } else { 0.0 };
             let veil = Quad {
                 bounds: visible,
+                border: iced::border::rounded(radius),
                 ..Quad::default()
             };
             renderer.fill_quad(veil, self.surface.scale_alpha(1.0 - self.progress));

@@ -167,7 +167,7 @@ pub fn page_width(room: f32, is_list: bool) -> f32 {
 }
 
 impl Colors {
-    pub(crate) fn strong(self) -> Font {
+    pub fn strong(self) -> Font {
         Font {
             weight: font::Weight::Semibold,
             ..self.font
@@ -956,7 +956,7 @@ impl Colors {
             .into()
     }
 
-    fn input<'a, M: Clone + 'a>(
+    pub fn input<'a, M: Clone + 'a>(
         self,
         hint: &'a str,
         words: &'a str,

@@ -17,9 +17,9 @@ use jiff::ToSpan as _;
 
 use super::{Bar, Message};
 
+pub const DAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 /// Between a menu and the edge of its island
 const PAD: f32 = 6.0;
-const DAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
 impl Bar {
     /// The menu of an applet and how wide it is. None if it has none.
@@ -31,7 +31,8 @@ impl Bar {
         };
         match applet {
             Applet::QuickMenu => Some((self.quick.view(kit).map(Message::Quick), WIDTH)),
-            Applet::Centre => Some((self.calendar(kit.on_centre()), 300.0)),
+            // It has more than a menu, see `hub`
+            Applet::Centre => None,
             Applet::DateTime => Some((self.calendar(kit), 300.0)),
             Applet::Network => of_quick(List::Wifi),
             Applet::Bluetooth => of_quick(List::Bluetooth),

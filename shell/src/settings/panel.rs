@@ -511,9 +511,6 @@ impl State {
                 Message::Set(Change::WindowLines).into(),
             ));
         }
-        if applet == Applet::Centre {
-            rows.push(kit.under_note("Centre isn’t here yet. Until then, this is date and time."));
-        }
         if applet.has_text() {
             let on = self.panel.shows_text(applet);
             rows.push(kit.toggle("Show text", None, on, Message::Text(applet).into()));

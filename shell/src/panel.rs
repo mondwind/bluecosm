@@ -5,7 +5,7 @@ use std::{fs, io, path::PathBuf, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{config, dock, kit::Icon};
+use crate::{config, dock, hub, kit::Icon};
 
 /// Something in the panel
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -68,7 +68,7 @@ impl Applet {
     pub fn label(self) -> &'static str {
         match self {
             Self::Workspaces => "Workspaces",
-            Self::Centre => "Centre",
+            Self::Centre => "Hub",
             Self::QuickMenu => "Quick menu",
             Self::Applications => "Applications",
             Self::Launcher => "Launcher",
@@ -169,9 +169,9 @@ impl Place {
     pub fn label(self) -> &'static str {
         match self {
             Self::FarLeft => "Far left",
-            Self::LeftOfCentre => "Left of Centre",
+            Self::LeftOfCentre => "Left of the hub",
             Self::Middle => "Middle",
-            Self::RightOfCentre => "Right of Centre",
+            Self::RightOfCentre => "Right of the hub",
             Self::FarRight => "Far right",
             Self::WithMenu => "When a menu opens",
         }
@@ -282,6 +282,7 @@ pub struct Panel {
     pub shows_volume: bool,
     /// Whether the applets show their keys while Super is held
     pub shows_keys: bool,
+    pub hub: hub::Setup,
 }
 
 impl Default for Panel {
@@ -312,6 +313,7 @@ impl Default for Panel {
             gap: 8,
             shows_volume: true,
             shows_keys: true,
+            hub: hub::Setup::default(),
         }
     }
 }
@@ -345,6 +347,7 @@ impl Panel {
 
     /// Makes sure that nothing is there twice, and that what is fixed has its place.
     fn tidy(&mut self) {
+        self.hub.tidy();
         let mut seen = Vec::new();
         for place in Place::ALL {
             self.at_mut(place).retain(|applet| {
@@ -398,7 +401,7 @@ impl Panel {
     }
 
     /// Puts it in front of what is at `index` in a place now, wherever it was before. Workspaces stay
-    /// first, and nothing but Centre goes in the middle.
+    /// first, and nothing but the hub goes in the middle.
     pub fn put(&mut self, applet: Applet, place: Place, index: usize) {
         if applet.is_fixed() || place == Place::Middle {
             return;

@@ -1,0 +1,537 @@
+//! The hub in the middle of the panel: which tabs it has, and the row that they are in, on both sides
+//! of the clock.
+//!
+//! Pointing at a tab opens it, except while the pointer is on its way down to what is below. The row
+//! finds that out by itself, so moving the pointer sends no messages.
+
+use std::time::{Duration, Instant};
+
+use iced::{
+    Color, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme,
+    advanced::{
+        Clipboard, Layout, Renderer as _, Shell, Widget, layout, mouse,
+        renderer::{Quad, Style},
+        svg::{self, Renderer as _, Svg},
+        widget::{Tree, tree},
+    },
+    border, touch, window,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    islands,
+    kit::{Colors, Icon},
+    motion::{Motion, mix},
+    switch::between,
+};
+
+/// Its height is the same for every tab, and so is its width unless one side has many.
+pub const HEIGHT: f32 = 244.0;
+const WIDTH: f32 = 640.0;
+/// From the middle to the first tab, between two tabs, and beside the last one
+const CLOCK: f32 = 128.0;
+const TAB: f32 = 40.0;
+const REST: f32 = 16.0;
+/// Behind the symbol of the tab that is open
+const PILL: Size = Size::new(36.0, 28.0);
+const ICON: f32 = 16.0;
+/// How long the pill takes to another tab, in milliseconds
+const SLIDE: u64 = 420;
+/// How long the pointer is on a tab before that opens, and how long if it is on its way down
+const SOON: Duration = Duration::from_millis(90);
+const LATER: Duration = Duration::from_millis(350);
+/// How far the pointer moves before its direction counts
+const STEP: f32 = 6.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tab {
+    Music,
+    Weather,
+    Timer,
+    Todo,
+    Shelf,
+    Calendar,
+}
+
+impl Tab {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Music => "Music",
+            Self::Weather => "Weather",
+            Self::Timer => "Timer",
+            Self::Todo => "To-do",
+            Self::Shelf => "Shelf",
+            Self::Calendar => "Calendar",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Self::Music => Icon::Music,
+            Self::Weather => Icon::Brightness,
+            Self::Timer => Icon::Timer,
+            Self::Todo => Icon::Tasks,
+            Self::Shelf => Icon::Layers,
+            Self::Calendar => Icon::Calendar,
+        }
+    }
+
+    /// The others can be set up, but don't exist yet.
+    fn is_there(self) -> bool {
+        !matches!(self, Self::Weather | Self::Shelf)
+    }
+}
+
+/// The tab that the hub opens with
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum First {
+    /// A timer that runs, or music that plays
+    #[default]
+    GoingOn,
+    LastUsed,
+    Always(Tab),
+}
+
+/// How the hub is set up
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Setup {
+    /// The tabs on both sides of the clock
+    pub left: Vec<Tab>,
+    pub right: Vec<Tab>,
+    pub opens_by_pointing: bool,
+    pub turns_by_pointing: bool,
+    pub first: First,
+    /// What shows while it is closed
+    pub date: bool,
+    pub time: bool,
+    pub song: bool,
+    pub timer: bool,
+}
+
+impl Default for Setup {
+    fn default() -> Self {
+        Self {
+            left: vec![Tab::Music, Tab::Weather, Tab::Timer],
+            right: vec![Tab::Todo, Tab::Shelf, Tab::Calendar],
+            opens_by_pointing: true,
+            turns_by_pointing: true,
+            first: First::default(),
+            date: true,
+            time: true,
+            song: true,
+            timer: true,
+        }
+    }
+}
+
+impl Setup {
+    /// Makes sure that no tab is there twice.
+    pub fn tidy(&mut self) {
+        let mut seen = Vec::new();
+        for side in [&mut self.left, &mut self.right] {
+            side.retain(|tab| {
+                let is_new = !seen.contains(tab);
+                seen.push(*tab);
+                is_new
+            });
+        }
+    }
+
+    fn left(&self) -> impl DoubleEndedIterator<Item = Tab> {
+        self.left.iter().copied().filter(|tab| tab.is_there())
+    }
+
+    fn right(&self) -> impl DoubleEndedIterator<Item = Tab> {
+        self.right.iter().copied().filter(|tab| tab.is_there())
+    }
+
+    /// All tabs in the order that they stand in
+    pub fn tabs(&self) -> Vec<Tab> {
+        self.left().chain(self.right()).collect()
+    }
+
+    pub fn has(&self, tab: Tab) -> bool {
+        self.tabs().contains(&tab)
+    }
+
+    pub fn width(&self) -> f32 {
+        // On the right, there are also the settings
+        let most = self.left().count().max(self.right().count() + 1);
+        WIDTH.max(2.0 * (CLOCK + REST + TAB * most as f32))
+    }
+
+    /// Where a tab starts, from the middle
+    fn place(&self, tab: Tab) -> f32 {
+        let from_middle = |index: usize| TAB * index as f32;
+        if let Some(index) = self.left().rev().position(|it| it == tab) {
+            return -CLOCK - from_middle(index + 1);
+        }
+        let index = self.right().position(|it| it == tab);
+        CLOCK + from_middle(index.unwrap_or_default())
+    }
+
+    /// Whether this tab is to the right of the other one
+    pub fn is_after(&self, tab: Tab, other: Tab) -> bool {
+        self.place(tab) > self.place(other)
+    }
+
+    /// The tab beside this one
+    pub fn beside(&self, tab: Tab, to_right: bool) -> Tab {
+        let tabs = self.tabs();
+        let at = tabs.iter().position(|it| *it == tab).unwrap_or_default();
+        let next = if to_right {
+            at + 1
+        } else {
+            at.saturating_sub(1)
+        };
+        tabs.get(next).copied().unwrap_or(tab)
+    }
+}
+
+/// What the pointer is on
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spot {
+    Tab(Tab),
+    Settings,
+}
+
+impl Spot {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Tab(tab) => tab.name(),
+            Self::Settings => "Settings",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Self::Tab(tab) => tab.icon(),
+            Self::Settings => Icon::Settings,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Action {
+    Point(Option<Spot>),
+    Open(Spot),
+}
+
+/// The row of tabs, as wide as the hub
+pub struct Tabs<'a, M> {
+    pub kit: Colors,
+    pub setup: &'a Setup,
+    pub tab: Tab,
+    /// How far the hub is open
+    pub open: f32,
+    pub on: fn(Action) -> M,
+}
+
+struct State {
+    pill: Motion,
+    now: Instant,
+    pointed: Option<Spot>,
+    pressed: Option<Spot>,
+    /// When the tab under the pointer opens
+    opens: Option<Instant>,
+    /// Where the pointer was a few steps ago
+    trail: Option<Point>,
+}
+
+/// Whether a pointer that went from one place to the other is on its way out of the row, to something
+/// below it. `reach` is how far down the row ends.
+fn goes_down(from: Point, to: Point, reach: f32, width: f32) -> bool {
+    let (across, down) = (to.x - from.x, to.y - from.y);
+    // Nobody moves quite straight to the side
+    if down <= 0.0 || down < across.abs() * 0.12 {
+        return false;
+    }
+    let lands = to.x + across / down * (reach - to.y).max(0.0);
+    (0.0..=width).contains(&lands)
+}
+
+impl<M> Tabs<'_, M> {
+    fn spots(&self) -> impl Iterator<Item = (Spot, f32)> {
+        let tabs = self.setup.tabs().into_iter();
+        let tabs = tabs.map(|tab| (Spot::Tab(tab), self.setup.place(tab)));
+        let settings = self.setup.width() / 2.0 - TAB - REST + 4.0;
+        tabs.chain([(Spot::Settings, settings)])
+    }
+
+    /// Where everything goes. The tabs come out of the clock while the hub opens.
+    fn area(&self, bounds: Rectangle, x: f32) -> Rectangle {
+        Rectangle {
+            x: bounds.center_x() + x * mix(0.55, 1.0, self.open),
+            width: TAB,
+            ..bounds
+        }
+    }
+
+    fn spot_at(&self, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Spot> {
+        let mut spots = self.spots();
+        let found = spots.find(|(_, x)| cursor.is_over(self.area(bounds, *x)));
+        found.map(|(spot, _)| spot)
+    }
+}
+
+impl<M: Clone> Widget<M, Theme, Renderer> for Tabs<'_, M> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<State>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(State {
+            pill: Motion::new(self.setup.place(self.tab), SLIDE),
+            now: Instant::now(),
+            pointed: None,
+            pressed: None,
+            opens: None,
+            trail: None,
+        })
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fixed(islands::HEIGHT))
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::atomic(limits, Length::Fill, islands::HEIGHT)
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _: &Renderer,
+        _: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        _: &Rectangle,
+    ) {
+        let state = tree.state.downcast_mut::<State>();
+        let bounds = layout.bounds();
+        let spot = self.spot_at(bounds, cursor);
+        match event {
+            Event::Window(window::Event::RedrawRequested(now)) => {
+                state.now = *now;
+                state.pill.go(self.setup.place(self.tab), *now);
+                if state.pill.is_moving(*now) {
+                    shell.request_redraw();
+                }
+                // The tabs came to the pointer while the hub opened
+                if self.open >= 1.0 && spot.is_some() && state.pointed != spot {
+                    self.point(state, spot, *now + SOON, shell);
+                }
+                if let Some(opens) = state.opens {
+                    if opens > *now {
+                        shell.request_redraw_at(opens);
+                    } else {
+                        state.opens = None;
+                        if let Some(Spot::Tab(tab)) = state.pointed.filter(|_| spot.is_some()) {
+                            shell.publish((self.on)(Action::Open(Spot::Tab(tab))));
+                        }
+                    }
+                }
+                return;
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            | Event::Touch(touch::Event::FingerPressed { .. })
+                if spot.is_some() =>
+            {
+                state.pressed = spot;
+                shell.capture_event();
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | Event::Touch(touch::Event::FingerLifted { .. }) => {
+                let pressed = state.pressed.take();
+                if let Some(spot) = pressed.filter(|pressed| spot == Some(*pressed)) {
+                    state.opens = None;
+                    shell.publish((self.on)(Action::Open(spot)));
+                    shell.capture_event();
+                }
+            }
+            _ => {}
+        }
+        if matches!(event, Event::Touch(_)) {
+            return;
+        }
+        let now = Instant::now();
+        let at = cursor.position();
+        let is_down = state.trail.zip(at).is_some_and(|(from, to)| {
+            let (from, to) = (
+                from - (bounds.position() - Point::ORIGIN),
+                to - (bounds.position() - Point::ORIGIN),
+            );
+            goes_down(from, to, bounds.height, bounds.width)
+        });
+        if state.pointed != spot {
+            let opens = now + if is_down { LATER } else { SOON };
+            self.point(state, spot, opens, shell);
+        } else if state.opens.is_some() && is_down {
+            // It waits for as long as the pointer goes on
+            state.opens = Some(now + LATER);
+            shell.request_redraw();
+        }
+        if at.is_none()
+            || state
+                .trail
+                .zip(at)
+                .is_none_or(|(from, to)| from.distance(to) > STEP)
+        {
+            state.trail = at;
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        _: &Theme,
+        _: &Style,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        let Some(visible) = bounds.intersection(viewport) else {
+            return;
+        };
+        let state = tree.state.downcast_ref::<State>();
+        let kit = self.kit;
+        // At first the island is only as wide as the clock, and what it shows is still in their way
+        let shows = ((self.open - 0.45) / 0.55).clamp(0.0, 1.0);
+        let pill = state.pill.at(state.now);
+        let area = self.area(bounds, pill);
+        let quad = Quad {
+            bounds: Rectangle {
+                x: area.center_x() - PILL.width / 2.0,
+                y: area.center_y() - PILL.height / 2.0,
+                width: PILL.width,
+                height: PILL.height,
+            },
+            border: border::rounded(PILL.height / 2.0),
+            snap: false,
+            ..Quad::default()
+        };
+        renderer.fill_quad(quad, kit.tint_color().scale_alpha(shows));
+        for (spot, x) in self.spots() {
+            let area = self.area(bounds, x);
+            let is_pointed = state.pointed == Some(spot);
+            let ink = if is_pointed {
+                kit.text()
+            } else {
+                kit.quiet_color()
+            };
+            // It takes the accent colour as the pill arrives
+            let near = (1.0 - (x - pill).abs() / TAB).clamp(0.0, 1.0);
+            let near = if spot == Spot::Settings { 0.0 } else { near };
+            self.draw_icon(
+                renderer,
+                spot.icon(),
+                between(ink, kit.accent_color(), near).scale_alpha(shows),
+                area,
+                visible,
+            );
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        _: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _: &Rectangle,
+        _: &Renderer,
+    ) -> mouse::Interaction {
+        match self.spot_at(layout.bounds(), cursor) {
+            Some(_) => mouse::Interaction::Pointer,
+            None => mouse::Interaction::None,
+        }
+    }
+}
+
+impl<M> Tabs<'_, M> {
+    /// Takes note of what the pointer is on now. A tab opens after a moment.
+    fn point(
+        &self,
+        state: &mut State,
+        spot: Option<Spot>,
+        opens: Instant,
+        shell: &mut Shell<'_, M>,
+    ) {
+        state.pointed = spot;
+        let turns = self.setup.turns_by_pointing;
+        let is_other = |spot| spot != Spot::Settings && spot != Spot::Tab(self.tab);
+        state.opens = spot.filter(|spot| turns && is_other(*spot)).map(|_| opens);
+        shell.publish((self.on)(Action::Point(spot)));
+        shell.request_redraw();
+    }
+
+    fn draw_icon(
+        &self,
+        renderer: &mut Renderer,
+        icon: Icon,
+        color: Color,
+        area: Rectangle,
+        visible: Rectangle,
+    ) {
+        let place = Rectangle {
+            x: area.center_x() - ICON / 2.0,
+            y: area.center_y() - ICON / 2.0,
+            width: ICON,
+            height: ICON,
+        };
+        let icon = Svg::new(svg::Handle::from_memory(icon.bytes())).color(color);
+        renderer.draw_svg(icon, place, visible);
+    }
+}
+
+impl<'a, M: Clone + 'a> From<Tabs<'a, M>> for Element<'a, M> {
+    fn from(tabs: Tabs<'a, M>) -> Self {
+        Element::new(tabs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_grows_only_for_many_tabs() {
+        let mut setup = Setup::default();
+        assert_eq!(setup.width(), WIDTH);
+        setup.left = vec![Tab::Music, Tab::Timer, Tab::Todo, Tab::Calendar];
+        setup.right = vec![Tab::Music];
+        setup.tidy();
+        assert!(setup.right.is_empty(), "it is on the left already");
+        assert!(setup.width() >= WIDTH);
+        assert_eq!(setup.beside(Tab::Music, false), Tab::Music);
+        assert_eq!(setup.beside(Tab::Music, true), Tab::Timer);
+    }
+
+    #[test]
+    fn tabs_stand_beside_the_clock() {
+        let setup = Setup {
+            left: vec![Tab::Music, Tab::Timer],
+            right: vec![Tab::Todo, Tab::Calendar],
+            ..Setup::default()
+        };
+        assert_eq!(setup.place(Tab::Timer), -CLOCK - TAB);
+        assert_eq!(setup.place(Tab::Music), -CLOCK - 2.0 * TAB);
+        assert_eq!(setup.place(Tab::Todo), CLOCK);
+        assert!(setup.is_after(Tab::Todo, Tab::Timer));
+    }
+
+    #[test]
+    fn a_pointer_on_its_way_down_is_left_alone() {
+        let goes_down = |to| goes_down(Point::new(520.0, 17.0), to, 34.0, 640.0);
+        // From Calendar on the right to the month on the left
+        assert!(goes_down(Point::new(513.0, 18.5)));
+        assert!(goes_down(Point::new(520.0, 24.0)));
+        assert!(!goes_down(Point::new(513.0, 17.0)), "to the side");
+        assert!(!goes_down(Point::new(513.0, 17.4)), "almost to the side");
+        assert!(!goes_down(Point::new(513.0, 12.0)), "up");
+    }
+}
