@@ -11,7 +11,7 @@ use iced::{
         widget::{Operation, Tree, tree},
     },
     border::Radius,
-    window,
+    touch, window,
 };
 use iced_exwlshell::{
     BlurRegions, InputRegionActions, IntoRegionAction as _, reexport::BlurRegion,
@@ -62,6 +62,8 @@ pub struct Island<'a, M> {
     pub extras: Vec<Item<'a, M>>,
     /// The menu, which one it is, and how wide it wants to be
     pub menu: Option<(Element<'a, M>, MenuId, f32)>,
+    /// Whether the menu reaches behind the row, so that it can have something beside it
+    pub is_behind: bool,
     /// How far it is open
     pub open: f32,
     pub paint: Paint,
@@ -76,6 +78,15 @@ pub struct Paint {
     pub cover: f32,
     /// The corners while it is open
     pub radius: f32,
+}
+
+/// What the pointer does with the island in the middle
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Middle {
+    Enter,
+    Leave,
+    /// Something in its menu is pressed, and not in its row
+    Press,
 }
 
 /// How the islands sit on the screen
@@ -108,9 +119,12 @@ pub struct Islands<'a, M> {
     outside: Option<M>,
     right: Option<M>,
     drop: Option<OnDrop<'a, M>>,
+    middle: Option<Box<dyn Fn(Middle) -> M + 'a>>,
 }
 
 struct State {
+    /// Whether the pointer is on the island in the middle
+    is_in_middle: bool,
     /// The menu that each island had, and how high and wide it was before
     menus: Vec<Refit>,
     now: Instant,
@@ -143,7 +157,14 @@ impl<'a, M> Islands<'a, M> {
             outside: None,
             right: None,
             drop: None,
+            middle: None,
         }
+    }
+
+    /// Says what the pointer does with the island in the middle.
+    pub fn on_middle(mut self, message: impl Fn(Middle) -> M + 'a) -> Self {
+        self.middle = Some(Box::new(message));
+        self
     }
 
     /// What a click beside the islands does
@@ -279,6 +300,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
         };
         tree::State::new(State {
             menus: self.islands.iter().map(|_| refit()).collect(),
+            is_in_middle: false,
             now: Instant::now(),
             drag: None,
         })
@@ -341,11 +363,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
             };
             if let Some(((content, id, width), tree)) = island.menu.as_mut().zip(menu_tree) {
                 let width = width.max(row_width + extra_width);
-                let room = screen.height - setting.gap - HEIGHT - GAP;
+                let head = if island.is_behind { HEIGHT } else { 0.0 };
+                let room = screen.height - setting.gap - HEIGHT - GAP + head;
                 let limits =
                     layout::Limits::new(Size::new(width, 0.0), Size::new(width, room.max(0.0)));
                 let node = content.as_widget_mut().layout(tree, renderer, &limits);
-                full = Size::new(width, node.size().height);
+                full = Size::new(width, node.size().height - head);
                 menu = Some(node);
                 if refit.menu != Some(*id) {
                     // Another menu in the same island: go on from the size of the one before
@@ -448,6 +471,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
                     _ => 0.0,
                 };
                 let y = match setting.edge {
+                    _ if island.is_behind => 0.0,
                     Edge::Top => HEIGHT,
                     // It comes up from behind the row
                     Edge::Bottom => size.height - HEIGHT - node.size().height,
@@ -503,6 +527,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
                     ..bounds
                 });
             }
+            // One that is open without taking the whole screen takes all of its own area
+            let open = self.islands.iter().zip(layout.children());
+            let open = open.filter(|(island, _)| island.open > 0.0);
+            hit.extend(open.map(|(_, layout)| layout.bounds()));
             hit.extend(layout.children().map(|island| {
                 let area = island.bounds();
                 let edge_gap = if area.x <= setting.gap { area.x } else { 0.0 };
@@ -582,6 +610,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
                     .nth(*index)
                     .is_some_and(|it| cursor.is_over(it.bounds()))
         });
+
+        self.tell_middle(state, event, over, cursor, layout, shell);
 
         let mut trees = tree.children.iter_mut();
         for (index, (island, layout)) in self.islands.iter_mut().zip(layout.children()).enumerate()
@@ -782,6 +812,46 @@ impl<M: Clone> Islands<'_, M> {
         mouse::Cursor::Available(Point::new(x, y))
     }
 
+    fn tell_middle(
+        &self,
+        state: &mut State,
+        event: &Event,
+        over: Option<usize>,
+        cursor: mouse::Cursor,
+        layout: Layout<'_>,
+        shell: &mut Shell<'_, M>,
+    ) {
+        let Some(tell) = &self.middle else {
+            return;
+        };
+        let found =
+            over.and_then(|index| Some((&self.islands[index], layout.children().nth(index)?)));
+        let found = found.filter(|(island, _)| island.place == Place::Middle);
+        // Only when the pointer moves: at the bottom edge, everything has another place in the surface
+        // for a moment after that has grown
+        if matches!(event, Event::Mouse(_)) && state.is_in_middle != found.is_some() {
+            state.is_in_middle = found.is_some();
+            shell.publish(tell(if state.is_in_middle {
+                Middle::Enter
+            } else {
+                Middle::Leave
+            }));
+        }
+        if let Some((island, layout)) = found
+            && matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                    | Event::Touch(touch::Event::FingerPressed { .. })
+            )
+            && island.open > 0.0
+        {
+            let mut row = layout.children().take(island.items.len());
+            if !row.any(|item| cursor.is_over(item.bounds())) {
+                shell.publish(tell(Middle::Press));
+            }
+        }
+    }
+
     /// Follows something that is dragged. True if nothing else is to hear of the event.
     fn drag(
         &self,
@@ -931,10 +1001,33 @@ impl<M: Clone> Islands<'_, M> {
             Edge::Top => area.y,
             Edge::Bottom => area.y + area.height - HEIGHT,
         };
+        if island.is_behind {
+            self.draw_menu(
+                trees,
+                renderer,
+                (theme, style),
+                (island, layout),
+                cursor,
+                state,
+            );
+            // On top of the menu, which would otherwise be drawn after it
+            let row = Rectangle {
+                y: row_y,
+                height: HEIGHT,
+                ..area
+            };
+            renderer.with_layer(row, |renderer| {
+                let items = island.items.iter().zip(trees).zip(layout.children());
+                for ((item, tree), layout) in items {
+                    let content = item.content.as_widget();
+                    content.draw(tree, renderer, theme, style, layout, cursor, &row);
+                }
+            });
+            return;
+        }
         let dragged = state.drag.as_ref().filter(|drag| drag.moves);
         let items = island.items.iter().chain(&island.extras);
         let count = island.items.len();
-        let rest = count + island.extras.len();
         let mut row_area: Option<Rectangle> = None;
         for (index, ((item, tree), layout)) in items.zip(trees).zip(layout.children()).enumerate() {
             let bounds = layout.bounds();
@@ -961,11 +1054,34 @@ impl<M: Clone> Islands<'_, M> {
         if let Some(extras) = row_area.filter(|_| island.open < 1.0) {
             renderer.with_layer(extras, |renderer| fill(renderer, extras, veil));
         }
+        self.draw_menu(
+            trees,
+            renderer,
+            (theme, style),
+            (island, layout),
+            cursor,
+            state,
+        );
+    }
+
+    fn draw_menu(
+        &self,
+        trees: &[Tree],
+        renderer: &mut Renderer,
+        (theme, style): (&Theme, &Style),
+        (island, layout): (&Island<'_, M>, Layout<'_>),
+        cursor: mouse::Cursor,
+        state: &State,
+    ) {
+        let area = layout.bounds();
+        let surface = island.paint.surface;
+        let rest = island.items.len() + island.extras.len();
         let Some(((menu, ..), menu_layout)) = island.menu.as_ref().zip(layout.children().nth(rest))
         else {
             return;
         };
         let below = match self.setting.edge {
+            _ if island.is_behind => area,
             Edge::Top => Rectangle {
                 y: area.y + HEIGHT,
                 height: area.height - HEIGHT - 1.0,
@@ -997,8 +1113,19 @@ impl<M: Clone> Islands<'_, M> {
                 width: below.width - 2.0,
                 ..below
             };
+            let radius = if island.is_behind {
+                let radius = mix(HEIGHT / 2.0, island.paint.radius, island.open);
+                self.corners(island.place, radius)
+            } else {
+                Radius::default()
+            };
             renderer.with_layer(inner, |renderer| {
-                fill(renderer, inner, surface.scale_alpha(1.0 - shown));
+                let quad = Quad {
+                    bounds: inner,
+                    border: iced::border::rounded(radius),
+                    ..Quad::default()
+                };
+                renderer.fill_quad(quad, surface.scale_alpha(1.0 - shown));
             });
         }
     }

@@ -10,9 +10,12 @@ use iced::{
 use crate::{
     apps::Picture,
     clips::Clip,
+    drawing::Drawing,
     islands::Paint,
     kit::{CHECK, Colors, Icon},
+    motion::mix,
     panel::Edge,
+    switch::between,
     window_lines::{Line, WindowLines},
 };
 
@@ -56,20 +59,17 @@ pub enum Sign<'a> {
 }
 
 impl Colors {
-    /// The colours of Centre, which is dark in every look
-    pub fn on_centre(self) -> Self {
+    /// The colours of the hub, which is black in every look. These are those of the dark one.
+    pub fn on_hub(self) -> Self {
+        let surface = color!(0x0c0c0e);
         Self {
-            surface: color!(0x0c0c0e),
-            line: color!(0x26262a),
-            hover: color!(0x222226),
-            tint: color!(0x2c2c31),
+            surface,
+            line: color!(0x29292b),
+            hover: color!(0x1f1f21),
+            tint: between(surface, self.accent, 0.19),
             off: color!(0x2c2c31),
-            text: Color::WHITE,
-            quiet: color!(0xa5a5ab),
-            dots: color!(0x8b887f),
-            accent: Color::WHITE,
             track: color!(0x3c3c42),
-            shadow: color!(0x000000, 0.4),
+            shadow: color!(0x000000, 0.42),
             ..self
         }
     }
@@ -430,7 +430,7 @@ impl Colors {
     }
 
     /// A volume that shows for a moment, next to its symbol
-    pub fn amount_in_centre<'a, M: 'a>(self, icon: Icon, percent: u32) -> Element<'a, M> {
+    pub fn amount_in_hub<'a, M: 'a>(self, icon: Icon, percent: u32) -> Element<'a, M> {
         let line = self.under_amount(percent.min(100) as f32 / 100.0);
         row![
             self.sized(icon, self.text, SYMBOL),
@@ -439,6 +439,92 @@ impl Colors {
         .spacing(8)
         .align_y(Alignment::Center)
         .into()
+    }
+
+    /// The button of the hub, which has no background of its own
+    pub fn hub_clock<'a, M: Clone + 'a>(
+        self,
+        content: impl Into<Element<'a, M>>,
+        message: M,
+    ) -> Element<'a, M> {
+        button(container(content).center_y(Length::Fill))
+            .on_press(message)
+            .padding([0, 12])
+            .height(HEIGHT)
+            .style(|_: &Theme, _| button::Style::default())
+            .into()
+    }
+
+    /// Content that gives up its room and fades as less of it shows, from 1 to 0
+    fn leaving<'a, M: 'a>(
+        content: impl Into<Element<'a, M>>,
+        width: f32,
+        shows: f32,
+    ) -> Element<'a, M> {
+        container(content).width(width * shows).clip(true).into()
+    }
+
+    /// The song that plays, in the closed hub
+    pub fn hub_song<'a, M: 'a>(self, title: &str, shows: f32) -> Element<'a, M> {
+        const BARS: [f32; 3] = [6.0, 11.0, 8.0];
+        const GAP: f32 = 12.0;
+        let title = self.fit(title, WORDS, 140.0);
+        let width = 10.0 + 8.0 + self.width(&title, WORDS) + 2.0 + GAP;
+        let bars = BARS.into_iter().enumerate().fold(
+            Drawing::new(10.0, 12.0),
+            |drawing, (index, height)| {
+                let place = [index as f32 * 4.0, 12.0 - height, 2.0, height];
+                drawing.shape(place, 1.0, self.accent.scale_alpha(shows))
+            },
+        );
+        let ink = self.text.scale_alpha(shows);
+        let content = row![Element::from(bars), self.words(title, WORDS, ink)]
+            .spacing(8)
+            .align_y(Alignment::Center);
+        Self::leaving(content, width, shows)
+    }
+
+    /// The date in the hub, or the name of what the pointer is on. `open` is how far the hub is open.
+    pub fn hub_date<'a, M: 'a>(
+        self,
+        date: String,
+        name: Option<&'static str>,
+        (is_shown, open): (bool, f32),
+    ) -> Element<'a, M> {
+        /// Room for every name, so that the time stays where it is
+        const NAMES: f32 = 62.0;
+        const GAP: f32 = 9.0;
+        let own = self.width(&date, WORDS) + 2.0;
+        let closed = if is_shown { own + GAP } else { 0.0 };
+        let width = mix(closed, own.max(NAMES) + GAP, open);
+        let alpha = if is_shown { 1.0 } else { open };
+        let words = match name {
+            Some(name) => self.words(name, WORDS, self.accent),
+            None => self.words(date, WORDS, self.quiet.scale_alpha(alpha)),
+        };
+        container(words)
+            .align_right(width)
+            .padding(iced::padding::right(GAP.min(width)))
+            .clip(true)
+            .into()
+    }
+
+    pub fn hub_time<'a, M: 'a>(self, time: String) -> Element<'a, M> {
+        text(time)
+            .size(BODY)
+            .font(self.strong())
+            .color(self.text)
+            .wrapping(text::Wrapping::None)
+            .into()
+    }
+
+    /// What is left of a timer, in the closed hub
+    pub fn hub_left<'a, M: 'a>(self, left: &str, shows: f32) -> Element<'a, M> {
+        const GAP: f32 = 12.0;
+        let width = GAP + self.width(left, WORDS) + 2.0;
+        let words = self.words(left.to_owned(), WORDS, self.accent.scale_alpha(shows));
+        let words = container(words).padding(iced::padding::left(GAP * shows));
+        Self::leaving(words, width, shows)
     }
 
     /// A notification: its title, where and when it is from, and its words

@@ -484,7 +484,7 @@ impl Colors {
     }
 
     /// Words on the accent colour, which can be light or dark
-    pub(crate) fn on_accent(self) -> Color {
+    pub fn on_accent(self) -> Color {
         // From here on black is easier to read than white
         if self.accent.relative_luminance() > 0.18 {
             between(Color::BLACK, self.accent, 0.15)

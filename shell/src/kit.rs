@@ -178,6 +178,7 @@ icons! {
     Car = "car",
     Check = "check",
     ChevronDown = "chevron-down",
+    ChevronLeft = "chevron-left",
     ChevronRight = "chevron-right",
     Clipboard = "clipboard",
     Clock = "clock",
@@ -214,18 +215,22 @@ icons! {
     Microphone = "mic",
     MicrophoneOff = "mic-off",
     Mouse = "mouse",
+    Music = "music",
     Muted = "volume-x",
     Next = "skip-forward",
     Palette = "palette",
     Panel = "panel-top",
+    Pause = "pause",
     Pencil = "pencil",
     Phone = "smartphone",
     Picture = "image",
+    Play = "play",
     Plug = "plug",
     Plus = "plus",
     Pointer = "mouse-pointer-2",
     Power = "power",
     PowerMode = "gauge",
+    Previous = "skip-back",
     Printer = "printer",
     Restart = "rotate-ccw",
     Scale = "scale",
@@ -237,7 +242,9 @@ icons! {
     Sliders = "sliders-horizontal",
     Speaker = "speaker",
     Tablet = "tablet",
+    Tasks = "square-check",
     Tiled = "columns-2",
+    Timer = "timer",
     Touchpad = "touchpad",
     Tray = "inbox",
     Unplugged = "unplug",
@@ -323,6 +330,22 @@ impl Colors {
         self.shadow
     }
 
+    pub fn line_color(self) -> Color {
+        self.line
+    }
+
+    pub fn tint_color(self) -> Color {
+        self.tint
+    }
+
+    pub fn font(self) -> Font {
+        self.font
+    }
+
+    pub fn hover_color(self) -> Color {
+        self.hover
+    }
+
     pub fn accent_color(self) -> Color {
         self.accent
     }
@@ -349,7 +372,7 @@ impl Colors {
         self.sized(icon, tint, ICON)
     }
 
-    pub(crate) fn sized<'a, M: 'a>(self, icon: Icon, tint: Color, size: f32) -> Element<'a, M> {
+    pub fn sized<'a, M: 'a>(self, icon: Icon, tint: Color, size: f32) -> Element<'a, M> {
         svg(svg::Handle::from_memory(icon.bytes()))
             .width(size)
             .height(size)
@@ -357,7 +380,7 @@ impl Colors {
             .into()
     }
 
-    pub(crate) fn words<'a, M: 'a>(
+    pub fn words<'a, M: 'a>(
         self,
         words: impl text::IntoFragment<'a>,
         size: f32,
@@ -409,7 +432,7 @@ impl Colors {
             .into()
     }
 
-    pub(crate) fn press<'a, M: Clone + 'a>(
+    pub fn press<'a, M: Clone + 'a>(
         self,
         content: impl Into<Element<'a, M>>,
         message: M,
@@ -809,7 +832,7 @@ pub enum End<'a> {
 
 impl Colors {
     /// How wide the words are on screen
-    pub(crate) fn width(self, words: &str, size: f32) -> f32 {
+    pub fn width(self, words: &str, size: f32) -> f32 {
         type Paragraph = <iced::Renderer as advanced_text::Renderer>::Paragraph;
         Paragraph::with_text(advanced_text::Text {
             content: words,
@@ -826,7 +849,7 @@ impl Colors {
     }
 
     /// The same for words in this font
-    pub(crate) fn fit_in(self, words: &str, size: f32, room: f32, font: Font) -> String {
+    pub fn fit_in(self, words: &str, size: f32, room: f32, font: Font) -> String {
         Self { font, ..self }.fit(words, size, room)
     }
 
