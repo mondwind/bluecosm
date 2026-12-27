@@ -69,7 +69,7 @@ impl Bar {
                     };
                     Some((content, (menu.applet, several), width))
                 }),
-                is_behind: place == Place::Middle,
+                shared: (place == Place::Middle).then(|| self.panel.hub.row_width()),
                 open: if menu.is_some() { open } else { 0.0 },
                 paint,
             }

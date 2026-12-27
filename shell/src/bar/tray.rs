@@ -20,12 +20,14 @@ use iced::{
     window,
 };
 
-use super::Bar;
+use super::{Bar, Opened};
 
 #[derive(Default)]
 pub struct Tray {
     items: Vec<Item>,
     programs: Option<Programs>,
+    /// The icon that the pointer was on last
+    pointed: Option<Address>,
     /// The icon whose menu shows, and what is in that
     open: Option<Address>,
     rows: Vec<Row>,
@@ -61,8 +63,11 @@ pub enum Message {
     Press(window::Id, Place, Address),
     /// Whether the program did something, or the click is for its menu
     Pressed(window::Id, Place, Address, bool),
+    /// The pointer is on an icon now
+    Point(window::Id, Place, Address),
     Ask(window::Id, Place, Address),
-    Menu(window::Id, Place, Address, Vec<Row>),
+    /// The menu to open. If pointing asked for it, also what that waited for.
+    Menu(window::Id, Place, Address, Vec<Row>, Option<u32>),
     /// The same menu, which may have changed
     Rows(Address, Vec<Row>),
     /// The program changed the menu that is open
@@ -103,28 +108,38 @@ impl Bar {
             Message::Pressed(window, place, address, false)
             | Message::Ask(window, place, address) => {
                 if self.shows(Applet::StatusArea) && self.tray.open.as_ref() == Some(&address) {
-                    self.close_tray();
+                    if self.pointing.is_fresh {
+                        self.pointing.hold();
+                    } else {
+                        self.close_tray();
+                    }
                     return Task::none();
                 }
-                let Some((item, programs)) = self.tray.find(&address) else {
-                    return Task::none();
-                };
-                Task::perform(programs.menu(item, true), move |rows| {
-                    Message::Menu(window, place, address.clone(), rows)
-                })
+                return self.ask_program(window, place, address, None);
             }
-            Message::Menu(window, place, address, rows) => {
-                if rows.is_empty() {
+            Message::Point(window, place, address) => {
+                self.tray.pointed = Some(address);
+                return self.point_at(window, place, Applet::StatusArea);
+            }
+            Message::Menu(window, place, address, rows, wait) => {
+                let is_late = wait.is_some_and(|wait| {
+                    !self.pointing.waits_for(wait) || self.pointing.is_held || self.arranges
+                });
+                if rows.is_empty() || is_late {
                     return Task::none();
                 }
                 self.tray.open = Some(address);
                 self.tray.rows = rows;
                 self.tray.more.clear();
                 self.tray.menus += 1;
-                if self.is_open_at(window, place, Applet::StatusArea) {
-                    return Task::none();
+                let applet = Applet::StatusArea;
+                let task = self.show(window, Opened { place, applet });
+                if wait.is_some() {
+                    self.pointing.is_fresh = true;
+                } else {
+                    self.pointing.hold();
                 }
-                return self.open(window, place, Applet::StatusArea);
+                return task;
             }
             Message::Rows(address, rows) => {
                 let is_new = !rows.is_empty() && rows != self.tray.rows;
@@ -158,6 +173,41 @@ impl Bar {
             }
         };
         task.map(super::Message::Tray)
+    }
+
+    /// Opens the menu of a program once that has said what is in it.
+    fn ask_program(
+        &self,
+        window: window::Id,
+        place: Place,
+        address: Address,
+        wait: Option<u32>,
+    ) -> Task<super::Message> {
+        let Some((item, programs)) = self.tray.find(&address) else {
+            return Task::none();
+        };
+        Task::perform(programs.menu(item, true), move |rows| {
+            let menu = Message::Menu(window, place, address.clone(), rows, wait);
+            super::Message::Tray(menu)
+        })
+    }
+
+    /// Opens the menu of the icon that the pointer is on, unless it is open already.
+    pub fn point_at_program(
+        &self,
+        window: window::Id,
+        place: Place,
+        wait: u32,
+    ) -> Task<super::Message> {
+        let is_open = self.pointing.open.is_some_and(|(at, opened)| {
+            at == window
+                && opened.applet == Applet::StatusArea
+                && self.tray.open == self.tray.pointed
+        });
+        match self.tray.pointed.clone().filter(|_| !is_open) {
+            Some(address) => self.ask_program(window, place, address, Some(wait)),
+            None => Task::none(),
+        }
     }
 
     fn close_tray(&mut self) {
@@ -226,8 +276,10 @@ impl Bar {
             let signs = kit.signs(vec![sign(item)], kit.accent_ink(is_open));
             let press = Message::Press(window, place, item.address.clone());
             let ask = Message::Ask(window, place, item.address.clone());
+            let point = Message::Point(window, place, item.address.clone());
             mouse_area(kit.applet(signs, is_open, super::Message::Tray(press)))
                 .on_right_press(super::Message::Tray(ask))
+                .on_enter(super::Message::Tray(point))
                 .into()
         });
         Some(row(icons).spacing(1).into())

@@ -250,6 +250,8 @@ impl PanelSize {
 
 /// The most room between the panel and the edge of the screen
 pub const MOST_GAP: u32 = 16;
+/// The longest that pointing takes to open a menu, in milliseconds
+pub const MOST_DELAY: u32 = 1000;
 
 /// All settings of the panel
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -283,6 +285,9 @@ pub struct Panel {
     /// Whether the applets show their keys while Super is held
     pub shows_keys: bool,
     pub hub: hub::Setup,
+    /// Whether pointing at an applet opens its menu, and after how many milliseconds
+    pub opens_on_hover: bool,
+    pub hover_delay: u32,
 }
 
 impl Default for Panel {
@@ -314,6 +319,8 @@ impl Default for Panel {
             shows_volume: true,
             shows_keys: true,
             hub: hub::Setup::default(),
+            opens_on_hover: true,
+            hover_delay: 150,
         }
     }
 }
@@ -360,6 +367,7 @@ impl Panel {
         self.middle = vec![Applet::Centre];
         self.opacity = self.opacity.min(100);
         self.gap = self.gap.min(MOST_GAP);
+        self.hover_delay = self.hover_delay.min(MOST_DELAY);
     }
 
     pub fn at(&self, place: Place) -> &[Applet] {
@@ -460,6 +468,8 @@ mod tests {
         panel.toggle_text(Applet::Tiling);
         panel.display = Some("DP-1".to_owned());
         panel.menus = Menus::Pieces;
+        panel.opens_on_hover = false;
+        panel.hover_delay = 400;
         let words = ron::ser::to_string_pretty(&panel, ron::ser::PrettyConfig::default());
         assert_eq!(Panel::parse(&words.unwrap()), panel);
     }

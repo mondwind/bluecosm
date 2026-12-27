@@ -6,7 +6,7 @@ use bluecosm_shell::{
     almanac::Month,
     desk::Wish,
     kit::{Colors, End, Icon},
-    panel::{Applet, Edge, Place},
+    panel::{Applet, Edge},
     power::{Battery, Flow, Mode},
     quick_menu::{List, WIDTH},
     quiet,
@@ -92,8 +92,7 @@ impl Bar {
         }
     }
 
-    /// The rows of a menu. In the middle a line sets them apart from the applets. Elsewhere the shape of
-    /// the island does.
+    /// The rows of a menu. The shape of the island sets them apart from the applets.
     pub fn framed<'a>(
         &self,
         kit: Colors,
@@ -103,13 +102,7 @@ impl Bar {
             Edge::Top => 0,
             Edge::Bottom => rows.len(),
         };
-        let mut open = self.screens.iter().filter_map(|screen| screen.menu);
-        let apart = if open.any(|menu| menu.place == Place::Middle) {
-            kit.separator()
-        } else {
-            space().height(PAD).into()
-        };
-        rows.insert(place, apart);
+        rows.insert(place, space().height(PAD).into());
         kit.menu(rows, self.panel.edge)
     }
 

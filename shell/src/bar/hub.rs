@@ -1,7 +1,4 @@
-//! The hub: when it opens and closes, and the tabs that are in it.
-//!
-//! Opened by pointing, it closes once the pointer has left, and other windows keep the keyboard. After a
-//! click in it, or if a key opened it, it stays until Escape or a click somewhere else.
+//! The hub: the tabs that are in it, and what they do. `pointing` is about when it opens and closes.
 
 mod month;
 mod music;
@@ -12,10 +9,10 @@ use std::time::{Duration, Instant};
 
 use bluecosm_shell::{
     hub::{Action, First, HEIGHT, Setup, Spot, Tab, Tabs},
-    islands::{self, Middle},
+    islands,
     kit::{Colors, Icon},
     motion::{Motion, Slide},
-    panel::{Applet, Edge, Place},
+    panel::{Applet, Edge, Menus, Place},
     players::{self, Song, Wish},
     timer::{Stopwatch, Timer},
     todo::Todo,
@@ -29,9 +26,6 @@ use jiff::{Timestamp, civil::Date};
 
 use super::{Bar, Opened};
 
-/// How long the pointer is on the clock before the hub opens, and gone before it closes
-const OPENS: Duration = Duration::from_millis(130);
-const CLOSES: Duration = Duration::from_millis(320);
 /// How long it shows that the time is up if nobody points at it
 const SHOWS: Duration = Duration::from_secs(10);
 /// How long a tab takes to come in, in milliseconds, and from how far beside
@@ -49,14 +43,8 @@ pub struct Hub {
     pub tab: Tab,
     /// The display that it is open on
     pub at: Option<window::Id>,
-    /// Whether it stays when the pointer leaves
-    pub is_held: bool,
-    /// Whether pointing opened it and the clock wasn't clicked since
-    is_fresh: bool,
     /// Whether somebody has seen it since it opened. It also opens by itself when the time is up.
-    is_seen: bool,
-    /// Counts what it waits for, so that only the last one happens
-    waits: u32,
+    pub is_seen: bool,
     /// What the pointer is on
     pub spot: Option<Spot>,
     turn: Motion,
@@ -83,10 +71,6 @@ pub enum Key {
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    Middle(window::Id, Middle),
-    /// The time to open or close has come, if nothing else happened since
-    Open(window::Id, u32),
-    Close(u32),
     Tabs(Action),
     Key(Key),
     /// Opens it, or closes it if it is open
@@ -114,10 +98,7 @@ impl Hub {
         Self {
             tab: Tab::Calendar,
             at: None,
-            is_held: false,
-            is_fresh: false,
             is_seen: false,
-            waits: 0,
             spot: None,
             turn: Motion::new(1.0, TURN),
             from_right: true,
@@ -134,16 +115,6 @@ impl Hub {
 
     pub fn is_moving(&self, now: Instant) -> bool {
         self.at.is_some() && self.turn.is_moving(now)
-    }
-
-    fn wait(
-        &mut self,
-        time: Duration,
-        message: impl FnOnce(u32) -> Message,
-    ) -> Task<super::Message> {
-        self.waits += 1;
-        let message = super::Message::Hub(message(self.waits));
-        Task::perform(tokio::time::sleep(time), move |()| message)
     }
 
     fn first(&self, setup: &Setup) -> Option<Tab> {
@@ -191,9 +162,6 @@ impl Hub {
         if self.at.take().is_none() {
             return;
         }
-        self.waits += 1;
-        self.is_held = false;
-        self.is_fresh = false;
         self.spot = None;
         self.todo.forget();
         if self.is_seen && self.timer.is_done() && self.tab == Tab::Timer {
@@ -204,18 +172,11 @@ impl Hub {
 
 /// What changes nothing that can be seen, or says so itself
 pub fn is_quiet(message: &Message) -> bool {
-    matches!(
-        message,
-        Message::Middle(..)
-            | Message::Open(..)
-            | Message::Close(_)
-            | Message::Key(_)
-            | Message::Song(_)
-    )
+    matches!(message, Message::Key(_) | Message::Song(_))
 }
 
 impl Bar {
-    fn open_hub(&mut self, window: window::Id, tab: Option<Tab>) {
+    pub fn open_hub(&mut self, window: window::Id, tab: Option<Tab>) {
         let setup = &self.panel.hub;
         let Some(tab) = tab
             .filter(|tab| setup.has(*tab))
@@ -223,22 +184,11 @@ impl Bar {
         else {
             return;
         };
-        let now = self.now;
         let opened = Opened {
             place: Place::Middle,
             applet: Applet::Centre,
         };
-        for screen in &mut self.screens {
-            if screen.window != window {
-                screen.open.go(0.0, now);
-                continue;
-            }
-            if screen.menu != Some(opened) {
-                screen.open.jump(0.0);
-            }
-            screen.menu = Some(opened);
-            screen.open.go(1.0, now);
-        }
+        self.unfold(window, opened);
         self.quick.tidy();
         self.hub.tab = tab;
         self.hub.turn.jump(1.0);
@@ -267,56 +217,11 @@ impl Bar {
         Some(screen.or(self.screens.first())?.window)
     }
 
-    /// The first click after pointing opened it keeps it open, since many people point and click in one go.
-    pub fn click_clock(&mut self, window: window::Id) {
-        self.hub.waits += 1;
-        if self.hub.at != Some(window) {
-            self.open_hub(window, None);
-            self.hub.is_held = true;
-        } else if self.hub.is_fresh {
-            self.hub.is_fresh = false;
-            self.hub.is_held = true;
-        } else {
-            self.close();
-        }
-    }
-
     pub fn update_hub(&mut self, message: Message) -> Task<super::Message> {
         let now = self.now;
         let time = Timestamp::now();
         let today = self.time.date();
         match message {
-            Message::Middle(window, Middle::Enter) => {
-                self.hub.waits += 1;
-                self.hub.is_seen = true;
-                let opens = self.panel.hub.opens_by_pointing && !self.arranges;
-                if opens && !self.has_open_menu() {
-                    return self.hub.wait(OPENS, |wait| Message::Open(window, wait));
-                }
-            }
-            Message::Middle(window, Middle::Leave) => {
-                self.hub.waits += 1;
-                if self.hub.at == Some(window) && !self.hub.is_held {
-                    return self.hub.wait(CLOSES, Message::Close);
-                }
-            }
-            Message::Middle(_, Middle::Press) => {
-                if self.hub.at.is_some() {
-                    self.hub.is_held = true;
-                    self.hub.is_fresh = false;
-                }
-            }
-            Message::Open(window, wait) => {
-                if wait == self.hub.waits && !self.has_open_menu() && !self.arranges {
-                    self.open_hub(window, None);
-                    self.hub.is_fresh = true;
-                }
-            }
-            Message::Close(wait) => {
-                if wait == self.hub.waits && !self.hub.is_held {
-                    self.close();
-                }
-            }
             Message::Tabs(Action::Point(spot)) => self.hub.spot = spot,
             Message::Tabs(Action::Open(Spot::Tab(tab))) => self.turn_to(tab),
             Message::Tabs(Action::Open(Spot::Settings)) => {
@@ -328,7 +233,7 @@ impl Bar {
                     self.close();
                 } else if let Some(window) = self.window_in_use().filter(|_| !self.arranges) {
                     self.open_hub(window, None);
-                    self.hub.is_held = true;
+                    self.pointing.hold();
                     self.hub.spot = Some(Spot::Tab(self.hub.tab));
                 }
             }
@@ -450,7 +355,7 @@ impl Bar {
         }
         if self.hub.at.is_some() {
             // Something else may be in use there
-            if !self.hub.is_held {
+            if !self.pointing.is_held {
                 self.turn_to(Tab::Timer);
             }
         } else if !self.has_open_menu()
@@ -459,7 +364,7 @@ impl Bar {
         {
             self.open_hub(window, Some(Tab::Timer));
             self.hub.is_seen = false;
-            return self.hub.wait(SHOWS, Message::Close);
+            return self.pointing.wait(SHOWS, super::pointing::Message::Close);
         }
         Task::none()
     }
@@ -505,7 +410,11 @@ impl Bar {
             Edge::Top => column![Element::from(tabs), Element::from(content)],
             Edge::Bottom => column![Element::from(content), Element::from(tabs)],
         };
-        (all.into(), setup.width())
+        let apart = match self.panel.menus {
+            Menus::Tab => 0.0,
+            Menus::Pieces => islands::APART,
+        };
+        (all.spacing(apart).into(), setup.width())
     }
 }
 

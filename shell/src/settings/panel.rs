@@ -9,7 +9,9 @@ use bluecosm_shell::{
     lanes::{Act, Chip, Lane, Sign},
     motion::{Motion, Shown},
     page::Group,
-    panel::{Appearance, Applet, Edge, MOST_GAP, Menus, Panel, PanelSize, Place, Shape},
+    panel::{
+        Appearance, Applet, Edge, MOST_DELAY, MOST_GAP, Menus, Panel, PanelSize, Place, Shape,
+    },
     reveal::reveal,
     wallpapers::{self, Display},
 };
@@ -23,6 +25,8 @@ const POSITION: &str = "Position on screen";
 const DISPLAY: &str = "Show on display";
 const HIDE: &str = "Automatically hide";
 const MENUS: &str = "Menus";
+const OPENS: &str = "Open menus";
+const DELAY: &str = "Hover delay";
 const APPEARANCE: &str = "Appearance";
 const SIZE: &str = "Size";
 const OPACITY: &str = "Background opacity";
@@ -41,6 +45,8 @@ pub const SETTINGS: &[Found] = &[
     Found(HERE, POSITION),
     Found(HERE, DISPLAY),
     Found(HERE, HIDE),
+    Found(HERE, OPENS),
+    Found(HERE, DELAY),
     Found(HERE, MENUS),
     Found(HERE, APPEARANCE),
     Found(HERE, SIZE),
@@ -57,6 +63,9 @@ const SHAPES: [(Shape, &str); 3] = [
 ];
 const EDGES: [(Edge, &str); 2] = [(Edge::Top, "Top"), (Edge::Bottom, "Bottom")];
 const JOINTS: [(Menus, &str); 2] = [(Menus::Tab, "Tab"), (Menus::Pieces, "Two pieces")];
+const OPENINGS: [(bool, &str); 2] = [(true, "On hover"), (false, "On click")];
+/// Between two choices for the delay, in milliseconds
+const DELAY_STEP: u32 = 50;
 const LOOKS: [(Appearance, &str); 3] = [
     (Appearance::MatchDesktop, "Match desktop"),
     (Appearance::Light, "Light"),
@@ -103,6 +112,8 @@ pub enum Change {
     Edge(Edge),
     Display(Option<String>),
     Hides,
+    Opens(bool),
+    Delay(u32),
     Menus(Menus),
     Appearance(Appearance),
     Size(u32),
@@ -119,6 +130,7 @@ pub enum Fold {
     Add,
     Edge,
     Display,
+    Opens,
     Menus,
     Appearance,
 }
@@ -318,6 +330,28 @@ impl State {
             set(Change::Hides),
         ));
 
+        // The longest value, so that all lines end at the same place
+        let room = PanelSize::ExtraLarge.label();
+        let line = |name, value: String, places, change: fn(u32) -> Change| {
+            kit.amount_for((name, 160.0), (value, room), places, None, move |at| {
+                Message::Set(change(at)).into()
+            })
+        };
+        place.extend(self.choices(
+            kit,
+            OPENS,
+            Fold::Opens,
+            now,
+            OPENINGS,
+            panel.opens_on_hover,
+            Change::Opens,
+        ));
+        if panel.opens_on_hover {
+            let delay = format!("{} ms", panel.hover_delay);
+            let places = [panel.hover_delay / DELAY_STEP, MOST_DELAY / DELAY_STEP];
+            place.push(line(DELAY, delay, places, Change::Delay));
+        }
+
         let used = panel.appearance;
         let mut style = self.choices(
             kit,
@@ -333,13 +367,6 @@ impl State {
         let size = PanelSize::ALL.iter().position(|size| *size == panel.size);
         let size = size.unwrap_or_default() as u32;
         let last = PanelSize::ALL.len() as u32 - 1;
-        // The longest value, so that all lines end at the same place
-        let room = PanelSize::ExtraLarge.label();
-        let line = |name, value: String, places, change: fn(u32) -> Change| {
-            kit.amount_for((name, 160.0), (value, room), places, None, move |at| {
-                Message::Set(change(at)).into()
-            })
-        };
         style.push(line(
             SIZE,
             panel.size.label().to_owned(),
@@ -574,6 +601,8 @@ impl Change {
             Self::Edge(edge) => panel.edge = edge,
             Self::Display(display) => panel.display = display,
             Self::Hides => panel.hides = !panel.hides,
+            Self::Opens(on_hover) => panel.opens_on_hover = on_hover,
+            Self::Delay(at) => panel.hover_delay = at * DELAY_STEP,
             Self::Menus(menus) => panel.menus = menus,
             Self::Appearance(appearance) => panel.appearance = appearance,
             Self::Size(at) => {
