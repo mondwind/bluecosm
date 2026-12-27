@@ -917,7 +917,7 @@ impl Colors {
         remove: Option<(&'a str, M)>,
     ) -> Element<'a, M> {
         let more = more.map(|(words, message)| self.ink_button(words, self.accent, message));
-        let remove = remove.map(|(words, message)| self.ink_button(words, self.danger, message));
+        let remove = remove.map(|(words, message)| self.danger_button(words, message));
         let start = iced::padding::left(START - EDGE).top(2).bottom(8);
         let content: Element<'a, M> = if self.is_narrow {
             column![].push(more).push(remove).into()

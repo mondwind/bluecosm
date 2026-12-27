@@ -485,9 +485,14 @@ impl Colors {
 
     /// Words on the accent colour, which can be light or dark
     pub fn on_accent(self) -> Color {
+        self.ink_on(self.accent)
+    }
+
+    /// For words on a strong colour
+    pub(crate) fn ink_on(self, color: Color) -> Color {
         // From here on black is easier to read than white
-        if self.accent.relative_luminance() > 0.18 {
-            between(Color::BLACK, self.accent, 0.15)
+        if color.relative_luminance() > 0.18 {
+            between(Color::BLACK, color, 0.15)
         } else {
             Color::WHITE
         }

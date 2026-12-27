@@ -230,7 +230,7 @@ impl Colors {
             let name = self.words(name, 13.0, self.text);
             self.small_row(name, Some(self.switch(on)), Some(message))
         });
-        let remove = remove.map(|remove| self.ink_button("Remove app", self.danger, remove));
+        let remove = remove.map(|remove| self.danger_button("Remove app", remove));
         let foot = row![container(self.explain(foot)).width(Length::Fill)]
             .push(remove)
             .align_y(Alignment::Center)

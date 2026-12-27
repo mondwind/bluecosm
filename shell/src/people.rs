@@ -328,7 +328,7 @@ impl Colors {
 
     /// The quiet way to something that takes away, at the end of a row's settings
     pub fn danger_row<'a, M: Clone + 'a>(self, words: &'a str, press: M) -> Element<'a, M> {
-        container(self.ink_button(words, self.danger, press))
+        container(self.danger_button(words, press))
             .align_right(Length::Fill)
             .padding(iced::padding::top(4))
             .into()
