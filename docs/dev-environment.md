@@ -30,7 +30,7 @@ needs mounting.
 | Editing, git, script checks, Rust | toolbox | All the tools are there. |
 | `just build` (the OS image) | toolbox | `podman` in the toolbox is a small wrapper that runs the host's podman. |
 | `just build-qcow2`, `just build-iso` | **host** | They need `sudo podman`, and `sudo` in a toolbox is not root on the host. |
-| Test VMs (Virtual Machine Manager) | **host** | They use the host's KVM. |
+| `just vm-new` and the other `vm` recipes | toolbox or host | They need no password. In the toolbox they hand over to the host by themselves. |
 
 ## 1. Host packages
 
@@ -38,7 +38,7 @@ needs mounting.
 
 ```sh
 sudo dnf install -y toolbox podman git gh just jq flatpak \
-  virt-manager virt-install libvirt-daemon-kvm passt
+  virt-manager virt-install libvirt-daemon-kvm passt bcvk
 flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 ls -l /dev/kvm      # must exist to run VMs; if not, turn on virtualization in the BIOS
 df -h ~ /var        # images are large, and a test VM's disk can grow to 64 GB
@@ -202,65 +202,39 @@ without a login.
 
 ## 7. Try it in a VM
 
-Everything in this step runs on the **host**. If your prompt starts with `⬢`,
-you're still in the toolbox: type `exit` first.
+One command builds the current worktree, uncommitted changes, `app/` and `shell/`
+included, installs it on a fresh disk and starts it. It needs no password:
 
-Turn the image from step 6 into a VM disk. This asks for your password:
-
-**host**
+**toolbox or host**
 
 ```sh
 cd ~/Projects/bluecosm
-just build-qcow2
+just vm-new
 ```
 
-Set up the VM once, then open it in Virtual Machine Manager:
-
-**host**
+It takes 10 minutes or more and replaces the previous test VM and everything on it. If the build fails, the
+previous one stays. Then:
 
 ```sh
-virt-install --connect qemu:///session --name bluecosm \
-  --memory 8192 --vcpus 4 --cpu host-passthrough \
-  --osinfo detect=on,require=off --boot uefi --import \
-  --disk ~/Projects/bluecosm/output/qcow2/disk.qcow2,bus=virtio \
-  --network passt,model=virtio --graphics spice --video virtio --noautoconsole
-virt-manager --connect qemu:///session --show-domain-console bluecosm
+just vm-show         # open it in a window; log in as test with the password test
+just vm-test         # run the checks in tests/vm.sh inside the VM
+just vm-screenshot   # save its screen to output/vm/screenshot.png
+just vm status       # its state, and which commit it was built from
+just vm ssh          # a root shell in the VM
+just vm stop         # shut it down; just vm start brings it back
+just vm reset        # undo everything done in the VM, without a rebuild
+just vm              # list every command, including typing and clicking
 ```
 
-Log in as `test` with the password `test`. That user exists only in the VM disk.
-You can ignore the warning about osinfo detection.
+The VM is called `bluecosm` in Virtual Machine Manager, under the user session.
+The `test` login and SSH access are handed to the VM when it starts. They are
+not in the image. SSH listens only on this PC, on port 2222. `VM_MEMORY` (4096
+MB), `VM_CPUS` (4) and `VM_SSH_PORT` change the defaults of a new VM. For a second
+VM next to the first, put `VM_NAME=other VM_SSH_PORT=2223` before each command.
 
-To copy text out of the VM, open its text console in a host terminal. Press Enter
-to get the login prompt, and Ctrl+] to leave:
-
-**host**
-
-```sh
-virsh --connect qemu:///session console bluecosm
-```
-
-To change the VM's settings, remove it and run `virt-install` again. The disk
-stays. Run these one at a time; `destroy` only switches the VM off:
-
-**host**
-
-```sh
-virsh --connect qemu:///session destroy bluecosm
-virsh --connect qemu:///session undefine bluecosm --nvram
-```
-
-### After changing the image
-
-Shut the VM down first, because the rebuild replaces its disk and everything on
-it. `rebuild-qcow2` runs `just build` for you:
-
-**host**
-
-```sh
-cd ~/Projects/bluecosm
-just rebuild-qcow2
-virsh --connect qemu:///session start bluecosm
-```
+[`bcvk`](https://github.com/bootc-dev/bcvk) makes the disk. `just build-qcow2`
+still works and makes one with the same tool as GitHub, but it needs `sudo` and
+the host.
 
 ### Testing updates and rollback
 
@@ -278,14 +252,14 @@ systemctl reboot
 
 From then on `sudo bootc upgrade` and `ujust update` work. To test going back,
 run `ujust rollback` and restart. The version you return to is the local one, so
-you need the switch again after that. Each `just rebuild-qcow2` also resets it.
+you need the switch again after that. Each `just vm-new` also resets it.
 
 A system installed from the ISO follows the published image from the start and
 doesn't need this.
 
 ### Other ways to run it
 
-- `just run-vm-qcow2` runs the same disk without Virtual Machine Manager. The
+- `just run-vm-qcow2` runs the disk from `just build-qcow2` without Virtual Machine Manager. The
   terminal shows only a text console; the desktop is in your browser at the
   `localhost` address it prints. Never run both VMs at once, because they share
   one disk.
@@ -311,7 +285,7 @@ If something fails:
   older `--network user` mode didn't work here. Test with
   `curl -I https://1.1.1.1`.
 - **"Disk is already in use by other guests":** a VM with that disk still exists.
-  Remove it with the two commands above.
+  Remove it in Virtual Machine Manager, or with `just vm remove`.
 - **`/dev/kvm` errors:** see the check in step 1.
 - **Disk full:** `podman image prune` clears old builds. The VM steps keep a
   second copy for root, which `sudo podman image prune` clears.
@@ -423,7 +397,7 @@ claude remote-control
 ```
 
 Leave it running. Sessions started from claude.ai/code or the Claude app then
-run inside the toolbox. The VM steps still have to run on the host.
+run inside the toolbox. The `just vm-…` recipes work there too.
 
 ## Before you install Bluecosm on this PC
 
@@ -440,8 +414,9 @@ on the host. Toolbox, podman and `just` should already be there. Check with
 toolbox enter bluecosm                        # get in
 just check && just lint                       # toolbox: quick checks
 just build                                    # toolbox: build the OS image
-just rebuild-qcow2                            # host: rebuild the VM disk (VM shut down)
-virt-manager --connect qemu:///session --show-domain-console bluecosm   # host: open the VM
+just vm-new                                   # build the worktree into a fresh VM
+just vm-test                                  # run the checks inside it
+just vm-show                                  # open it in a window
 claude --add-dir ~/Vaults/Bluecosm            # toolbox: Claude with code + notes
 claude remote-control                         # toolbox: drive it from claude.ai
 podman build --pull -t localhost/bluecosm-toolbox:45 tools/toolbox   # host: rebuild the toolbox
