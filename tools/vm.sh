@@ -90,7 +90,10 @@ make_disk() {
     done
     toolbox run -c bluecosm env EXTRA_BUILD_ARGS="${parts[*]}" just build
     rm -f "${base}.new"
-    bcvk to-disk --format qcow2 --filesystem btrfs --disk-size 30G "${image}" "${base}.new"
+    # Without gpt_auto=0, systemd puts an automount over /boot. It takes /boot away
+    # at shutdown before bootc has written its update, so updates never apply.
+    bcvk to-disk --format qcow2 --filesystem btrfs --disk-size 30G \
+        --karg systemd.gpt_auto=0 "${image}" "${base}.new"
     # Only now drop the old VM, so a failed build leaves it usable
     remove
     rm -f "${disk}"
