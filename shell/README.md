@@ -69,6 +69,10 @@ and Space starts or pauses.
 - The weather comes from [Open-Meteo](https://open-meteo.com), which is free for uses that don't earn money
   (CC BY 4.0). The hub asks it, through `curl`, only while somebody looks at the weather, and at most every half
   hour. It learns the town and nothing else about you.
+- Calendars come from the address that nearly every calendar can be subscribed to, or from an `.ics` file. Add
+  them on the Hub tab of the settings. The hub only reads them, when somebody looks at the calendar and at most
+  every half hour. It knows a year back and two years ahead. The addresses are as good as passwords, so only
+  you can read the file with them, `~/.config/bluecosm/calendars.ron`.
 - Drag files onto the clock to put them on the shelf. They stay where they are, and the shelf only remembers
   where that is, in `~/.local/state/bluecosm/shelf.ron`. With several displays, the hub opens on the one with the
   window in use. Files can't be dragged out of the shelf yet, but a click opens them.

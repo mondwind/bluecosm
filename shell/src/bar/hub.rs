@@ -10,6 +10,7 @@ mod weather;
 use std::time::{Duration, Instant};
 
 use bluecosm_shell::{
+    calendars::Happening,
     hub::{Action, First, HEIGHT, Setup, Spot, Tab, Tabs},
     islands,
     kit::{Colors, Icon},
@@ -63,6 +64,7 @@ pub struct Hub {
     month: Option<Date>,
     day: Option<Date>,
     pub weather: weather::Weather,
+    pub dates: month::Dates,
     pub shelf: shelf::Shelf,
 }
 
@@ -97,6 +99,8 @@ pub enum Message {
     Month(i32),
     Day(Option<Date>),
     Forecast(Result<Forecast, String>),
+    /// What happens in the calendar with this address
+    Happenings(String, Result<Vec<Happening>, String>),
     /// The hour that the pointer is on
     Hour(usize),
     ChangePlace,
@@ -126,6 +130,7 @@ impl Hub {
             month: None,
             day: None,
             weather: weather::Weather::default(),
+            dates: month::Dates::default(),
             shelf: shelf::Shelf::new(),
         }
     }
@@ -182,6 +187,7 @@ impl Hub {
         self.spot = None;
         self.todo.forget();
         self.weather.closed();
+        self.dates.closed();
         self.shelf.closed();
         if self.is_seen && self.timer.is_done() && self.tab == Tab::Timer {
             self.timer.cancel();
@@ -310,6 +316,7 @@ impl Bar {
             }
             Message::Month(by) => self.turn_month(by),
             Message::Forecast(answer) => self.take_forecast(answer),
+            Message::Happenings(address, answer) => self.take_happenings(address, answer),
             Message::Hour(hour) => self.hub.weather.hour = hour,
             Message::ChangePlace => {
                 self.hub.weather.closed();

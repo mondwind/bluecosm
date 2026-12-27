@@ -1,11 +1,21 @@
-//! A month, and what is planned on the day that is chosen.
+//! A month, and what is planned on the day that is chosen: what is to do, and what happens in the
+//! calendars.
 
-use bluecosm_shell::kit::{Colors, Icon};
+use std::{
+    collections::{HashMap, HashSet},
+    time::SystemTime,
+};
+
+use bluecosm_shell::{
+    calendars::{self, Calendar, Happening},
+    hub::Tab,
+    kit::{Colors, Icon},
+};
 use iced::{
-    Alignment, Element, Length, Theme, border,
+    Alignment, Element, Length, Task, Theme, border,
     widget::{button, column, container, row, space, stack, text},
 };
-use jiff::{ToSpan as _, civil::Date};
+use jiff::{SignedDuration, Timestamp, ToSpan as _, civil::Date};
 
 use super::{BODY, Message, SMALL, round_button, strong, word_button};
 use crate::{Bar, menus::DAYS};
@@ -15,8 +25,106 @@ const DAY: iced::Size = iced::Size::new(32.0, 24.0);
 const WEEKS: f32 = 124.0;
 /// How long the plans may be before they are cut off
 const PLAN: f32 = 270.0;
+/// How long a calendar from the web is good for, in minutes
+const FRESH: i64 = 30;
+/// Around the bar in front of a plan
+const BAR: f32 = 3.0;
+
+/// The calendars, and what happens in them
+#[derive(Default)]
+pub struct Dates {
+    calendars: Vec<Calendar>,
+    /// When the list was as it is here
+    changed: Option<SystemTime>,
+    /// Whether they were looked at since the hub opened
+    is_seen: bool,
+    /// By the address, with the time of the answer
+    known: HashMap<String, (Timestamp, Vec<Happening>)>,
+    asked: HashSet<String>,
+    /// The days with something on them
+    busy: HashSet<Date>,
+}
+
+impl Dates {
+    pub fn closed(&mut self) {
+        self.is_seen = false;
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Happening> {
+        self.known.values().flat_map(|(_, all)| all)
+    }
+
+    fn count(&mut self) {
+        let mut busy = HashSet::new();
+        for happening in self.all() {
+            let days = happening.start.date().series(1.day());
+            busy.extend(days.take_while(|day| *day <= happening.last_day()));
+        }
+        self.busy = busy;
+    }
+}
+
+/// Something on a day
+struct Plan<'a> {
+    words: &'a str,
+    /// The day, and the time to put it in order
+    at: jiff::civil::DateTime,
+    /// None if it is something to do
+    happening: Option<&'a Happening>,
+}
 
 impl Bar {
+    /// Reads the calendars, if somebody looks at them and what is known is old.
+    pub fn look_at_calendars(&mut self) -> Task<crate::Message> {
+        let dates = &mut self.hub.dates;
+        if self.hub.at.is_none() || self.hub.tab != Tab::Calendar || dates.is_seen {
+            return Task::none();
+        }
+        dates.is_seen = true;
+        let changed = calendars::changed();
+        if changed != dates.changed {
+            dates.changed = changed;
+            dates.calendars = calendars::read();
+            let has = |address: &String| dates.calendars.iter().any(|it| it.address == *address);
+            dates.known.retain(|address, _| has(address));
+            dates.count();
+        }
+        let now = Timestamp::now();
+        let is_fresh = |address: &str| {
+            let known = dates.known.get(address);
+            calendars::local(address).is_none()
+                && known.is_some_and(|(at, _)| {
+                    now.duration_since(*at) < SignedDuration::from_mins(FRESH)
+                })
+        };
+        let old = dates.calendars.iter().map(|it| it.address.clone());
+        let old: Vec<_> = old.filter(|address| !is_fresh(address)).collect();
+        let old = old.into_iter();
+        let tasks = old.filter(|address| dates.asked.insert(address.clone()));
+        Task::batch(tasks.map(|address| {
+            Task::perform(calendars::look(address.clone()), move |answer| {
+                let answer = answer.map(|(_, all)| all);
+                crate::Message::Hub(Message::Happenings(address.clone(), answer))
+            })
+        }))
+    }
+
+    pub fn take_happenings(&mut self, address: String, answer: Result<Vec<Happening>, String>) {
+        let dates = &mut self.hub.dates;
+        dates.asked.remove(&address);
+        let Some(calendar) = dates.calendars.iter().find(|it| it.address == address) else {
+            return;
+        };
+        match answer {
+            Ok(all) => {
+                dates.known.insert(address, (Timestamp::now(), all));
+                dates.count();
+            }
+            // What was known stays
+            Err(why) => eprintln!("The calendar {} can't be read: {why}", calendar.name),
+        }
+    }
+
     pub fn turn_month(&mut self, by: i32) {
         let today = self.time.date();
         let month = self.hub.month.unwrap_or(today.first_of_month());
@@ -105,7 +213,8 @@ impl Bar {
         let is_planned = self.hub.todo.all().iter();
         let is_planned = is_planned
             .filter(|it| !it.is_done)
-            .any(|it| it.day() == Some(day));
+            .any(|it| it.day() == Some(day))
+            || self.hub.dates.busy.contains(&day);
         let dot = is_planned.then(|| {
             let color = if is_chosen {
                 kit.on_accent()
@@ -141,50 +250,104 @@ impl Bar {
             .into()
     }
 
-    /// What is to do on the day that is chosen, and after it
+    /// What is planned on the day that is chosen, and after it
     fn plans(&self, kit: Colors, chosen: Date, today: Date) -> Element<'_, Message> {
         let open = self.hub.todo.all().iter().filter(|entry| !entry.is_done);
-        let mut planned: Vec<_> = open.filter_map(|it| Some((it.day()?, &it.words))).collect();
-        planned.sort_by_key(|(day, _)| *day);
-        let short = |words: &str| kit.fit_in(words, BODY, PLAN, kit.font());
+        let mut plans: Vec<_> = open
+            .filter_map(|entry| {
+                Some(Plan {
+                    words: &entry.words,
+                    // After all that has a time
+                    at: entry.day()?.at(23, 59, 59, 0),
+                    happening: None,
+                })
+            })
+            .collect();
+        let happenings = self.hub.dates.all();
+        plans.extend(happenings.map(|happening| Plan {
+            words: &happening.name,
+            at: happening.start,
+            happening: Some(happening),
+        }));
+        plans.sort_by_key(|plan| plan.at);
 
         let title = self.formats.day_of_week(chosen.at(0, 0, 0, 0));
         let title = container(strong(kit, title, BODY)).center_y(28);
-        let mut rows = column![title];
-        let on_day: Vec<_> = planned.iter().filter(|(day, _)| *day == chosen).collect();
-        for (_, words) in on_day.iter().take(3) {
-            let mark = container(space().width(3).height(16)).style(move |_: &Theme| {
+        let mut rows = column![];
+        let is_on_day = |plan: &&Plan<'_>| match plan.happening {
+            Some(happening) => happening.is_on(chosen),
+            None => plan.at.date() == chosen,
+        };
+        let on_day: Vec<_> = plans.iter().filter(is_on_day).collect();
+        for plan in &on_day {
+            let mark = container(space().width(BAR).height(28)).style(move |_: &Theme| {
                 container::Style::default()
                     .background(kit.accent_color())
-                    .border(border::rounded(2))
+                    .border(border::rounded(BAR / 2.0))
             });
-            let words = kit.words(short(words), BODY, kit.text());
+            let when = plan
+                .happening
+                .map_or_else(|| "To-do".to_owned(), |it| self.when(it, chosen, today));
+            let words = column![
+                kit.words(
+                    kit.fit_in(plan.words, BODY, PLAN, kit.font()),
+                    BODY,
+                    kit.text()
+                ),
+                kit.words(when, SMALL, kit.quiet_color()),
+            ];
             let plan = row![mark, words].spacing(14).align_y(Alignment::Center);
-            rows = rows.push(container(plan).center_y(26));
+            rows = rows.push(container(plan).center_y(38));
         }
         if on_day.is_empty() {
-            let words = kit.words("Nothing to do", BODY, kit.quiet_color());
+            let words = kit.words("Nothing planned", BODY, kit.quiet_color());
             rows = rows.push(container(words).center_y(32));
         }
-        let later = planned
-            .iter()
-            .filter(|(day, _)| *day > chosen && *day > today);
-        let later: Vec<_> = later.take(if on_day.len() > 1 { 2 } else { 3 }).collect();
+        let later = plans.iter().filter(|plan| {
+            let day = plan.at.date();
+            day > chosen && day > today
+        });
+        // As many as there is room for, but at least one
+        let count = 4_usize.saturating_sub(on_day.len()).clamp(1, 3);
+        let later: Vec<_> = later.take(count).collect();
         if !later.is_empty() {
             let words = kit.words("Coming up", SMALL, kit.quiet_color());
             rows = rows.push(container(words).center_y(28));
         }
-        for (day, words) in later {
-            let when = kit.words(self.day(*day, today), SMALL, kit.quiet_color());
-            let words = kit.words(short(words), 12.5, kit.text());
+        for plan in later {
+            let day = plan.at.date();
+            let when = kit.words(self.day(day, today), SMALL, kit.quiet_color());
+            let words = kit.fit_in(plan.words, BODY, PLAN, kit.font());
+            let words = kit.words(words, 12.5, kit.text());
             let plan = row![container(when).width(66), words].align_y(Alignment::Center);
             let go = button(container(plan).center_y(Length::Fill))
-                .on_press(Message::Day(Some(*day)))
+                .on_press(Message::Day(Some(day)))
                 .padding(0)
                 .height(24)
                 .style(|_: &Theme, _| button::Style::default());
             rows = rows.push(go);
         }
-        rows.into()
+        column![title, kit.scroll(rows.width(Length::Fill))].into()
+    }
+
+    /// "10:00 to 10:30", or until which day it goes on
+    fn when(&self, happening: &Happening, day: Date, today: Date) -> String {
+        let (first, last) = (happening.start.date(), happening.last_day());
+        let time = |time| self.formats.time(time, false);
+        let (start, end) = (time(happening.start), time(happening.end));
+        let last_name = if today.tomorrow().is_ok_and(|day| day == last) {
+            "tomorrow".to_owned()
+        } else {
+            self.day(last, today)
+        };
+        match (happening.is_all_day, last > day) {
+            (true, true) => format!("Until {last_name}"),
+            (true, false) => "All day".to_owned(),
+            (false, true) if first == day => format!("{start} to {last_name}"),
+            (false, true) => format!("Until {last_name}"),
+            (false, false) if first < day => format!("Until {end}"),
+            (false, false) if happening.start == happening.end => start,
+            (false, false) => format!("{start} to {end}"),
+        }
     }
 }
