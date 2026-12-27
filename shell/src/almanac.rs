@@ -494,15 +494,21 @@ impl Colors {
         actions: impl IntoIterator<Item = (&'a str, bool, M)>,
     ) -> Element<'a, M> {
         let actions = actions.into_iter().map(|(name, is_danger, message)| {
-            let ink = if is_danger { self.danger } else { self.text };
-            button(container(self.words(name, MEDIUM, ink)).center_y(Length::Fill))
+            let (words, fill) = if is_danger {
+                let (ink, fill) = self.danger_paint();
+                (self.danger_words(name, MEDIUM, ink), fill)
+            } else {
+                (self.words(name, MEDIUM, self.text), None)
+            };
+            let fill = fill.unwrap_or(self.off);
+            button(container(words).center_y(Length::Fill))
                 .on_press(message)
                 .padding([0, 13])
                 .height(28)
                 .style(move |_: &Theme, status| button::Style {
                     background: Some(match status {
-                        button::Status::Active => self.off.into(),
-                        _ => between(self.off, self.text, 0.08).into(),
+                        button::Status::Active => fill.into(),
+                        _ => between(fill, self.text, 0.08).into(),
                     }),
                     border: border::rounded(14.0_f32.min(self.round)),
                     ..button::Style::default()

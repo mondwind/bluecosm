@@ -15,6 +15,7 @@ pub mod clips;
 pub mod clock;
 mod columns;
 pub mod config;
+pub mod danger;
 pub mod day;
 pub mod defaults;
 pub mod desk;

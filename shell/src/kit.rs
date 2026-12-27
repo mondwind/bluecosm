@@ -376,7 +376,11 @@ impl Colors {
         svg(svg::Handle::from_memory(icon.bytes()))
             .width(size)
             .height(size)
-            .style(move |_: &Theme, _| svg::Style { color: Some(tint) })
+            // The colour of a picture has no transparency of its own
+            .opacity(tint.a)
+            .style(move |_: &Theme, _| svg::Style {
+                color: Some(Color { a: 1.0, ..tint }),
+            })
             .into()
     }
 
@@ -651,18 +655,23 @@ impl Colors {
     /// A VPN that is on, and how far its row has slid open
     pub fn vpn<'a, M: Clone + 'a>(self, name: &str, off: M, shown: f32) -> Element<'a, M> {
         let words = format!("{} VPN is on", self.fit(name, BODY, 150.0));
-        let disconnect = text("Disconnect").size(SMALL).font(self.font);
-        let disconnect = button(container(disconnect).center_y(28))
-            .on_press(off)
-            .padding(0)
-            .style(move |_: &Theme, status| button::Style {
-                text_color: if status == button::Status::Active {
-                    self.quiet
-                } else {
-                    self.danger
-                },
-                ..button::Style::default()
-            });
+        let disconnect: Element<'a, M> = if self.has_red_accent() {
+            self.danger_button("Disconnect", off)
+        } else {
+            let disconnect = text("Disconnect").size(SMALL).font(self.font);
+            button(container(disconnect).center_y(28))
+                .on_press(off)
+                .padding(0)
+                .style(move |_: &Theme, status| button::Style {
+                    text_color: if status == button::Status::Active {
+                        self.quiet
+                    } else {
+                        self.danger
+                    },
+                    ..button::Style::default()
+                })
+                .into()
+        };
         let content = row![
             self.tinted(Icon::ShieldOn, self.accent),
             self.words(words, BODY, self.text),

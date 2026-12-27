@@ -483,7 +483,10 @@ impl<M> Tabs<'_, M> {
             width: ICON,
             height: ICON,
         };
-        let icon = Svg::new(svg::Handle::from_memory(icon.bytes())).color(color);
+        // The colour of a picture has no transparency of its own
+        let icon = Svg::new(svg::Handle::from_memory(icon.bytes()))
+            .color(Color { a: 1.0, ..color })
+            .opacity(color.a);
         renderer.draw_svg(icon, place, visible);
     }
 }

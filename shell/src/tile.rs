@@ -102,16 +102,31 @@ struct Paint {
     tint: Color,
     tint_pointed: Color,
     ink: Color,
+    /// For what a click does. Off and on, since the accent colour is hard to read on some fills.
+    hints: [Color; 2],
+}
+
+/// The colour itself, or as much closer to `ink` as it takes to be read on this
+fn legible(color: Color, on: Color, ink: Color) -> Color {
+    /// What the web's guidelines ask for small words
+    const CONTRAST: f32 = 4.5;
+    let steps = (0..=20).map(|step| between(color, ink, step as f32 / 20.0));
+    let mut readable = steps.filter(|color| color.relative_contrast(on) >= CONTRAST);
+    readable.next().unwrap_or(ink)
 }
 
 impl Paint {
     fn new(kit: Colors) -> Self {
+        let fill_pointed = between(kit.off, kit.text, 0.06);
+        let tint_pointed = between(kit.tint, kit.accent, 0.12);
+        let hint = |on| legible(kit.accent, on, kit.text);
         Self {
             fill: kit.off,
-            fill_pointed: between(kit.off, kit.text, 0.06),
+            fill_pointed,
             tint: kit.tint,
-            tint_pointed: between(kit.tint, kit.accent, 0.12),
+            tint_pointed,
             ink: kit.on_accent(),
+            hints: [fill_pointed, tint_pointed].map(hint),
         }
     }
 }
@@ -375,12 +390,15 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tile<'_, M> {
             30.0,
             words.scale_alpha(status),
         );
+        // The name lies on the tint while the setting is on. In one piece, the tile already takes the
+        // colour of what comes next.
+        let hint = |is_tinted| paint.hints[usize::from(is_tinted)];
         write(
             self.result,
             STATUS,
             kit.font,
             30.0,
-            kit.accent.scale_alpha(next),
+            hint(self.is_on == is_split).scale_alpha(next),
         );
         if let Some(list) = &self.list {
             let holds = if list.is_open {
@@ -388,7 +406,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tile<'_, M> {
             } else {
                 &list.holds
             };
-            let color = kit.accent.scale_alpha(inside);
+            let color = hint(self.is_on).scale_alpha(inside);
             write(holds, STATUS, kit.font, 30.0, color);
         }
     }
@@ -418,6 +436,21 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hints_can_be_read() {
+        for dark in [false, true] {
+            let kit = crate::kit::colors(dark);
+            let paint = Paint::new(kit);
+            for (hint, fill) in paint
+                .hints
+                .into_iter()
+                .zip([paint.fill_pointed, paint.tint_pointed])
+            {
+                assert!(hint.relative_contrast(fill) >= 4.5, "dark: {dark}");
+            }
+        }
+    }
 
     #[test]
     fn a_pill_turns_into_a_leaf() {

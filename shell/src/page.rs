@@ -1004,10 +1004,17 @@ impl Colors {
             Pill::Plain => (self.text, None),
             Pill::Other => (self.text, Some(self.off)),
             Pill::Main => (self.text, Some(self.tint)),
-            Pill::Danger => (self.danger, Some(self.danger_tint)),
+            Pill::Danger => {
+                let (ink, fill) = self.danger_paint();
+                (ink, Some(fill.unwrap_or(self.danger_tint)))
+            }
         };
         let tint = if message.is_some() { tint } else { self.quiet };
-        button(container(self.words(words, 13.0, tint)).center_y(Length::Fill))
+        let words = match look {
+            Pill::Danger => self.danger_words(words, 13.0, tint),
+            _ => self.words(words, 13.0, tint),
+        };
+        button(container(words).center_y(Length::Fill))
             .on_press_maybe(message)
             .padding([0, 16])
             .height(32)
@@ -1301,16 +1308,21 @@ impl Colors {
                 let room = self
                     .width("Disconnect", MEDIUM)
                     .max(self.width("Connected", MEDIUM))
-                    + 16.0;
-                let word = |words, color| {
-                    container(self.words(words, MEDIUM, color))
+                    + if self.has_red_accent() { 36.0 } else { 16.0 };
+                let (ink, fill) = self.danger_paint();
+                let word = |words| {
+                    container(words)
                         .align_right(room)
                         .center_y(28)
                         .padding([0, 8])
                 };
+                let connected = between(self.quiet, behind, pointed);
+                let disconnect_words =
+                    self.danger_words("Disconnect", MEDIUM, ink.scale_alpha(pointed));
+                let fill = fill.map(|fill| fill.scale_alpha(pointed));
                 let words = stack![
-                    word("Connected", between(self.quiet, behind, pointed)),
-                    word("Disconnect", self.danger.scale_alpha(pointed)),
+                    word(self.words("Connected", MEDIUM, connected)),
+                    word(disconnect_words).style(move |_: &Theme| filled(fill, 14.0)),
                 ];
                 let press = button(words)
                     .on_press(disconnect)
