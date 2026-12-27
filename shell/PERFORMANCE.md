@@ -24,6 +24,9 @@ rules are for everything that stays on screen or in the background: the panel, i
 
 - The wave under a song moves while Music is open in the hub and the song plays, 30 times a second. In the closed
   hub, the bars beside a song stand still.
+- The weather is asked for only while somebody looks at it, and at most every half hour.
+- Previews of the files on the shelf are made once, when the shelf is first looked at. Dropped files are heard
+  about through the panel's own connection to the compositor, which says nothing while nobody drags anything.
 - How busy the computer is can only be measured, every three seconds, and only with that applet in the panel.
 - The settings still look every two seconds whether something changed, while their window is open.
 

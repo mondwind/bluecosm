@@ -23,6 +23,7 @@ use crate::{
     kit::{Colors, Icon},
     motion::{Motion, mix},
     switch::between,
+    weather::Place,
 };
 
 /// Its height is the same for every tab, and so is its width unless one side has many.
@@ -70,17 +71,12 @@ impl Tab {
     fn icon(self) -> Icon {
         match self {
             Self::Music => Icon::Music,
-            Self::Weather => Icon::Brightness,
+            Self::Weather => Icon::CloudSun,
             Self::Timer => Icon::Timer,
             Self::Todo => Icon::Tasks,
             Self::Shelf => Icon::Layers,
             Self::Calendar => Icon::Calendar,
         }
-    }
-
-    /// The others can be set up, but don't exist yet.
-    fn is_there(self) -> bool {
-        !matches!(self, Self::Weather | Self::Shelf)
     }
 }
 
@@ -108,6 +104,8 @@ pub struct Setup {
     pub time: bool,
     pub song: bool,
     pub timer: bool,
+    /// Where the weather is from
+    pub place: Option<Place>,
 }
 
 impl Default for Setup {
@@ -121,6 +119,7 @@ impl Default for Setup {
             time: true,
             song: true,
             timer: true,
+            place: None,
         }
     }
 }
@@ -139,11 +138,11 @@ impl Setup {
     }
 
     fn left(&self) -> impl DoubleEndedIterator<Item = Tab> {
-        self.left.iter().copied().filter(|tab| tab.is_there())
+        self.left.iter().copied()
     }
 
     fn right(&self) -> impl DoubleEndedIterator<Item = Tab> {
-        self.right.iter().copied().filter(|tab| tab.is_there())
+        self.right.iter().copied()
     }
 
     /// All tabs in the order that they stand in
@@ -510,6 +509,10 @@ mod tests {
     #[test]
     fn it_grows_only_for_many_tabs() {
         let mut setup = Setup::default();
+        assert_eq!(setup.width(), setup.row_width() + 2.0 * BESIDE);
+        assert!(setup.width() > WIDTH);
+        setup.right = vec![Tab::Todo, Tab::Calendar];
+        setup.left = vec![Tab::Music, Tab::Timer];
         assert_eq!(setup.width(), WIDTH);
         setup.left = vec![Tab::Music, Tab::Timer, Tab::Todo, Tab::Calendar];
         setup.right = vec![Tab::Music];

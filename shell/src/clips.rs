@@ -11,6 +11,7 @@ use std::{
 
 use futures::{Stream, channel::mpsc};
 use iced::widget::image;
+use jiff::Timestamp;
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop, event_created_child,
     globals::{GlobalListContents, registry_queue_init},
@@ -65,6 +66,7 @@ pub struct Clip {
     /// What tells it from others
     pub words: String,
     pub picture: Option<Picture>,
+    pub at: Timestamp,
 }
 
 impl Clip {
@@ -95,6 +97,7 @@ impl Clip {
             forms,
             words,
             picture,
+            at: Timestamp::now(),
         })
     }
 

@@ -398,8 +398,15 @@ impl Bar {
         } else {
             Subscription::none()
         };
+        let drops = if self.panel.hub.has(Tab::Shelf) {
+            let follow = || bluecosm_shell::drops::follow(iced_exwlshell::get_wlconnection());
+            Subscription::run(follow)
+                .map(|event| Message::Hub(hub::Message::Shelf(hub::shelf::Do::Drag(event))))
+        } else {
+            Subscription::none()
+        };
         let seconds = self.extras.seconds || self.hub.counts(&self.panel.hub);
-        let clips = if self.panel.place_of(Applet::Clipboard).is_some() {
+        let clips = if self.keeps_clips() {
             Subscription::run(bluecosm_shell::clips::follow)
                 .map(|update| Message::Clips(clips::Message::Update(update)))
         } else {
@@ -416,6 +423,7 @@ impl Bar {
             frames,
             clips,
             songs,
+            drops,
             shell,
             escape,
             hub_keys,
@@ -507,7 +515,13 @@ impl Bar {
         } else {
             Task::none()
         };
-        Task::batch([task, settle, draw, self.look_later(), self.forget_cleared()])
+        let look = [
+            self.look_later(),
+            self.look_outside(),
+            self.look_at_files(),
+            self.forget_cleared(),
+        ];
+        Task::batch([task, settle, draw].into_iter().chain(look))
     }
 
     /// Comes back when something has been on screen for long enough.
