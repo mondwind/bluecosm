@@ -125,7 +125,7 @@ impl Bar {
             }
             Do::Add(files) => {
                 if !files.is_empty() {
-                    shelf.kept.add(files);
+                    shelf.kept.add(files, Timestamp::now());
                     self.write_shelf();
                 }
             }
@@ -178,13 +178,26 @@ impl Bar {
         }
     }
 
+    /// Loses what was on the shelf for long enough.
+    pub fn tidy_shelf(&mut self) {
+        let (keep, now) = (self.panel.hub.keep, Timestamp::now());
+        if self.hub.shelf.kept.tidy(keep, now) {
+            self.write_shelf();
+        }
+        if self.panel.hub.has(Tab::Shelf)
+            && let Some(oldest) = keep.oldest(now)
+        {
+            self.copied.clips.tidy(oldest);
+        }
+    }
+
     /// Finds out what the files look like that nobody has looked at yet.
     pub fn look_at_files(&mut self) -> Task<crate::Message> {
         if !self.is_shelf_open() {
             return Task::none();
         }
         let Shelf { kept, small, .. } = &mut self.hub.shelf;
-        let new = kept.all().iter().filter(|file| !small.contains_key(*file));
+        let new = kept.all().filter(|file| !small.contains_key(*file));
         let new: Vec<_> = new.cloned().collect();
         let tasks = new.into_iter().map(|file| {
             small.insert(file.clone(), None);
@@ -264,9 +277,9 @@ impl Bar {
 
     fn files(&self, kit: Colors) -> Element<'_, Do> {
         let shelf = &self.hub.shelf;
-        let clear = clear(shelf.kept.can_undo(), shelf.kept.all().is_empty());
+        let clear = clear(shelf.kept.can_undo(), shelf.kept.is_empty());
         let head = head(kit, "Files", clear.map(|words| (words, Do::ClearFiles)));
-        let tiles = shelf.kept.all().iter().map(|file| self.file(kit, file));
+        let tiles = shelf.kept.all().map(|file| self.file(kit, file));
         let tiles = tiles.chain([self.drop_here(kit)]);
         let tiles = row(tiles).spacing(SPACING).wrap().vertical_spacing(8);
         column![head, kit.scroll(tiles)].spacing(8).into()

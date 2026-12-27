@@ -60,6 +60,8 @@ weather, a timer and stopwatch, a to-do list, a shelf for files and what you cop
 is to do on each day. The arrow keys change the tab,
 and Space starts or pauses.
 
+- The hub's own settings are on the Hub tab of the Panel & dock page, and behind the gear in the hub: which tabs
+  there are and where, what each of them can do, and what shows while the hub is closed.
 - To open the hub with a key, add a custom shortcut for `bluecosm-panel hub` on the Keyboard page of the
   settings. On a workspace without windows, COSMIC gives it the keyboard only after a click.
 - Music is what any app plays that other programs can control (MPRIS). Covers show if they are files on the

@@ -456,6 +456,13 @@ impl Clips {
         first.filter(|_| cleared.was_current && !is_new)
     }
 
+    /// Loses what was copied before this.
+    pub fn tidy(&mut self, oldest: Timestamp) {
+        let first = self.clips.first().map(|clip| clip.at);
+        self.clips.retain(|clip| clip.at > oldest);
+        self.is_current &= self.clips.first().map(|clip| clip.at) == first;
+    }
+
     /// What was cleared doesn't come back any more.
     pub fn forget(&mut self) {
         self.cleared = None;

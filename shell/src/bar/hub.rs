@@ -248,7 +248,7 @@ impl Bar {
             Message::Tabs(Action::Point(spot)) => self.hub.spot = spot,
             Message::Tabs(Action::Open(Spot::Tab(tab))) => self.turn_to(tab),
             Message::Tabs(Action::Open(Spot::Settings)) => {
-                return self.act(super::Message::Settings("panel"));
+                return self.act(super::Message::Settings("hub"));
             }
             Message::Key(key) => return self.press_key(key),
             Message::Toggle => {
@@ -383,7 +383,7 @@ impl Bar {
         if !self.hub.timer.finish(Timestamp::now()) {
             return Task::none();
         }
-        ring();
+        tokio::spawn(self.panel.hub.bell.ring());
         self.draws = true;
         self.hub.shows_watch = false;
         if !self.panel.hub.has(Tab::Timer) {
@@ -454,17 +454,6 @@ impl Bar {
         };
         (all.spacing(apart).into(), setup.width())
     }
-}
-
-/// A soft sound, if the usual ones are there
-fn ring() {
-    const BELL: &str = "/usr/share/sounds/freedesktop/stereo/complete.oga";
-    tokio::spawn(async {
-        let ring = tokio::process::Command::new("pw-play").arg(BELL).status();
-        if let Err(why) = ring.await {
-            eprintln!("The timer can't ring: {why}");
-        }
-    });
 }
 
 /// A round button with a symbol

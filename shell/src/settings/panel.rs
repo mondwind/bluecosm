@@ -72,16 +72,21 @@ const LOOKS: [(Appearance, &str); 3] = [
     (Appearance::Dark, "Dark"),
 ];
 
-/// The two halves of the page
+/// The three parts of the page
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Tab {
     Panel,
+    Hub,
     Dock,
 }
 
 /// The tabs next to the title
 pub fn tabs<'a>(kit: Colors, used: Tab) -> Element<'a, crate::Message> {
-    let tabs = [(Tab::Panel, "Panel"), (Tab::Dock, "Dock")];
+    let tabs = [
+        (Tab::Panel, "Panel"),
+        (Tab::Hub, "Hub"),
+        (Tab::Dock, "Dock"),
+    ];
     kit.tabs(tabs.map(|(tab, name)| {
         let go = crate::Message::Go(Page::Panel(tab));
         (name, tab == used, go)
@@ -272,7 +277,7 @@ impl State {
             Message::Reset => {
                 let before = self.panel.clone();
                 self.open.show(None, now);
-                self.change(|panel| *panel = Panel::default());
+                self.change(|panel| *panel = usual(panel));
                 let note = "Back to how Bluecosm sets it up".to_owned();
                 return self.tell(note, before, now);
             }
@@ -401,7 +406,7 @@ impl State {
             ),
         ];
         let mut end = Vec::new();
-        if *panel != Panel::default() {
+        if *panel != usual(panel) {
             end.push(kit.reset_row("Reset to default", Message::Reset.into()));
         }
 
@@ -547,7 +552,11 @@ impl State {
                 "Add or remove settings in the quick menu",
                 crate::Message::QuickMenu,
             )),
-            Applet::DateTime | Applet::Centre => Some((
+            Applet::Centre => Some((
+                "Tabs of the hub and more",
+                crate::Message::Go(Page::Panel(Tab::Hub)),
+            )),
+            Applet::DateTime => Some((
                 "Date and time settings",
                 crate::Message::Go(Page::Time(time::Tab::Date)),
             )),
@@ -614,6 +623,14 @@ impl Change {
             Self::Volume => panel.shows_volume = !panel.shows_volume,
             Self::Keys => panel.shows_keys = !panel.shows_keys,
         }
+    }
+}
+
+/// The panel as Bluecosm sets it up. The hub has a tab of its own.
+fn usual(panel: &Panel) -> Panel {
+    Panel {
+        hub: panel.hub.clone(),
+        ..Panel::default()
     }
 }
 
