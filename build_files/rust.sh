@@ -12,7 +12,12 @@ dnf5 install -y eza bat ripgrep fd-find zoxide
 # Fedora installs uutils as uu_ls, uu_cp and so on, next to GNU's ls and cp. The GNU
 # programs go and their names point to uutils. The coreutils package itself stays
 # listed as installed, because other packages depend on it.
-mapfile -t gnu < <(rpm -qa 'coreutils*' | xargs rpm -ql | grep -E '^/usr/s?bin/' | grep -v '/coreutils$' | sort -u)
+#
+# GNU's cp stays: bootupd copies the bootloader to the EFI partition with `cp -rp`,
+# and uutils 0.9 fails there ("Operation not supported"), because FAT has no access
+# control lists. Without it Bluecosm can't be installed. uutils' own is uu_cp.
+mapfile -t gnu < <(rpm -qa 'coreutils*' | xargs rpm -ql | grep -E '^/usr/s?bin/' |
+    grep -vE '/(coreutils|cp)$' | sort -u)
 missing=()
 for file in "${gnu[@]}"; do
     [[ -x "/usr/bin/uu_${file##*/}" ]] || missing+=("${file##*/}")
