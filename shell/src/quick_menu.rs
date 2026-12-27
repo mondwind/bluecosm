@@ -14,7 +14,7 @@ use crate::{
     bluetooth::Bluetooth,
     config::{DARK_MODE, DO_NOT_DISTURB, Setting},
     kit::{Colors, End, Icon, SymbolEvents},
-    motion::Motion,
+    motion::{Pull, Slide, Spring},
     network::ActiveVpn,
     power::Mode,
     sound::{self, Direction, Sound},
@@ -50,16 +50,19 @@ pub struct Menu {
     open: Option<List>,
     hidden: Hidden,
     editing: bool,
-    /// How far the list has slid open
-    slide: Motion,
+    /// How far each list has slid open. The one before it folds away meanwhile.
+    folds: Vec<(List, Spring)>,
     symbol: Symbol,
     /// Whether the short list under the menu symbol shows
     options: bool,
+    options_shown: Spring,
+    /// How far the settings that aren't in the grid have slid open
+    spare_shown: Spring,
     /// The moment that movements are drawn for
     now: Instant,
     pub system: System,
     /// The rows of VPNs, which slide in and out
-    vpns: Vec<(ActiveVpn, Motion)>,
+    vpns: Vec<(ActiveVpn, Spring)>,
     /// Counts the changes of each part, so that an answer from before the last one can't undo it on
     /// screen
     changes: HashMap<Part, u64>,
@@ -133,9 +136,11 @@ impl Menu {
             open: None,
             hidden: Hidden::read(),
             editing: false,
-            slide: Motion::new(0.0, 240),
+            folds: Vec::new(),
             symbol: Symbol::default(),
             options: false,
+            options_shown: Spring::new(0.0, Pull::firm(0.24)),
+            spare_shown: Spring::fold(0.0),
             now: Instant::now(),
             system: System::default(),
             vpns: Vec::new(),
@@ -210,10 +215,13 @@ impl Menu {
     /// Closes everything inside it, for the next time.
     pub fn tidy(&mut self) {
         self.open = None;
-        self.options = false;
+        self.folds.clear();
         if self.editing {
             self.edit(false);
         }
+        self.options = false;
+        self.options_shown.jump(0.0);
+        self.spare_shown.jump(0.0);
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -224,9 +232,8 @@ impl Menu {
             Message::Mute(direction) => self.sound.toggle_mute(direction),
             Message::Device(id) => self.sound.choose(id),
             Message::Show(list) => {
-                self.open = (self.open != Some(list)).then_some(list);
                 self.now = Instant::now();
-                self.slide.restart(0.0, 1.0, self.now);
+                self.unfold((self.open != Some(list)).then_some(list));
             }
             Message::Point(on) => {
                 self.now = Instant::now();
@@ -242,11 +249,14 @@ impl Menu {
                 if self.editing {
                     self.edit(false);
                 } else {
-                    self.options = true;
-                    self.open = None;
+                    self.show_options(true);
+                    self.unfold(None);
                 }
             }
-            Message::CloseOptions => self.options = false,
+            Message::CloseOptions => {
+                self.now = Instant::now();
+                self.show_options(false);
+            }
             Message::Edit => self.edit(true),
             Message::Frame => self.now = Instant::now(),
             Message::Move(cell) => {
@@ -321,32 +331,60 @@ impl Menu {
         }
         for vpn in on {
             if self.vpns.iter().all(|(known, _)| known != vpn) {
-                let mut shown = Motion::new(0.0, 240);
+                let mut shown = Spring::fold(0.0);
                 shown.go(1.0, self.now);
                 self.vpns.push((vpn.clone(), shown));
             }
         }
     }
 
+    /// Lets a list slide open, and all others fold away.
+    fn unfold(&mut self, list: Option<List>) {
+        self.open = list;
+        let now = self.now;
+        self.folds
+            .retain(|(known, shown)| list == Some(*known) || shown.at(now) > 0.0);
+        if let Some(list) = list
+            && self.folds.iter().all(|(known, _)| *known != list)
+        {
+            self.folds.push((list, Spring::fold(0.0)));
+        }
+        for (known, shown) in &mut self.folds {
+            shown.go(f32::from(u8::from(list == Some(*known))), now);
+        }
+    }
+
+    fn show_options(&mut self, on: bool) {
+        self.options = on;
+        self.options_shown.go(f32::from(u8::from(on)), self.now);
+    }
+
     fn edit(&mut self, on: bool) {
         self.now = Instant::now();
         self.symbol.edit(on, self.now);
         self.editing = on;
-        self.options = false;
-        self.open = None;
+        self.spare_shown.go(f32::from(u8::from(on)), self.now);
+        self.show_options(false);
+        self.unfold(None);
     }
 
-    fn is_moving(&self) -> bool {
+    pub fn is_moving(&self) -> bool {
         // Asks about the moment on screen, so the end of a movement gets drawn too
-        let mut vpns = self.vpns.iter();
+        let vpns = self.vpns.iter().map(|(_, shown)| shown);
+        let folds = self.folds.iter().map(|(_, shown)| shown);
+        let others = [&self.options_shown, &self.spare_shown];
         self.symbol.is_moving(self.now)
-            || vpns.any(|(_, shown)| shown.is_moving(self.now))
-            || (self.open.is_some() && self.slide.is_moving(self.now))
+            || vpns
+                .chain(folds)
+                .chain(others)
+                .any(|shown| shown.is_moving(self.now))
     }
 
     /// How far this list is open. None if it is closed.
     fn progress(&self, list: List) -> Option<f32> {
-        (self.open == Some(list)).then(|| self.slide.at(self.now))
+        let (_, shown) = self.folds.iter().find(|(known, _)| *known == list)?;
+        let shown = shown.at(self.now);
+        (self.open == Some(list) || shown > 0.0).then_some(shown.clamp(0.0, 1.0))
     }
 
     /// All of it, without a surface behind it. Such a list is `WIDTH` wide.
@@ -370,14 +408,18 @@ impl Menu {
         } else if !self.vpns.is_empty() {
             groups.push(column(vpns).into());
         }
-        if self.editing && !hidden.is_empty() {
+        let spare_shown = self.spare_shown.at(self.now).clamp(0.0, 1.0);
+        let mut spare_tray: Option<Element<Message>> = None;
+        if (self.editing || spare_shown > 0.0) && !hidden.is_empty() {
             let spare = hidden.into_iter().map(|cell| {
                 // The icon that it has while it is on
                 let state = self.tile_state(cell);
                 let icon = state.icons[usize::from(!state.is_on)];
                 (icon, cell.label(), Message::Move(cell))
             });
-            groups.push(kit.tray(spare));
+            let tray = column![kit.separator(), kit.tray(spare)];
+            let tray = Slide::new(tray, spare_shown, kit.surface_color());
+            spare_tray = Some(tray.in_menu().into());
         }
         groups.extend(self.lines(kit));
 
@@ -389,6 +431,7 @@ impl Menu {
         let line = container(space().width(1).height(Length::Fill))
             .style(move |_: &Theme| container::Style::default().background(kit.line));
         let mut content = column![row![tiles, line, self.buttons(kit)].height(Length::Shrink)];
+        content = content.push(spare_tray);
         for group in groups {
             content = content.push(kit.separator()).push(group);
         }
@@ -398,16 +441,18 @@ impl Menu {
                 .padding(iced::padding::vertical(PAD))
                 .width(Length::Fill)
         ];
-        if self.options {
-            let options = kit.popover([
+        let options_shown = self.options_shown.at(self.now).clamp(0.0, 1.0);
+        if self.options || options_shown > 0.0 {
+            let rows = [
                 (Icon::Settings, "Add or remove settings", Message::Edit),
                 (Icon::Screenshot, "Take a screenshot", SCREENSHOT),
-            ]);
+            ];
+            let options = kit.popover(rows, options_shown);
             let behind = mouse_area(space().width(Length::Fill).height(Length::Fill))
                 .on_press(Message::CloseOptions);
             // Beside the symbol, which is the third button
             let place = iced::padding::right(48).top(PAD + 2.0 * BUTTON);
-            menu = menu.push(opaque(behind)).push(
+            menu = menu.push(self.options.then(|| opaque(behind))).push(
                 container(opaque(options))
                     .padding(place)
                     .align_x(iced::Right)
@@ -453,11 +498,11 @@ impl Menu {
                 kit.slider(volume, 100, !muted, Message::Volume),
                 Some((volume, Some(Message::Show(List::Outputs)))),
             ));
-            if open.is_some() {
+            if let Some(progress) = open {
                 let devices = self.sound_devices(kit, Direction::Output, open);
                 lines.push(
                     container(devices)
-                        .padding(iced::padding::horizontal(14).bottom(6))
+                        .padding(iced::padding::horizontal(14).bottom(6.0 * progress))
                         .into(),
                 );
             }
@@ -625,7 +670,7 @@ impl Menu {
         cell: Cell,
     ) -> (Element<'_, Message>, Option<Element<'_, Message>>) {
         let state = self.tile_state(cell);
-        let list = self.list_of(cell).filter(|_| !self.editing);
+        let list = self.list_of(cell);
         let open = list.as_ref().and_then(|(list, _)| self.progress(*list));
         let content = list
             .as_ref()
@@ -639,11 +684,13 @@ impl Menu {
             status: state.status,
             result: state.result,
             switch: state.switch,
-            list: list.map(|(list, holds)| tile::List {
-                holds,
-                is_open: open.is_some(),
-                show: Message::Show(list),
-            }),
+            list: list
+                .filter(|_| !self.editing)
+                .map(|(list, holds)| tile::List {
+                    holds,
+                    is_open: self.open == Some(list),
+                    show: Message::Show(list),
+                }),
             removes: self.editing,
         };
         if self.editing {

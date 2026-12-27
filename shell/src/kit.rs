@@ -15,7 +15,7 @@ use iced::{
 
 use crate::{
     dots::{Dots, Mark},
-    motion::Slide,
+    motion::{Back, Slide},
     switch::between,
     symbol::{self, Symbol},
 };
@@ -428,13 +428,18 @@ impl Colors {
                     width: 1.0,
                     radius: radius.into(),
                 },
-                shadow: Shadow {
-                    color: self.shadow,
-                    offset: Vector::new(0.0, 12.0),
-                    blur_radius: 32.0,
-                },
+                shadow: self.menu_shadow(),
                 ..container::Style::default()
             })
+    }
+
+    /// The shadow of a menu
+    fn menu_shadow(self) -> Shadow {
+        Shadow {
+            color: self.shadow,
+            offset: Vector::new(0.0, 12.0),
+            blur_radius: 32.0,
+        }
     }
 
     /// Lets content that is taller than the screen scroll. There is no bar for it.
@@ -510,6 +515,7 @@ impl Colors {
     pub fn popover<'a, M: Clone + 'a>(
         self,
         rows: impl IntoIterator<Item = (Icon, &'a str, M)>,
+        progress: f32,
     ) -> Element<'a, M> {
         let rows = rows.into_iter().map(|(icon, words, message)| {
             let content = row![
@@ -524,9 +530,16 @@ impl Colors {
                 .height(36)
                 .into()
         });
-        self.surface(container(column(rows)).padding(4), 12.0)
-            .width(220)
-            .into()
+        let back = Back {
+            color: self.surface,
+            line: self.line,
+            shadow: self.menu_shadow(),
+            radius: 12.0,
+            gap: 0.0,
+            spreads: true,
+        };
+        let rows = container(column(rows)).padding(4).width(220);
+        Slide::new(rows, progress, self.surface).back(back).into()
     }
 
     pub(crate) fn mark<'a, M: 'a>(
@@ -570,7 +583,9 @@ impl Colors {
             let both = [left, right].map(|tile| container(tile).width(Length::Fill).into());
             rows = rows
                 .push(row(both).spacing(TILE_GAP))
-                .push(left_list.or(right_list))
+                // Both, while one takes the place of the other
+                .push(left_list)
+                .push(right_list)
                 .push(space().height(TILE_GAP));
         }
         rows.into()
@@ -608,13 +623,16 @@ impl Colors {
         let Some(progress) = progress else {
             return container(rows).padding([0, 8]).into();
         };
-        let own = container(rows).padding(4).style(move |_: &Theme| {
-            container::Style::default()
-                .background(kit.surface)
-                .border(border::rounded(TILE_ROUND))
-        });
-        let own = container(own).padding(iced::padding::top(TILE_GAP));
-        Slide::new(own, progress, self.surface).into()
+        let back = Back {
+            color: kit.surface,
+            line: Color::TRANSPARENT,
+            shadow: Shadow::default(),
+            radius: TILE_ROUND,
+            gap: TILE_GAP,
+            spreads: false,
+        };
+        let own = container(rows).padding(4);
+        Slide::new(own, progress, self.surface).back(back).into()
     }
 
     /// The colours for a surface that lies on this one

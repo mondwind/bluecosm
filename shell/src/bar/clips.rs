@@ -81,7 +81,7 @@ impl Bar {
         if !self.keeps_clips() {
             // Nobody could see any more what is kept
             self.copied = Copied::default();
-        } else if !self.shows(Applet::Clipboard) && !self.is_shelf_open() {
+        } else if !self.is_seen(Applet::Clipboard) && !self.is_shelf_open() {
             self.copied.clips.forget();
         }
     }

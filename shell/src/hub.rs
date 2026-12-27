@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     islands,
     kit::{Colors, Icon},
-    motion::{Motion, mix},
+    motion::{Pull, Spring, mix},
     switch::between,
     weather::Place,
 };
@@ -39,8 +39,11 @@ const BESIDE: f32 = 44.0;
 /// Behind the symbol of the tab that is open
 const PILL: Size = Size::new(36.0, 28.0);
 const ICON: f32 = 16.0;
-/// How long the pill takes to another tab, in milliseconds
-const SLIDE: u64 = 420;
+/// How the pill goes to another tab
+const SLIDE: Pull = Pull {
+    time: 0.38,
+    hold: 0.85,
+};
 /// How long the pointer is on a tab before that opens, and how long if it is on its way down
 const SOON: Duration = Duration::from_millis(90);
 const LATER: Duration = Duration::from_millis(350);
@@ -372,7 +375,7 @@ pub struct Tabs<'a, M> {
 }
 
 struct State {
-    pill: Motion,
+    pill: Spring,
     now: Instant,
     pointed: Option<Spot>,
     pressed: Option<Spot>,
@@ -425,7 +428,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tabs<'_, M> {
 
     fn state(&self) -> tree::State {
         tree::State::new(State {
-            pill: Motion::new(self.setup.place(self.tab), SLIDE),
+            pill: Spring::new(self.setup.place(self.tab), SLIDE),
             now: Instant::now(),
             pointed: None,
             pressed: None,
@@ -464,7 +467,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tabs<'_, M> {
                     shell.request_redraw();
                 }
                 // The tabs came to the pointer while the hub opened
-                if self.open >= 1.0 && spot.is_some() && state.pointed != spot {
+                if self.open > 0.95 && spot.is_some() && state.pointed != spot {
                     self.point(state, spot, *now + SOON, shell);
                 }
                 if let Some(opens) = state.opens {

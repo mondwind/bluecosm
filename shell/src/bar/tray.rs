@@ -9,7 +9,7 @@ use std::{
 use bluecosm_shell::{
     applets::Sign,
     kit::Icon,
-    motion::{Motion, Slide},
+    motion::{Slide, Spring},
     panel::{Applet, Place},
     tray::{self, Address, Item, Kind, Programs, Row},
 };
@@ -32,7 +32,7 @@ pub struct Tray {
     open: Option<Address>,
     rows: Vec<Row>,
     /// The rows that show the rows under them, and how far
-    more: HashMap<i32, (bool, Motion)>,
+    more: HashMap<i32, (bool, Spring)>,
     /// Counts the menus that were opened, to tell them apart
     pub menus: usize,
 }
@@ -151,7 +151,7 @@ impl Bar {
             }
             Message::Changed => return self.refresh_tray(),
             Message::More(row) => {
-                let closed = || (false, Motion::new(0.0, 240));
+                let closed = || (false, Spring::fold(0.0));
                 let (is_open, motion) = self.tray.more.entry(row).or_insert_with(closed);
                 *is_open = !*is_open;
                 motion.go(f32::from(u8::from(*is_open)), self.now);
@@ -324,7 +324,8 @@ impl Bar {
             shown.push(kit.program_row(&row.label, mark, more, indent, press));
             if let Some(progress) = more.filter(|more| *more > 0.0) {
                 let rows = column(self.program_rows(&row.rows, indent + inner));
-                shown.push(Slide::new(rows, progress, kit.surface_color()).into());
+                let rows = Slide::new(rows, progress, kit.surface_color());
+                shown.push(rows.in_menu().into());
             }
         }
         shown

@@ -7,7 +7,7 @@ use bluecosm_shell::{
     desk::Wish,
     inbox::{self, Inbox, Note},
     kit::Icon,
-    motion::{Motion, Slide},
+    motion::{Slide, Spring},
     panel::Applet,
 };
 use iced::{
@@ -24,7 +24,7 @@ const HEIGHT: f32 = 380.0;
 pub struct Notes {
     pub inbox: Inbox,
     /// The apps that show all of theirs, and how far
-    more: HashMap<String, (bool, Motion)>,
+    more: HashMap<String, (bool, Spring)>,
 }
 
 impl Notes {
@@ -63,7 +63,7 @@ impl Bar {
             Message::ClearAll => inbox.clear(|_| true),
             Message::Undo => inbox.undo(),
             Message::More(app) => {
-                let closed = || (false, Motion::new(0.0, 240));
+                let closed = || (false, Spring::fold(0.0));
                 let (is_open, motion) = self.notes.more.entry(app).or_insert_with(closed);
                 *is_open = !*is_open;
                 motion.go(f32::from(u8::from(*is_open)), self.now);
@@ -74,7 +74,7 @@ impl Bar {
 
     /// Once the menu is gone, what was cleared in it can't come back.
     pub fn forget_cleared(&mut self) -> Task<super::Message> {
-        if self.shows(Applet::Notifications) {
+        if self.is_seen(Applet::Notifications) {
             return Task::none();
         }
         self.notes.more.clear();
