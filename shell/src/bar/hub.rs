@@ -53,6 +53,8 @@ pub struct Hub {
     pub is_held: bool,
     /// Whether pointing opened it and the clock wasn't clicked since
     is_fresh: bool,
+    /// Whether somebody has seen it since it opened. It also opens by itself when the time is up.
+    is_seen: bool,
     /// Counts what it waits for, so that only the last one happens
     waits: u32,
     /// What the pointer is on
@@ -114,6 +116,7 @@ impl Hub {
             at: None,
             is_held: false,
             is_fresh: false,
+            is_seen: false,
             waits: 0,
             spot: None,
             turn: Motion::new(1.0, TURN),
@@ -193,7 +196,7 @@ impl Hub {
         self.is_fresh = false;
         self.spot = None;
         self.todo.forget();
-        if self.timer.is_done() && self.tab == Tab::Timer {
+        if self.is_seen && self.timer.is_done() && self.tab == Tab::Timer {
             self.timer.cancel();
         }
     }
@@ -240,6 +243,7 @@ impl Bar {
         self.hub.tab = tab;
         self.hub.turn.jump(1.0);
         self.hub.at = Some(window);
+        self.hub.is_seen = true;
         self.hub.spot = None;
         (self.hub.month, self.hub.day) = (None, None);
         self.draws = true;
@@ -284,6 +288,7 @@ impl Bar {
         match message {
             Message::Middle(window, Middle::Enter) => {
                 self.hub.waits += 1;
+                self.hub.is_seen = true;
                 let opens = self.panel.hub.opens_by_pointing && !self.arranges;
                 if opens && !self.has_open_menu() {
                     return self.hub.wait(OPENS, |wait| Message::Open(window, wait));
@@ -453,6 +458,7 @@ impl Bar {
             && let Some(window) = self.window_in_use()
         {
             self.open_hub(window, Some(Tab::Timer));
+            self.hub.is_seen = false;
             return self.hub.wait(SHOWS, Message::Close);
         }
         Task::none()
