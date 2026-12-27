@@ -35,5 +35,6 @@ check "ujust works" ujust --list
 check "unsigned images are rejected by default" bash -c \
     'p=/etc/containers/policy.json; [[ -f $p ]] || p=/usr/share/containers/policy.json; jq -e ".default[0].type == \"reject\"" $p'
 check "network and DNS work" curl -fsSI --retry 3 --max-time 15 https://dl.flathub.org/repo/flathub.flatpakrepo
+check "nothing blocks bootc updates at shutdown" bash -c '! systemctl is-active boot.automount'
 check "SELinux is enforcing" bash -c '[[ $(getenforce) == Enforcing ]]'
 exit "${failed}"
