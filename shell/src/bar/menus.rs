@@ -6,17 +6,19 @@ use bluecosm_shell::{
     almanac::Month,
     desk::Wish,
     kit::{Colors, End, Icon},
-    panel::{Applet, Edge},
+    panel::{Applet, Edge, Place},
     power::{Battery, Flow, Mode},
     quick_menu::{List, WIDTH},
     quiet,
     sound::Direction,
 };
-use iced::Element;
+use iced::{Element, widget::space};
 use jiff::ToSpan as _;
 
 use super::{Bar, Message};
 
+/// Between a menu and the edge of its island
+const PAD: f32 = 6.0;
 const DAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
 impl Bar {
@@ -89,7 +91,8 @@ impl Bar {
         }
     }
 
-    /// The rows of a menu, with a line between them and the applets
+    /// The rows of a menu. In the middle a line sets them apart from the applets. Elsewhere the shape of
+    /// the island does.
     pub fn framed<'a>(
         &self,
         kit: Colors,
@@ -99,7 +102,13 @@ impl Bar {
             Edge::Top => 0,
             Edge::Bottom => rows.len(),
         };
-        rows.insert(place, kit.separator());
+        let mut open = self.screens.iter().filter_map(|screen| screen.menu);
+        let apart = if open.any(|menu| menu.place == Place::Middle) {
+            kit.separator()
+        } else {
+            space().height(PAD).into()
+        };
+        rows.insert(place, apart);
         kit.menu(rows, self.panel.edge)
     }
 

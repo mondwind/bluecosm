@@ -185,6 +185,15 @@ pub enum Shape {
     OneLine,
 }
 
+/// How a menu belongs to the island that it opens from
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Menus {
+    /// The island stands on its menu
+    Tab,
+    /// There is room between them
+    Pieces,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Edge {
     Top,
@@ -257,6 +266,7 @@ pub struct Panel {
     /// Whether the workspace in use shows a line for each of its windows
     pub window_lines: bool,
     pub shape: Shape,
+    pub menus: Menus,
     pub one_line_when_maximized: bool,
     pub edge: Edge,
     /// The name of the display that has the panel, such as `DP-1`. None is all of them.
@@ -291,6 +301,7 @@ impl Default for Panel {
             with_text: vec![Applet::Battery, Applet::SystemLoad, Applet::DateTime],
             window_lines: true,
             shape: Shape::Islands,
+            menus: Menus::Tab,
             one_line_when_maximized: true,
             edge: Edge::Top,
             display: None,
@@ -445,6 +456,7 @@ mod tests {
         panel.remove(Applet::InputSource);
         panel.toggle_text(Applet::Tiling);
         panel.display = Some("DP-1".to_owned());
+        panel.menus = Menus::Pieces;
         let words = ron::ser::to_string_pretty(&panel, ron::ser::PrettyConfig::default());
         assert_eq!(Panel::parse(&words.unwrap()), panel);
     }

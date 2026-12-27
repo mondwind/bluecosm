@@ -974,6 +974,7 @@ impl Bar {
         let open = screen.open.at(self.now);
         let setting = Setting {
             edge: self.panel.edge,
+            menus: self.panel.menus,
             gap: self.gap.at(self.now) * (1.0 - strip),
             square: self.square.at(self.now).max(strip),
             strip,
