@@ -13,26 +13,32 @@ use std::{
 use crate::{
     bluetooth::Bluetooth,
     config::{DARK_MODE, DO_NOT_DISTURB, Setting},
-    kit::{Colors, Corner, End, Icon, SymbolEvents},
+    kit::{Colors, End, Icon, SymbolEvents},
     motion::Motion,
     network::ActiveVpn,
     power::Mode,
     sound::{self, Direction, Sound},
     symbol::Symbol,
     system::{self, Change, Details, Part, System},
-    themes, watch,
+    themes,
+    tile::{self, Tile},
+    watch,
     wifi::Wifi,
 };
 
 use iced::{
-    Element, Length, Subscription, Task,
+    Element, Length, Subscription, Task, Theme,
     widget::{column, container, mouse_area, opaque, row, space, stack},
     window,
 };
 
 use layout::{Cell, Hidden};
 
-pub const WIDTH: f32 = 360.0;
+pub const WIDTH: f32 = 400.0;
+/// The buttons beside the tiles
+const BUTTON: f32 = 36.0;
+/// Above and below everything
+const PAD: f32 = 10.0;
 /// Lists show this many networks or devices. The settings have the rest.
 const MOST: usize = 6;
 
@@ -57,6 +63,17 @@ pub struct Menu {
     /// Counts the changes of each part, so that an answer from before the last one can't undo it on
     /// screen
     changes: HashMap<Part, u64>,
+}
+
+/// What is on a tile
+struct State {
+    is_on: bool,
+    /// What it shows now, and after a click
+    icons: [Icon; 2],
+    status: String,
+    /// What a click does, in words
+    result: &'static str,
+    switch: Message,
 }
 
 const SCREENSHOT: Message = Message::Open(&["cosmic-screenshot"]);
@@ -340,8 +357,8 @@ impl Menu {
         let (hidden, shown): (Vec<_>, Vec<_>) =
             available.partition(|cell| self.hidden.contains(*cell));
         if !shown.is_empty() {
-            let cells = shown.into_iter().map(|cell| self.cell(kit, cell));
-            groups.push(kit.grid(cells.collect()));
+            let tiles = shown.into_iter().map(|cell| self.tile(kit, cell));
+            groups.push(kit.halves(tiles.collect()));
         }
         // They belong to the grid, so there is no line between them
         let vpns = self.vpns.iter().map(|(vpn, shown)| {
@@ -355,20 +372,32 @@ impl Menu {
         }
         if self.editing && !hidden.is_empty() {
             let spare = hidden.into_iter().map(|cell| {
-                let (icon, _, _) = self.state(cell);
+                // The icon that it has while it is on
+                let state = self.tile_state(cell);
+                let icon = state.icons[usize::from(!state.is_on)];
                 (icon, cell.label(), Message::Move(cell))
             });
             groups.push(kit.tray(spare));
         }
         groups.extend(self.lines(kit));
 
-        let mut content = column![];
+        // The tiles come first, beside the buttons, which stay where they are when a list opens
+        let mut groups = groups.into_iter();
+        let tiles = container(groups.next())
+            .width(Length::Fill)
+            .padding(iced::padding::left(14).right(10));
+        let line = container(space().width(1).height(Length::Fill))
+            .style(move |_: &Theme| container::Style::default().background(kit.line));
+        let mut content = column![row![tiles, line, self.buttons(kit)].height(Length::Shrink)];
         for group in groups {
             content = content.push(kit.separator()).push(group);
         }
-        // The top row stays in reach when the rest has to scroll
-        let content = column![self.header(kit), kit.scroll(content)];
-        let mut menu = stack![container(content).padding([10, 0]).width(Length::Fill)];
+        let content = kit.scroll(content);
+        let mut menu = stack![
+            container(content)
+                .padding(iced::padding::vertical(PAD))
+                .width(Length::Fill)
+        ];
         if self.options {
             let options = kit.popover([
                 (Icon::Settings, "Add or remove settings", Message::Edit),
@@ -376,15 +405,20 @@ impl Menu {
             ]);
             let behind = mouse_area(space().width(Length::Fill).height(Length::Fill))
                 .on_press(Message::CloseOptions);
-            let place = iced::padding::left(10).top(50);
-            menu = menu
-                .push(opaque(behind))
-                .push(container(opaque(options)).padding(place));
+            // Beside the symbol, which is the third button
+            let place = iced::padding::right(48).top(PAD + 2.0 * BUTTON);
+            menu = menu.push(opaque(behind)).push(
+                container(opaque(options))
+                    .padding(place)
+                    .align_x(iced::Right)
+                    .width(Length::Fill),
+            );
         }
         menu.into()
     }
 
-    fn header(&self, kit: Colors) -> Element<'_, Message> {
+    /// What is beside the tiles: power, lock, the menu symbol and the settings
+    fn buttons(&self, kit: Colors) -> Element<'_, Message> {
         let events = SymbolEvents {
             enter: Message::Point(true),
             exit: Message::Point(false),
@@ -392,23 +426,19 @@ impl Menu {
             release: Message::Release,
         };
         let state = (self.options, self.editing);
-        row![
-            kit.symbol(&self.symbol, self.now, state, events),
-            space().width(Length::Fill),
-            kit.icon_button(Icon::Settings, Message::Settings(Vec::new())),
-            kit.icon_button(Icon::Lock, Message::Open(&["loginctl", "lock-session"])),
+        column![
             kit.icon_button(Icon::Power, Message::Open(&["cosmic-osd", "shutdown"])),
+            kit.icon_button(Icon::Lock, Message::Open(&["loginctl", "lock-session"])),
+            kit.symbol(&self.symbol, self.now, state, events),
+            kit.icon_button(Icon::Settings, Message::Settings(Vec::new())),
         ]
-        .spacing(4)
-        .padding([0, 10])
-        .align_y(iced::Center)
+        .padding([0, 6])
         .into()
     }
 
     /// Volume, brightness and power mode. None if this computer has none of them.
     fn lines(&self, kit: Colors) -> Option<Element<'_, Message>> {
         let mut lines: Vec<Element<Message>> = Vec::new();
-        let more = self.system.brightness.is_some() || self.system.power.is_some();
         if let Some(volume) = self.sound.volume() {
             let muted = self.sound.muted(Direction::Output) == Some(true);
             let speaker = if muted || volume == 0 {
@@ -421,20 +451,22 @@ impl Menu {
                 speaker,
                 Some(Message::Mute(Direction::Output)),
                 kit.slider(volume, 100, !muted, Message::Volume),
-                Some((open, Message::Show(List::Outputs))),
+                Some((volume, Some(Message::Show(List::Outputs)))),
             ));
             if open.is_some() {
-                lines.push(self.sound_devices(kit, Direction::Output, open));
-                if more {
-                    lines.push(kit.separator());
-                }
+                let devices = self.sound_devices(kit, Direction::Output, open);
+                lines.push(
+                    container(devices)
+                        .padding(iced::padding::horizontal(14).bottom(6))
+                        .into(),
+                );
             }
         }
         if let Some(brightness) = self.system.brightness {
             let slider = kit.slider(brightness, 100, true, |percent| {
                 Message::Change(Change::Brightness(percent))
             });
-            lines.push(kit.line(Icon::Brightness, None, slider, None));
+            lines.push(kit.line(Icon::Brightness, None, slider, Some((brightness, None))));
         }
         if let Some(power) = &self.system.power
             && power.modes.len() > 1
@@ -465,82 +497,161 @@ impl Menu {
         }
     }
 
-    /// The icon of a setting, whether it is on, and what a click does
-    fn state(&self, cell: Cell) -> (Icon, bool, Message) {
+    /// What is on the tile of a setting
+    fn tile_state(&self, cell: Cell) -> State {
+        // The icon that shows it is on, and the one for off
+        let state = |on: bool,
+                     [lit, unlit]: [Icon; 2],
+                     status: &str,
+                     [off, turn_on]: [&'static str; 2],
+                     switch: Message| State {
+            is_on: on,
+            icons: if on { [lit, unlit] } else { [unlit, lit] },
+            status: status.to_owned(),
+            result: if on { off } else { turn_on },
+            switch,
+        };
         match cell {
             Cell::Wifi => {
-                let on = self.system.wifi.as_ref().is_some_and(|wifi| wifi.on);
+                let wifi = self.system.wifi.as_ref();
+                let on = wifi.is_some_and(|wifi| wifi.on);
+                let network = wifi.and_then(|wifi| wifi.connected.as_deref());
+                let status = if on {
+                    network.unwrap_or("Not connected")
+                } else {
+                    "Off"
+                };
+                let icons = [Icon::Wifi, Icon::WifiOff];
                 let switch = Message::Change(Change::Wifi(!on));
-                (Icon::Wifi, on, switch)
+                state(on, icons, status, ["Go offline", "Turn on"], switch)
             }
             Cell::Bluetooth => {
-                let on = self.system.bluetooth.as_ref().is_some_and(Bluetooth::is_on);
+                let bluetooth = self.system.bluetooth.as_ref();
+                let on = bluetooth.is_some_and(Bluetooth::is_on);
+                let device = bluetooth
+                    .filter(|_| on)
+                    .and_then(|it| it.paired().find(|device| device.connected));
+                let status = match device {
+                    Some(device) => &device.name,
+                    None if on => "Not connected",
+                    None => "Off",
+                };
+                let icons = [Icon::Bluetooth, Icon::BluetoothOff];
                 let switch = Message::Change(Change::Bluetooth(!on));
-                (Icon::Bluetooth, on, switch)
+                state(on, icons, status, ["Turn off", "Turn on"], switch)
             }
             Cell::Keyboard => {
                 let light = self.system.keyboard;
                 let on = light.is_some_and(|light| light.level > 0);
-                let level = if on {
-                    0
-                } else {
-                    light.map_or(0, |light| light.max)
-                };
+                let status = light.and_then(|light| {
+                    let mut choices = light.choices().into_iter();
+                    choices.find(|(_, level)| *level == light.nearest())
+                });
+                let level = light.filter(|_| !on).map_or(0, |light| light.max);
+                let icons = [Icon::Keyboard, Icon::KeyboardOff];
                 let switch = Message::Change(Change::KeyboardLight(level));
-                (Icon::Keyboard, on, switch)
+                let status = status.map_or("Off", |(name, _)| name);
+                state(on, icons, status, ["Turn off", "Turn on"], switch)
             }
             Cell::Microphone => {
                 let on = self.sound.muted(Direction::Input) == Some(false);
-                let icon = if on {
-                    Icon::Microphone
-                } else {
-                    Icon::MicrophoneOff
-                };
-                (icon, on, Message::Mute(Direction::Input))
+                let icons = [Icon::Microphone, Icon::MicrophoneOff];
+                let status = if on { "On" } else { "Muted" };
+                let switch = Message::Mute(Direction::Input);
+                state(on, icons, status, ["Mute", "Unmute"], switch)
             }
             Cell::Quiet => {
                 let on = self.do_not_disturb;
-                (Icon::DoNotDisturb, on, Message::DoNotDisturb)
+                let icons = [Icon::DoNotDisturb, Icon::Bell];
+                let status = if on { "Banners wait" } else { "Off" };
+                let results = ["Let banners in", "Hold banners back"];
+                state(on, icons, status, results, Message::DoNotDisturb)
             }
-            Cell::DarkMode => (Icon::Dark, self.dark, Message::DarkMode),
+            Cell::DarkMode => {
+                let icons = [Icon::Dark, Icon::Brightness];
+                let status = if self.dark { "On" } else { "Off" };
+                let results = ["Turn light", "Turn dark"];
+                state(self.dark, icons, status, results, Message::DarkMode)
+            }
             Cell::Airplane => {
                 let on = self.system.airplane() == Some(true);
+                let icons = [Icon::Airplane, Icon::AirplaneOff];
+                let status = if on { "On" } else { "Off" };
                 let switch = Message::Change(Change::Airplane(!on));
-                (Icon::Airplane, on, switch)
+                state(on, icons, status, ["Go online", "Go offline"], switch)
             }
-            Cell::Screenshot => (Icon::Screenshot, false, SCREENSHOT),
+            Cell::Screenshot => {
+                let icons = [Icon::Screenshot; 2];
+                state(false, icons, "Of the screen", ["", "Take one"], SCREENSHOT)
+            }
         }
     }
 
-    /// A setting in the grid, and its list if that is open
-    fn cell(
+    /// What the list of a setting has, in a few words. None if it has no list.
+    fn list_of(&self, cell: Cell) -> Option<(List, String)> {
+        let count = |count: usize, one: &str| match count {
+            1 => format!("1 {one}"),
+            count => format!("{count} {one}s"),
+        };
+        Some(match cell {
+            Cell::Wifi => {
+                let networks = &self.system.wifi.as_ref()?.networks;
+                let near = networks.iter().filter(|it| it.is_in_range()).count();
+                // They are only asked for once the list is open
+                let holds = if near == 0 {
+                    "Networks".to_owned()
+                } else {
+                    count(near, "network")
+                };
+                (List::Wifi, holds)
+            }
+            Cell::Bluetooth => {
+                let devices = self.system.bluetooth.as_ref()?.paired().count();
+                (List::Bluetooth, count(devices, "device"))
+            }
+            Cell::Keyboard => (List::KeyboardLight, "Brightness".to_owned()),
+            Cell::Microphone => {
+                let inputs = self.sound.devices(Direction::Input).len();
+                (List::Microphones, count(inputs, "input"))
+            }
+            Cell::Quiet | Cell::DarkMode | Cell::Airplane | Cell::Screenshot => return None,
+        })
+    }
+
+    /// The tile of a setting, and its list if that is open
+    fn tile(
         &self,
         kit: Colors,
         cell: Cell,
     ) -> (Element<'_, Message>, Option<Element<'_, Message>>) {
-        let (icon, on, switch) = self.state(cell);
-        let connected = |wifi: &Wifi| wifi.connected.clone().filter(|_| wifi.on);
-        let network = (cell == Cell::Wifi)
-            .then(|| self.system.wifi.as_ref().and_then(connected))
-            .flatten();
-        let name = network.as_deref().unwrap_or(cell.label());
-        if self.editing {
-            let remove = Message::Move(cell);
-            return (kit.cell(icon, name, on, remove, Corner::Remove), None);
-        }
-        let list = match cell {
-            Cell::Wifi => List::Wifi,
-            Cell::Bluetooth => List::Bluetooth,
-            Cell::Keyboard => List::KeyboardLight,
-            Cell::Microphone => List::Microphones,
-            _ => return (kit.cell(icon, name, on, switch, Corner::Empty), None),
+        let state = self.tile_state(cell);
+        let list = self.list_of(cell).filter(|_| !self.editing);
+        let open = list.as_ref().and_then(|(list, _)| self.progress(*list));
+        let content = list
+            .as_ref()
+            .zip(open)
+            .and_then(|((list, _), progress)| self.list(kit, *list, Some(progress)));
+        let mut tile = Tile {
+            kit,
+            icons: state.icons,
+            is_on: state.is_on,
+            name: cell.label(),
+            status: state.status,
+            result: state.result,
+            switch: state.switch,
+            list: list.map(|(list, holds)| tile::List {
+                holds,
+                is_open: open.is_some(),
+                show: Message::Show(list),
+            }),
+            removes: self.editing,
         };
-        let open = self.progress(list);
-        let show = Message::Show(list);
-        (
-            kit.cell(icon, name, on, switch, Corner::List { open, show }),
-            open.and_then(|progress| self.list(kit, list, Some(progress))),
-        )
+        if self.editing {
+            tile.icons[1] = tile.icons[0];
+            tile.result = "Take out";
+            tile.switch = Message::Move(cell);
+        }
+        (tile.into(), content)
     }
 
     /// One of its lists, for an applet that has only that
@@ -549,6 +660,8 @@ impl Menu {
     }
 
     fn list(&self, kit: Colors, list: List, progress: Option<f32>) -> Option<Element<'_, Message>> {
+        // Rows that slide open lie on a surface of their own
+        let rows_kit = progress.map_or(kit, |_| kit.inset());
         match list {
             List::Outputs => Some(self.sound_devices(kit, Direction::Output, progress)),
             List::Microphones => Some(self.sound_devices(kit, Direction::Input, progress)),
@@ -561,7 +674,7 @@ impl Menu {
                 let light = self.system.keyboard?;
                 let rows = light.choices().into_iter().map(|(name, level)| {
                     let choose = Message::Change(Change::KeyboardLight(level));
-                    kit.choice(name, level == light.nearest(), End::Empty, choose)
+                    rows_kit.choice(name, level == light.nearest(), End::Empty, choose)
                 });
                 let settings = Message::Open(&["cosmic-settings", "keyboard"]);
                 Some(kit.list(rows.collect(), "Keyboard settings", settings, progress))
@@ -576,14 +689,17 @@ impl Menu {
         progress: Option<f32>,
     ) -> Element<'_, Message> {
         let devices = self.sound.devices(direction).into_iter();
-        let rows = devices
-            .map(|(id, name, chosen)| kit.choice(&name, chosen, End::Empty, Message::Device(id)));
+        let rows_kit = progress.map_or(kit, |_| kit.inset());
+        let rows = devices.map(|(id, name, chosen)| {
+            rows_kit.choice(&name, chosen, End::Empty, Message::Device(id))
+        });
         let settings = Message::Settings(vec!["sound".to_owned()]);
         kit.list(rows.collect(), "Sound settings", settings, progress)
     }
 }
 
 fn networks(kit: Colors, wifi: &Wifi, progress: Option<f32>) -> Element<'_, Message> {
+    let rows_kit = progress.map_or(kit, |_| kit.inset());
     let settings = |network: Option<&str>| {
         let arguments = ["wifi"].into_iter().chain(network);
         Message::Settings(arguments.map(str::to_owned).collect())
@@ -595,9 +711,9 @@ fn networks(kit: Colors, wifi: &Wifi, progress: Option<f32>) -> Element<'_, Mess
         .peekable();
     let rows = if !wifi.on {
         let turn_on = Message::Change(Change::Wifi(true));
-        vec![kit.choice("Turn on Wi-Fi", false, End::Empty, turn_on)]
+        vec![rows_kit.choice("Turn on Wi-Fi", false, End::Empty, turn_on)]
     } else if networks.peek().is_none() {
-        vec![kit.note("Looking for networks")]
+        vec![rows_kit.note("Looking for networks")]
     } else {
         let networks = networks.take(MOST).map(|network| {
             let join = Message::Change(Change::Network(network.clone()));
@@ -609,7 +725,7 @@ fn networks(kit: Colors, wifi: &Wifi, progress: Option<f32>) -> Element<'_, Mess
             } else {
                 (End::Empty, join)
             };
-            kit.choice(&network.name, network.connected, end, message)
+            rows_kit.choice(&network.name, network.connected, end, message)
         });
         networks.collect()
     };
@@ -621,11 +737,12 @@ fn bluetooth_devices(
     bluetooth: &Bluetooth,
     progress: Option<f32>,
 ) -> Element<'_, Message> {
+    let rows_kit = progress.map_or(kit, |_| kit.inset());
     let rows = if !bluetooth.is_on() {
         let turn_on = Message::Change(Change::Bluetooth(true));
-        vec![kit.choice("Turn on Bluetooth", false, End::Empty, turn_on)]
+        vec![rows_kit.choice("Turn on Bluetooth", false, End::Empty, turn_on)]
     } else if bluetooth.paired().next().is_none() {
-        vec![kit.note("No paired devices")]
+        vec![rows_kit.note("No paired devices")]
     } else {
         let devices = bluetooth.paired().take(MOST).map(|device| {
             let connect = Message::Change(Change::Device(device.clone()));
@@ -634,7 +751,7 @@ fn bluetooth_devices(
             } else {
                 End::Empty
             };
-            kit.choice(&device.name, device.connected, end, connect)
+            rows_kit.choice(&device.name, device.connected, end, connect)
         });
         devices.collect()
     };

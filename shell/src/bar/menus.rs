@@ -44,7 +44,7 @@ impl Bar {
                 let devices = self.quick.only(kit, List::Outputs)?.map(Message::Quick);
                 Some((
                     self.framed(kit, vec![line, kit.separator(), devices]),
-                    WIDTH,
+                    360.0,
                 ))
             }
             Applet::StatusArea => Some((self.program_menu(), 280.0)),

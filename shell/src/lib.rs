@@ -69,6 +69,7 @@ pub mod switch;
 pub mod symbol;
 pub mod system;
 pub mod themes;
+mod tile;
 pub mod tray;
 pub mod wallpapers;
 pub mod watch;
