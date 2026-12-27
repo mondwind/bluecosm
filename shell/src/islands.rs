@@ -46,7 +46,7 @@ const SPARE: f32 = 64.0;
 const EDGE: f32 = 2.0;
 
 /// Between the row and a menu that is a piece of its own
-const APART: f32 = 6.0;
+pub const APART: f32 = 6.0;
 /// The corners of a menu that is a piece of its own
 const PIECE: f32 = 20.0;
 /// The corners of an island with its menu, which are those of a leaf like in a tile that is on: two
@@ -75,8 +75,9 @@ pub struct Island<'a, M> {
     pub extras: Vec<Item<'a, M>>,
     /// The menu, which one it is, and how wide it wants to be
     pub menu: Option<(Element<'a, M>, MenuId, f32)>,
-    /// Whether the menu reaches behind the row, so that it can have something beside it
-    pub is_behind: bool,
+    /// How wide the row gets if the menu has something in it as well, beside the applets. The menu then
+    /// starts with the row.
+    pub shared: Option<f32>,
     /// How far it is open
     pub open: f32,
     pub paint: Paint,
@@ -93,15 +94,6 @@ pub struct Paint {
     pub radius: f32,
 }
 
-/// What the pointer does with the island in the middle
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Middle {
-    Enter,
-    Leave,
-    /// Something in its menu is pressed, and not in its row
-    Press,
-}
-
 /// How the islands sit on the screen
 #[derive(Debug, Clone, Copy)]
 pub struct Setting {
@@ -115,18 +107,28 @@ pub struct Setting {
     pub strip: f32,
     /// How far everything has moved out of the screen, from 0 to 1
     pub hidden: f32,
-    /// How much larger than drawn everything is on screen
     /// How high the screen is
     pub height: f32,
+    /// How much larger than drawn everything is on screen
     pub scale: f32,
     /// Whether applets can be dragged
     pub arranges: bool,
-    /// Whether the whole surface takes clicks, to close what is open
+    /// Whether the whole surface takes clicks, to close what is open. Otherwise only the islands do.
     pub is_open: bool,
 }
 
 /// Says what was dropped, and where
 type OnDrop<'a, M> = Box<dyn Fn(Applet, Option<(Place, usize)>) -> M + 'a>;
+
+/// What the pointer does
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Pointed {
+    /// It is on an island, and on an applet of it if there is one
+    At(Place, Option<Applet>),
+    Away,
+    /// It presses something in an open menu, and not in the row
+    Press,
+}
 
 pub struct Islands<'a, M> {
     islands: Vec<Island<'a, M>>,
@@ -135,16 +137,15 @@ pub struct Islands<'a, M> {
     outside: Option<M>,
     right: Option<M>,
     drop: Option<OnDrop<'a, M>>,
-    middle: Option<Box<dyn Fn(Middle) -> M + 'a>>,
+    point: Option<Box<dyn Fn(Pointed) -> M + 'a>>,
 }
 
 struct State {
-    /// Whether the pointer is on the island in the middle
-    is_in_middle: bool,
     /// The menu that each island had, and how high and wide it was before
     menus: Vec<Refit>,
     now: Instant,
     drag: Option<Drag>,
+    pointed: Pointed,
 }
 
 struct Refit {
@@ -178,14 +179,22 @@ struct Outline {
 }
 
 impl Outline {
-    fn holds(&self, at: Point) -> bool {
-        // The room between them belongs to both
-        let gap = Rectangle {
-            y: self.row.y.min(self.menu.y),
-            height: self.row.height + (self.menu.y - self.row.y).abs(),
-            ..self.row
+    /// The row with the room between the two, which belongs to both
+    fn gap(&self) -> Rectangle {
+        let (top, bottom) = if self.row.y < self.menu.y {
+            (self.row.y, self.menu.y)
+        } else {
+            (self.menu.y + self.menu.height, self.row.y + self.row.height)
         };
-        self.row.contains(at) || self.menu.contains(at) || gap.contains(at)
+        Rectangle {
+            y: top,
+            height: bottom - top,
+            ..self.row
+        }
+    }
+
+    fn holds(&self, at: Point) -> bool {
+        self.gap().contains(at) || self.menu.contains(at)
     }
 }
 
@@ -237,8 +246,19 @@ fn is_from_right(place: Place) -> bool {
     matches!(place, Place::FarRight | Place::LeftOfCentre)
 }
 
-/// The corner inside and the one beside it, for a menu that is this much wider than its row
-fn shoulder(room: f32) -> (f32, f32) {
+/// Where the round corners of a leaf are. The middle has them like a tile.
+fn is_leaf_from_right(place: Place) -> bool {
+    place == Place::Middle || is_from_right(place)
+}
+
+/// The corner inside and the one beside it, for a menu that is this much wider than its row. In the
+/// middle, half of that is at each side.
+fn shoulder(place: Place, room: f32) -> (f32, f32) {
+    let room = if place == Place::Middle {
+        room / 2.0
+    } else {
+        room
+    };
     let inside = (room * 0.4).min(INSIDE);
     (inside, (room - inside).clamp(0.0, LEAF))
 }
@@ -259,14 +279,8 @@ impl<'a, M> Islands<'a, M> {
             outside: None,
             right: None,
             drop: None,
-            middle: None,
+            point: None,
         }
-    }
-
-    /// Says what the pointer does with the island in the middle.
-    pub fn on_middle(mut self, message: impl Fn(Middle) -> M + 'a) -> Self {
-        self.middle = Some(Box::new(message));
-        self
     }
 
     /// What a click beside the islands does
@@ -284,6 +298,12 @@ impl<'a, M> Islands<'a, M> {
     /// Says where something was dropped. None is anywhere but in the panel.
     pub fn on_drop(mut self, message: impl Fn(Applet, Option<(Place, usize)>) -> M + 'a) -> Self {
         self.drop = Some(Box::new(message));
+        self
+    }
+
+    /// Says what the pointer does.
+    pub fn on_point(mut self, message: impl Fn(Pointed) -> M + 'a) -> Self {
+        self.point = Some(Box::new(message));
         self
     }
 
@@ -335,10 +355,8 @@ impl<'a, M> Islands<'a, M> {
         }
     }
 
-    fn form(&self, place: Place) -> Form {
+    fn form(&self) -> Form {
         match self.setting.menus {
-            // The middle grows from the clock to both sides
-            _ if place == Place::Middle => Form::Whole,
             Menus::Pieces => Form::Pieces,
             // On the line there is nothing beside the row to leave open
             Menus::Tab if self.setting.strip > 0.5 => Form::Whole,
@@ -348,7 +366,7 @@ impl<'a, M> Islands<'a, M> {
 
     /// Where the parts of an island are. None if it is in one part.
     fn outline(&self, island: &Island<'_, M>, area: Rectangle, row: f32) -> Option<Outline> {
-        let form = self.form(island.place);
+        let form = self.form();
         if form == Form::Whole || island.open <= 0.0 || island.menu.is_none() {
             return None;
         }
@@ -357,10 +375,10 @@ impl<'a, M> Islands<'a, M> {
             _ => 0.0,
         };
         let width = row.min(area.width);
-        let x = if is_from_right(island.place) {
-            area.x + area.width - width
-        } else {
-            area.x
+        let x = match island.place {
+            Place::Middle => area.x + (area.width - width) / 2.0,
+            place if is_from_right(place) => area.x + area.width - width,
+            _ => area.x,
         };
         let height = (area.height - HEIGHT - gap).max(0.0);
         let (row_y, menu_y) = match self.setting.edge {
@@ -464,9 +482,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
         };
         tree::State::new(State {
             menus: self.islands.iter().map(|_| refit()).collect(),
-            is_in_middle: false,
             now: Instant::now(),
             drag: None,
+            pointed: Pointed::Away,
         })
     }
 
@@ -494,12 +512,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
         let mut trees = tree.children.iter_mut();
         let setting = self.setting;
         let limits = layout::Limits::new(Size::ZERO, Size::new(screen.width, HEIGHT));
-        let forms: Vec<Form> = self.islands.iter().map(|it| self.form(it.place)).collect();
+        let form = self.form();
+        let apart_by = if form == Form::Pieces { APART } else { 0.0 };
 
         // First how large each island is, then where they go, since the middle decides that
         let mut parts = Vec::with_capacity(self.islands.len());
-        for ((island, refit), form) in self.islands.iter_mut().zip(&mut state.menus).zip(forms) {
-            let apart_by = if form == Form::Pieces { APART } else { 0.0 };
+        for (island, refit) in self.islands.iter_mut().zip(&mut state.menus) {
             let mut lay = |items: &mut Vec<Item<'_, M>>| -> Vec<layout::Node> {
                 let items = items.iter_mut().zip(&mut trees);
                 let nodes = items.map(|(item, tree)| {
@@ -529,12 +547,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
             };
             if let Some(((content, id, width), tree)) = island.menu.as_mut().zip(menu_tree) {
                 let width = width.max(row_width + extra_width);
-                let behind = if island.is_behind { HEIGHT } else { 0.0 };
-                let room = screen.height - setting.gap - HEIGHT - apart_by - GAP + behind;
+                let shared = island.shared.map_or(0.0, |_| HEIGHT + apart_by);
+                let room = screen.height - setting.gap - HEIGHT - apart_by - GAP + shared;
                 let limits =
                     layout::Limits::new(Size::new(width, 0.0), Size::new(width, room.max(0.0)));
                 let node = content.as_widget_mut().layout(tree, renderer, &limits);
-                full = Size::new(width, node.size().height - behind);
+                full = Size::new(width, node.size().height - shared);
                 menu = Some(node);
                 if refit.menu != Some(*id) {
                     // Another menu in the same island: go on from the size of the one before
@@ -560,7 +578,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
                 mix(row_width, full.width, island.open),
                 HEIGHT + (apart_by + full.height) * island.open,
             );
-            refit.row = row_width + extra_width * island.open;
+            refit.row = match island.shared.filter(|_| island.menu.is_some()) {
+                Some(shared) => mix(row_width, shared, island.open),
+                None => row_width + extra_width * island.open,
+            };
             let from_right = is_from_right(island.place);
             parts.push((
                 size,
@@ -639,9 +660,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
                     _ => 0.0,
                 };
                 let y = match setting.edge {
-                    _ if island.is_behind => 0.0,
+                    Edge::Top if island.shared.is_some() => 0.0,
                     Edge::Top => head,
                     // It comes up from behind the row
+                    Edge::Bottom if island.shared.is_some() => size.height - node.size().height,
                     Edge::Bottom => size.height - head - node.size().height,
                 };
                 children.push(node.move_to(Point::new(x, y)));
@@ -695,10 +717,6 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
                     ..bounds
                 });
             }
-            // One that is open without taking the whole screen takes all of its own area
-            let open = self.islands.iter().zip(layout.children());
-            let open = open.filter(|(island, _)| island.open > 0.0);
-            hit.extend(open.map(|(_, layout)| layout.bounds()));
             hit.extend(layout.children().map(|island| {
                 let area = island.bounds();
                 let edge_gap = if area.x <= setting.gap { area.x } else { 0.0 };
@@ -713,6 +731,16 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
                     height,
                 }
             }));
+            // A menu that is open only while it is pointed at
+            let state = tree.state.downcast_ref::<State>();
+            let islands = self.islands.iter().zip(&state.menus);
+            for ((island, refit), layout) in islands.zip(layout.children()) {
+                match self.outline(island, layout.bounds(), refit.row) {
+                    Some(outline) => hit.extend([outline.gap(), outline.menu]),
+                    None if island.open > 0.0 => hit.push(layout.bounds()),
+                    None => {}
+                }
+            }
         }
         if setting.edge == Edge::Bottom && setting.height > bounds.height {
             // Where they will be once the surface has grown for a menu. Otherwise the pointer is
@@ -787,7 +815,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
                     .is_some_and(|it| self.is_over(island, it.bounds(), row, cursor))
         });
 
-        self.tell_middle(state, event, over, cursor, layout, shell);
+        self.point(state, event, layout, over, cursor, shell);
 
         let mut trees = tree.children.iter_mut();
         for (index, (island, layout)) in self.islands.iter_mut().zip(layout.children()).enumerate()
@@ -996,43 +1024,40 @@ impl<M: Clone> Islands<'_, M> {
         mouse::Cursor::Available(Point::new(x, y))
     }
 
-    fn tell_middle(
+    /// Tells when the pointer has moved to something else. What moves under a pointer that rests doesn't
+    /// count, so nothing opens because something closed.
+    fn point(
         &self,
         state: &mut State,
         event: &Event,
+        layout: Layout<'_>,
         over: Option<usize>,
         cursor: mouse::Cursor,
-        layout: Layout<'_>,
         shell: &mut Shell<'_, M>,
     ) {
-        let Some(tell) = &self.middle else {
+        let Some(point) = &self.point else {
             return;
         };
         let found =
             over.and_then(|index| Some((&self.islands[index], layout.children().nth(index)?)));
-        let found = found.filter(|(island, _)| island.place == Place::Middle);
-        // Only when the pointer moves: at the bottom edge, everything has another place in the surface
-        // for a moment after that has grown
-        if matches!(event, Event::Mouse(_)) && state.is_in_middle != found.is_some() {
-            state.is_in_middle = found.is_some();
-            shell.publish(tell(if state.is_in_middle {
-                Middle::Enter
-            } else {
-                Middle::Leave
-            }));
+        let pointed = found.map_or(Pointed::Away, |(island, layout)| {
+            let items = island.items.iter().chain(&island.extras);
+            let mut items = items.zip(layout.children());
+            let item = items.find(|(_, layout)| cursor.is_over(layout.bounds()));
+            Pointed::At(island.place, item.map(|(item, _)| item.applet))
+        });
+        if matches!(event, Event::Mouse(_)) && state.pointed != pointed {
+            state.pointed = pointed;
+            shell.publish(point(pointed));
         }
-        if let Some((island, layout)) = found
-            && matches!(
-                event,
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-                    | Event::Touch(touch::Event::FingerPressed { .. })
-            )
-            && island.open > 0.0
-        {
-            let mut row = layout.children().take(island.items.len());
-            if !row.any(|item| cursor.is_over(item.bounds())) {
-                shell.publish(tell(Middle::Press));
-            }
+        let is_press = matches!(
+            event,
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                | Event::Touch(touch::Event::FingerPressed { .. })
+        );
+        let is_open = found.is_some_and(|(island, _)| island.open > 0.0);
+        if is_press && is_open && matches!(pointed, Pointed::At(_, None)) {
+            shell.publish(point(Pointed::Press));
         }
     }
 
@@ -1178,7 +1203,7 @@ impl<M: Clone> Islands<'_, M> {
     /// The corners of a menu that is in a part of its own
     fn menu_corners(&self, island: &Island<'_, M>, outline: Outline) -> Radius {
         let most = outline.menu.height / 2.0;
-        let corners = if self.form(island.place) == Form::Pieces {
+        let corners = if self.form() == Form::Pieces {
             let round = PIECE.min(most);
             Corners {
                 near_outer: round,
@@ -1187,9 +1212,14 @@ impl<M: Clone> Islands<'_, M> {
                 far_inner: round,
             }
         } else {
-            let (_, beside) = shoulder(outline.menu.width - outline.row.width);
+            let (_, beside) = shoulder(island.place, outline.menu.width - outline.row.width);
             Corners {
-                near_outer: 0.0,
+                // In the middle there is a corner beside the row here too
+                near_outer: if island.place == Place::Middle {
+                    beside.min(SHARP).min(most)
+                } else {
+                    0.0
+                },
                 near_inner: beside.min(most),
                 far_outer: LEAF.min(most),
                 far_inner: SHARP.min(most),
@@ -1202,21 +1232,21 @@ impl<M: Clone> Islands<'_, M> {
             corners.near_outer *= away;
             corners.far_outer *= away;
         }
-        corners.placed(self.setting.edge, is_from_right(island.place))
+        corners.placed(self.setting.edge, is_leaf_from_right(island.place))
     }
 
     /// Draws the back of an open island whose row and menu are two parts.
     fn draw_parts(&self, renderer: &mut Renderer, island: &Island<'_, M>, outline: Outline) {
         let paint = island.paint;
         let from_right = is_from_right(island.place);
-        let is_tab = self.form(island.place) == Form::Tab;
+        let is_tab = self.form() == Form::Tab;
         let is_top = self.setting.edge == Edge::Top;
         let Outline { row, menu } = outline;
         let closed = HEIGHT / 2.0;
         let room = menu.width - row.width;
 
         // A row on the line has no background of its own
-        let own = if is_tab {
+        let own = if is_tab || island.place == Place::Middle {
             1.0
         } else {
             1.0 - self.setting.strip
@@ -1250,8 +1280,13 @@ impl<M: Clone> Islands<'_, M> {
         let row_corners = if is_tab {
             // Without room beside the row, its corner is the round one of the leaf
             let beside = (room / (LEAF + INSIDE)).clamp(0.0, 1.0);
+            let outer = if island.place == Place::Middle {
+                closed
+            } else {
+                mix(closed, SHARP, island.open)
+            };
             Corners {
-                near_outer: mix(closed, SHARP, island.open) * away,
+                near_outer: outer * away,
                 near_inner: mix(LEAF, closed, beside) * away,
                 far_outer: closed,
                 far_inner: closed,
@@ -1287,19 +1322,35 @@ impl<M: Clone> Islands<'_, M> {
         fill(renderer, joint, paint.surface);
     }
 
-    /// Draws the corner inside, where the row stands on its menu. It is what a ring leaves out, seen
-    /// through a square.
+    /// Draws the corners inside, where the row stands on its menu. Each is what a ring leaves out,
+    /// seen through a square.
     fn draw_inside(&self, renderer: &mut Renderer, island: &Island<'_, M>, outline: Outline) {
         let Outline { row, menu } = outline;
-        let (inside, _) = shoulder(menu.width - row.width);
-        if self.form(island.place) != Form::Tab || inside < 1.0 || menu.height <= 0.0 {
+        let (inside, _) = shoulder(island.place, menu.width - row.width);
+        if self.form() != Form::Tab || inside < 1.0 || menu.height <= 0.0 {
             return;
         }
-        let paint = island.paint;
-        let from_right = is_from_right(island.place);
+        // Whether the menu goes on to the left of the row, or to the right
+        let sides: &[bool] = match island.place {
+            Place::Middle => &[true, false],
+            place if is_from_right(place) => &[true],
+            _ => &[false],
+        };
+        for goes_left in sides {
+            self.draw_inside_at(renderer, island.paint, outline, inside, *goes_left);
+        }
+    }
+
+    fn draw_inside_at(
+        &self,
+        renderer: &mut Renderer,
+        paint: Paint,
+        Outline { row, menu }: Outline,
+        inside: f32,
+        from_right: bool,
+    ) {
         let is_top = self.setting.edge == Edge::Top;
         let seam = if is_top { menu.y } else { row.y };
-
         let side = if from_right { row.x } else { row.x + row.width };
         let center = Point::new(
             if from_right {
@@ -1354,21 +1405,30 @@ impl<M: Clone> Islands<'_, M> {
             Edge::Top => area.y,
             Edge::Bottom => area.y + area.height - HEIGHT,
         };
-        if island.is_behind {
+        if island.shared.is_some() {
+            let row = Rectangle {
+                y: row_y,
+                height: HEIGHT,
+                ..outline.map_or(area, |outline| outline.row)
+            };
             self.draw_menu(
                 trees,
                 renderer,
                 (theme, style),
-                (island, layout, None),
+                (island, layout, outline),
                 cursor,
                 state,
             );
-            // On top of the menu, which would otherwise be drawn after it
-            let row = Rectangle {
-                y: row_y,
-                height: HEIGHT,
-                ..area
-            };
+            let rest = island.items.len() + island.extras.len();
+            let menu = island.menu.as_ref().zip(layout.children().nth(rest));
+            // The row is drawn on its own, since what is beside it isn't part of the island
+            renderer.with_layer(row, |renderer| {
+                if let Some(((menu, ..), layout)) = menu {
+                    let menu = menu.as_widget();
+                    menu.draw(&trees[rest], renderer, theme, style, layout, cursor, &row);
+                }
+            });
+            // On top of that, which would otherwise be drawn after it
             renderer.with_layer(row, |renderer| {
                 let items = island.items.iter().zip(trees).zip(layout.children());
                 for ((item, tree), layout) in items {
@@ -1434,7 +1494,6 @@ impl<M: Clone> Islands<'_, M> {
             return;
         };
         let below = match (self.setting.edge, outline) {
-            _ if island.is_behind => area,
             (_, Some(Outline { menu, .. })) => Rectangle {
                 y: menu.y + 1.0,
                 height: menu.height - 2.0,
@@ -1471,12 +1530,16 @@ impl<M: Clone> Islands<'_, M> {
                 width: below.width - 2.0,
                 ..below
             };
-            let radius = if island.is_behind {
-                let radius = mix(HEIGHT / 2.0, island.paint.radius, island.open);
-                self.corners(island.place, radius)
-            } else {
-                let radius = outline.map(|outline| self.menu_corners(island, outline));
-                radius.unwrap_or_default()
+            let radius = match outline {
+                Some(outline) => self.menu_corners(island, outline),
+                // Its upper end is under the row
+                None => {
+                    let all = self.corners(island.place, island.paint.radius);
+                    match self.setting.edge {
+                        Edge::Top => all.top(0.0),
+                        Edge::Bottom => all.bottom(0.0),
+                    }
+                }
             };
             let veil = Quad {
                 bounds: inner,
@@ -1621,10 +1684,12 @@ mod tests {
     #[test]
     fn a_row_stands_on_its_menu() {
         // Wide enough for both corners, too narrow for them, and no room at all
-        assert_eq!(shoulder(200.0), (INSIDE, LEAF));
-        let (inside, beside) = shoulder(20.0);
+        assert_eq!(shoulder(Place::FarRight, 200.0), (INSIDE, LEAF));
+        let (inside, beside) = shoulder(Place::FarRight, 20.0);
         assert_eq!((inside, beside), (8.0, 12.0));
-        assert_eq!(shoulder(0.0), (0.0, 0.0));
+        assert_eq!(shoulder(Place::FarRight, 0.0), (0.0, 0.0));
+        // Half of the room is at each side of the clock
+        assert_eq!(shoulder(Place::Middle, 40.0), (8.0, 12.0));
     }
 
     #[test]
