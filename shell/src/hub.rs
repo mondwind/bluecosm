@@ -509,6 +509,10 @@ mod tests {
     #[test]
     fn it_grows_only_for_many_tabs() {
         let mut setup = Setup::default();
+        assert_eq!(setup.width(), setup.row_width() + 2.0 * BESIDE);
+        assert!(setup.width() > WIDTH);
+        setup.right = vec![Tab::Todo, Tab::Calendar];
+        setup.left = vec![Tab::Music, Tab::Timer];
         assert_eq!(setup.width(), WIDTH);
         setup.left = vec![Tab::Music, Tab::Timer, Tab::Todo, Tab::Calendar];
         setup.right = vec![Tab::Music];
