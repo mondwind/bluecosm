@@ -14,7 +14,7 @@ use bluecosm_shell::{
     hub::{Action, First, HEIGHT, Setup, Spot, Tab, Tabs},
     islands,
     kit::{Colors, Icon},
-    motion::{Motion, Slide},
+    motion::{Pull, Slide, Spring, part},
     panel::{Applet, Edge, Menus, Place},
     players::{self, Song, Wish},
     timer::{Stopwatch, Timer},
@@ -32,9 +32,12 @@ use super::{Bar, Opened};
 
 /// How long it shows that the time is up if nobody points at it
 const SHOWS: Duration = Duration::from_secs(10);
-/// How long a tab takes to come in, in milliseconds, and from how far beside
-const TURN: u64 = 380;
+/// How a tab comes in, and from how far beside
+const TURN: Pull = Pull::firm(0.36);
 const ASIDE: f32 = 36.0;
+/// The part of that in which the one before it goes, and how far that moves
+const GOES: f32 = 0.2;
+const AWAY: f32 = 12.0;
 /// From the edge of the hub to what is in it
 const INSET: f32 = 28.0;
 /// The field for a new entry of the to-do list, or for a town
@@ -51,7 +54,9 @@ pub struct Hub {
     pub is_seen: bool,
     /// What the pointer is on
     pub spot: Option<Spot>,
-    turn: Motion,
+    turn: Spring,
+    /// The tab before this one
+    before: Tab,
     from_right: bool,
     pub song: Option<Song>,
     pub timer: Timer,
@@ -119,7 +124,8 @@ impl Hub {
             at: None,
             is_seen: false,
             spot: None,
-            turn: Motion::new(1.0, TURN),
+            turn: Spring::new(1.0, TURN),
+            before: Tab::Calendar,
             from_right: true,
             song: None,
             timer: Timer::default(),
@@ -218,7 +224,6 @@ impl Bar {
             applet: Applet::Centre,
         };
         self.unfold(window, opened);
-        self.quick.tidy();
         self.hub.tab = tab;
         self.hub.turn.jump(1.0);
         self.hub.at = Some(window);
@@ -231,8 +236,13 @@ impl Bar {
     fn turn_to(&mut self, tab: Tab) {
         if tab != self.hub.tab {
             self.hub.from_right = self.panel.hub.is_after(tab, self.hub.tab);
+            if self.hub.turn.at(self.now) >= GOES {
+                // Otherwise nobody has seen the one that would have come
+                self.hub.before = self.hub.tab;
+            }
             self.hub.tab = tab;
-            self.hub.turn.restart(0.0, 1.0, self.now);
+            self.hub.turn.jump(0.0);
+            self.hub.turn.go(1.0, self.now);
             self.draws = true;
         }
     }
@@ -427,7 +437,15 @@ impl Bar {
             open,
             on: |action| super::Message::Hub(Message::Tabs(action)),
         };
-        let content = match self.hub.tab {
+        let turn = self.hub.turn.at(self.now).clamp(0.0, 1.0);
+        let side = if self.hub.from_right { 1.0 } else { -1.0 };
+        // The one before goes quickly, to make room
+        let (tab, progress, aside) = if turn < GOES {
+            (self.hub.before, 1.0 - part(turn, 0.0, GOES), -AWAY * side)
+        } else {
+            (self.hub.tab, part(turn, GOES, 1.0), ASIDE * side)
+        };
+        let content = match tab {
             Tab::Music => self.music(kit),
             Tab::Timer => self.timer(kit),
             Tab::Todo => self.todo(kit),
@@ -448,8 +466,6 @@ impl Bar {
             )
             .width(Length::Fill)
             .height(HEIGHT - islands::HEIGHT);
-        let aside = if self.hub.from_right { ASIDE } else { -ASIDE };
-        let progress = self.hub.turn.at(self.now);
         let content = Slide::new(content, progress, kit.surface_color()).aside(aside);
         let all = match self.panel.edge {
             Edge::Top => column![Element::from(tabs), Element::from(content)],

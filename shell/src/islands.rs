@@ -1,7 +1,7 @@
 //! The islands of the panel. Each holds a row of applets and grows for the menu of one of them. Then
 //! more applets slide in next to its row, into the space that the menu makes.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use iced::{
     Color, Element, Event, Length, Point, Rectangle, Renderer, Shadow, Size, Theme, Vector,
@@ -19,7 +19,7 @@ use iced_exwlshell::{
 
 use crate::{
     kit::Colors,
-    motion::{Motion, mix},
+    motion::{Pull, Side, Spring, mix, part, veil},
     panel::{Applet, Edge, Menus, Place},
 };
 
@@ -36,8 +36,12 @@ const LINE: Size = Size::new(1.0, 16.0);
 const LINE_ROOM: f32 = 9.0;
 /// How far an applet that slides in comes from
 const SLIDE: f32 = 26.0;
-/// How long an island takes to fit another menu, in milliseconds
-const REFIT: u64 = 280;
+/// How an island takes the size of another menu, or of the same one when something in it comes or goes
+const REFIT: Pull = Pull::firm(0.32);
+/// How the content of another menu comes in
+const COMES: Pull = Pull::firm(0.26);
+/// How far the content of a menu moves while it comes in
+const RISE: f32 = 14.0;
 /// How far the pointer moves before it drags something
 const DRAG: f32 = 5.0;
 /// How wide a place is that has nothing in it yet, while applets are arranged
@@ -57,6 +61,93 @@ const SHARP: f32 = 6.0;
 const INSIDE: f32 = 16.0;
 /// How far the shadow of an open menu reaches, downwards.
 const SHADOW: f32 = 48.0;
+
+/// How far an island is open. It opens like a drop that falls out of the panel: it falls first, then it
+/// spreads, and what is in it comes last. It closes the other way round, and faster.
+#[derive(Debug, Clone, Copy)]
+pub struct Unfold {
+    wide: Spring,
+    tall: Spring,
+    shown: Spring,
+}
+
+impl Default for Unfold {
+    fn default() -> Self {
+        let spring = Spring::new(0.0, Pull::firm(0.3));
+        Self {
+            wide: spring,
+            tall: spring,
+            shown: spring,
+        }
+    }
+}
+
+impl Unfold {
+    pub fn go(&mut self, opens: bool, now: Instant) {
+        // It falls a little too far and swings back, as only something soft does
+        let falls = Pull {
+            time: 0.31,
+            hold: 0.82,
+        };
+        let [wide, tall, shown] = if opens {
+            [Pull::firm(0.31), falls, Pull::firm(0.38)]
+        } else {
+            [Pull::firm(0.24), Pull::firm(0.28), Pull::firm(0.14)]
+        };
+        let to = f32::from(u8::from(opens));
+        self.wide.pull_to(to, wide, now);
+        self.tall.pull_to(to, tall, now);
+        self.shown.pull_to(to, shown, now);
+    }
+
+    pub fn is_moving(self, now: Instant) -> bool {
+        [self.wide, self.tall, self.shown]
+            .into_iter()
+            .any(|spring| spring.is_moving(now))
+    }
+
+    /// Whether it is on its way to be open, or is
+    pub fn opens(self) -> bool {
+        self.tall.to() > 0.0
+    }
+
+    pub fn at(self, now: Instant) -> Open {
+        Open {
+            wide: self.wide.at(now).clamp(0.0, 1.0),
+            tall: self.tall.at(now).max(0.0),
+            shown: self.shown.at(now).clamp(0.0, 1.0),
+            stays: self.opens(),
+        }
+    }
+}
+
+/// How far an island is open at one moment, from 0 to 1
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Open {
+    pub wide: f32,
+    /// It may go a little beyond 1.
+    pub tall: f32,
+    /// How much of what is in the menu shows
+    pub shown: f32,
+    /// Whether it isn't about to close
+    pub stays: bool,
+}
+
+impl Open {
+    pub fn is_out(self) -> bool {
+        self.wide > 0.0 || self.tall > 0.0
+    }
+
+    /// Whether what is in the menu can be seen well enough to be clicked
+    fn takes_clicks(self) -> bool {
+        self.stays && self.shown > 0.6
+    }
+
+    /// How far it has taken the shape that it has at rest. Until then its corners are rounder.
+    fn settled(self) -> f32 {
+        part(self.tall, 0.6, 1.0)
+    }
+}
 
 /// Tells menus apart. One applet can have several.
 pub type MenuId = (Applet, usize);
@@ -78,8 +169,10 @@ pub struct Island<'a, M> {
     /// How wide the row gets if the menu has something in it as well, beside the applets. The menu then
     /// starts with the row.
     pub shared: Option<f32>,
-    /// How far it is open
-    pub open: f32,
+    pub open: Open,
+    /// Whether something in the menu slides open or shut now, so that the island goes along with it.
+    /// Otherwise it glides to a new size.
+    pub follows: bool,
     pub paint: Paint,
 }
 
@@ -150,14 +243,42 @@ struct State {
 
 struct Refit {
     menu: Option<MenuId>,
-    from: Size,
-    /// The size at the last layout
-    last: Size,
-    progress: Motion,
-    /// How far it was at the last layout
-    laid: f32,
+    wide: Spring,
+    high: Spring,
+    /// How much the content shows of the menu that came last
+    fresh: Spring,
     /// How wide the row was at the last layout, with what slides in
     row: f32,
+}
+
+impl Refit {
+    fn is_moving(&self, now: Instant) -> bool {
+        [self.wide, self.high, self.fresh]
+            .into_iter()
+            .any(|spring| spring.is_moving(now))
+    }
+
+    /// Takes the size of a menu, at once or by and by.
+    fn fit(&mut self, id: MenuId, size: Size, open: Open, follows: bool, now: Instant) {
+        let is_other = self.menu != Some(id);
+        let is_new = self.menu.is_none();
+        self.menu = Some(id);
+        if is_other && !is_new {
+            // It goes on from the size of the one before
+            self.fresh.jump(0.0);
+            self.fresh.pull_to(1.0, COMES, now);
+        } else if is_new {
+            self.fresh.jump(1.0);
+        }
+        let jumps = is_new || !open.stays || follows && !is_other && !self.high.is_moving(now);
+        for (spring, to) in [(&mut self.wide, size.width), (&mut self.high, size.height)] {
+            if jumps {
+                spring.jump(to);
+            } else {
+                spring.pull_to(to, REFIT, now);
+            }
+        }
+    }
 }
 
 /// How an island and its menu belong together
@@ -367,11 +488,11 @@ impl<'a, M> Islands<'a, M> {
     /// Where the parts of an island are. None if it is in one part.
     fn outline(&self, island: &Island<'_, M>, area: Rectangle, row: f32) -> Option<Outline> {
         let form = self.form();
-        if form == Form::Whole || island.open <= 0.0 || island.menu.is_none() {
+        if form == Form::Whole || !island.open.is_out() || island.menu.is_none() {
             return None;
         }
         let gap = match form {
-            Form::Pieces => APART * island.open,
+            Form::Pieces => APART * island.open.tall.min(1.0),
             _ => 0.0,
         };
         let width = row.min(area.width);
@@ -381,6 +502,17 @@ impl<'a, M> Islands<'a, M> {
             _ => area.x,
         };
         let height = (area.height - HEIGHT - gap).max(0.0);
+        // A menu that is only a little high is no wider than a drop would be. At first it is the round
+        // end of the row that gets longer.
+        let round = HEIGHT / 2.0;
+        let early = (round - height).max(0.0);
+        let spread = part(island.open.tall, 0.0, 0.5);
+        let menu_width = mix(width - 2.0 * early, area.width - early, spread).max(0.0);
+        let menu_x = match island.place {
+            Place::Middle => area.x + (area.width - menu_width) / 2.0,
+            place if is_from_right(place) => area.x + area.width - early - menu_width,
+            _ => area.x + early,
+        };
         let (row_y, menu_y) = match self.setting.edge {
             Edge::Top => (area.y, area.y + HEIGHT + gap),
             Edge::Bottom => (area.y + area.height - HEIGHT, area.y),
@@ -393,9 +525,10 @@ impl<'a, M> Islands<'a, M> {
                 height: HEIGHT,
             },
             menu: Rectangle {
+                x: menu_x,
                 y: menu_y,
+                width: menu_width,
                 height,
-                ..area
             },
         })
     }
@@ -419,7 +552,11 @@ impl<'a, M> Islands<'a, M> {
         let mut order: Vec<usize> = (0..self.islands.len()).collect();
         order.sort_by(|one, other| {
             let open = |index: usize| self.islands[index].open;
-            open(*other).total_cmp(&open(*one))
+            let (one, other) = (open(*one), open(*other));
+            other
+                .stays
+                .cmp(&one.stays)
+                .then(other.tall.total_cmp(&one.tall))
         });
         order
     }
@@ -466,6 +603,12 @@ fn extras_width(widths: &[f32]) -> f32 {
     widths.iter().map(|width| width + SPACING).sum()
 }
 
+/// How far one of the things is that slide in one after another, while the island gets wider
+fn in_turn(wide: f32, index: usize, count: usize) -> f32 {
+    let from = 0.45 * index as f32 / count.max(1) as f32;
+    part(wide, from, from + 0.55)
+}
+
 impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<State>()
@@ -474,10 +617,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
     fn state(&self) -> tree::State {
         let refit = || Refit {
             menu: None,
-            from: Size::ZERO,
-            last: Size::ZERO,
-            progress: Motion::new(1.0, REFIT),
-            laid: 1.0,
+            wide: Spring::new(0.0, REFIT),
+            high: Spring::new(0.0, REFIT),
+            fresh: Spring::new(1.0, COMES),
             row: 0.0,
         };
         tree::State::new(State {
@@ -552,40 +694,26 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
                 let limits =
                     layout::Limits::new(Size::new(width, 0.0), Size::new(width, room.max(0.0)));
                 let node = content.as_widget_mut().layout(tree, renderer, &limits);
-                full = Size::new(width, node.size().height - shared);
+                let size = Size::new(width, node.size().height - shared);
+                refit.fit(*id, size, island.open, island.follows, Instant::now());
+                full = Size::new(refit.wide.at(state.now), refit.high.at(state.now));
                 menu = Some(node);
-                if refit.menu != Some(*id) {
-                    // Another menu in the same island: go on from the size of the one before
-                    if refit.menu.is_some() && island.open >= 1.0 {
-                        refit.from = refit.last;
-                        refit.progress.restart(0.0, 1.0, Instant::now());
-                    }
-                    refit.menu = Some(*id);
-                }
-                let progress = refit.progress.at(state.now);
-                refit.laid = progress;
-                full = Size::new(
-                    mix(refit.from.width, full.width, progress),
-                    mix(refit.from.height, full.height, progress),
-                );
             } else {
                 refit.menu = None;
-                refit.progress.jump(1.0);
-                refit.laid = 1.0;
             }
-            refit.last = full;
+            let open = island.open;
             let size = Size::new(
-                mix(row_width, full.width, island.open),
-                HEIGHT + (apart_by + full.height) * island.open,
+                mix(row_width, full.width, open.wide),
+                HEIGHT + apart_by * open.tall.min(1.0) + full.height * open.tall,
             );
             refit.row = match island.shared.filter(|_| island.menu.is_some()) {
-                Some(shared) => mix(row_width, shared, island.open),
-                None => row_width + extra_width * island.open,
+                Some(shared) => mix(row_width, shared, open.wide),
+                None => row_width + extra_width * open.wide,
             };
             let from_right = is_from_right(island.place);
             parts.push((
                 size,
-                HEIGHT + apart_by * island.open,
+                full.height,
                 row_width,
                 starts,
                 from_right,
@@ -602,7 +730,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
         let middle = resting(Place::Middle);
         let center = screen.width / 2.0;
         let mut nodes = Vec::with_capacity(parts.len());
-        for (island, (size, head, row_width, starts, from_right, items, extras, menu)) in
+        for (island, (size, high, row_width, starts, from_right, items, extras, menu)) in
             self.islands.iter().zip(parts)
         {
             let x = match island.place {
@@ -612,8 +740,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
                 Place::RightOfCentre => center + middle / 2.0 + GAP,
                 Place::Middle | Place::WithMenu => center - size.width / 2.0,
             };
-            // Whole points keep text sharp
-            let x = x.round();
+            // Whole points on screen keep text sharp, and let it stand still while the island grows
+            let whole = |inside: f32| (x + inside + 0.01).round() - x;
             let (y, row_y) = match setting.edge {
                 Edge::Top => (setting.gap + away, 0.0),
                 Edge::Bottom => (
@@ -629,7 +757,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
             let mut children = Vec::new();
             for (node, start) in items.into_iter().zip(starts) {
                 let y = row_y + (HEIGHT - node.size().height) / 2.0;
-                children.push(node.move_to(Point::new((row_x + start).round(), y)));
+                children.push(node.move_to(Point::new(whole(row_x + start), y)));
             }
             // They start next to the row and come from under it
             let mut edge = if from_right {
@@ -637,10 +765,11 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
             } else {
                 row_x + row_width - INSET + SPACING
             };
-            for node in extras {
+            let count = extras.len();
+            for (index, node) in extras.into_iter().enumerate() {
                 let width = node.size().width;
                 let y = row_y + (HEIGHT - node.size().height) / 2.0;
-                let late = SLIDE * (1.0 - island.open);
+                let late = SLIDE * (1.0 - in_turn(island.open.wide, index, count));
                 let x = if from_right {
                     edge -= width;
                     let x = edge + late;
@@ -651,7 +780,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
                     edge += width + SPACING;
                     x
                 };
-                children.push(node.move_to(Point::new(x, y)));
+                children.push(node.move_to(Point::new(whole(x), y)));
             }
             if let Some(node) = menu {
                 let x = match island.place {
@@ -661,12 +790,13 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
                 };
                 let y = match setting.edge {
                     Edge::Top if island.shared.is_some() => 0.0,
-                    Edge::Top => head,
-                    // It comes up from behind the row
+                    Edge::Top => size.height - high * island.open.tall,
+                    // It comes up from behind the row. While it takes another size, its upper end goes
+                    // along with the island.
                     Edge::Bottom if island.shared.is_some() => size.height - node.size().height,
-                    Edge::Bottom => size.height - head - node.size().height,
+                    Edge::Bottom => high * (island.open.tall - 1.0),
                 };
-                children.push(node.move_to(Point::new(x, y)));
+                children.push(node.move_to(Point::new(whole(x), y)));
             }
             nodes.push(layout::Node::with_children(size, children).move_to(Point::new(x, y)));
         }
@@ -737,7 +867,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
             for ((island, refit), layout) in islands.zip(layout.children()) {
                 match self.outline(island, layout.bounds(), refit.row) {
                     Some(outline) => hit.extend([outline.gap(), outline.menu]),
-                    None if island.open > 0.0 => hit.push(layout.bounds()),
+                    None if island.open.is_out() => hit.push(layout.bounds()),
                     None => {}
                 }
             }
@@ -750,7 +880,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
             hit.extend(grown);
         }
         for (island, layout) in self.islands.iter().zip(layout.children()) {
-            if island.paint.cover < 1.0 && island.open == 0.0 && !island.items.is_empty() {
+            if island.paint.cover < 1.0 && !island.open.is_out() && !island.items.is_empty() {
                 blurred.push(round_region(scaled(layout.bounds()), HEIGHT * scale / 2.0));
             }
         }
@@ -791,8 +921,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
     ) {
         let state = tree.state.downcast_mut::<State>();
         if let Event::Window(window::Event::RedrawRequested(now)) = event {
+            // Asks about the moment on screen, so the end of a movement gets drawn too
+            let is_moving = state.menus.iter().any(|menu| menu.is_moving(state.now));
             state.now = *now;
-            if state.menus.iter().any(|menu| menu.laid < 1.0) {
+            if is_moving {
                 shell.invalidate_layout();
                 shell.request_redraw();
             }
@@ -807,7 +939,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
         let over = order.into_iter().find(|index| {
             let mut layouts = layout.children();
             let island = &self.islands[*index];
-            let is_there = !island.items.is_empty() || island.open > 0.0;
+            let is_there = !island.items.is_empty() || island.open.is_out();
             let row = state.menus[*index].row;
             is_there
                 && layouts
@@ -828,7 +960,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
                 mouse::Cursor::Unavailable
             };
             // What an open menu covers can't be seen, so it can't be clicked either
-            let is_whole = island.open >= 1.0;
+            let is_whole = island.open.takes_clicks();
             let count = island.items.len();
             let menu = island.menu.as_mut().map(|(menu, ..)| menu);
             let items = island.items.iter_mut().chain(&mut island.extras);
@@ -1055,7 +1187,7 @@ impl<M: Clone> Islands<'_, M> {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
                 | Event::Touch(touch::Event::FingerPressed { .. })
         );
-        let is_open = found.is_some_and(|(island, _)| island.open > 0.0);
+        let is_open = found.is_some_and(|(island, _)| island.open.is_out());
         if is_press && is_open && matches!(pointed, Pointed::At(_, None)) {
             shell.publish(point(Pointed::Press));
         }
@@ -1156,14 +1288,15 @@ impl<M: Clone> Islands<'_, M> {
     fn draw_back(&self, renderer: &mut Renderer, island: &Island<'_, M>, area: Rectangle) {
         let paint = island.paint;
         let closed = HEIGHT / 2.0;
-        let radius = mix(closed, paint.radius, island.open);
+        let open = island.open.tall.min(1.0);
+        let radius = mix(closed, paint.radius, open);
         // On the line, islands have no background of their own until they open
         let own = if island.place == Place::Middle {
             1.0
         } else {
-            (1.0 - self.setting.strip).max(island.open)
+            (1.0 - self.setting.strip).max(open)
         };
-        let cover = mix(paint.cover, 1.0, island.open) * own;
+        let cover = mix(paint.cover, 1.0, open) * own;
         let quad = Quad {
             bounds: area,
             border: iced::Border {
@@ -1172,7 +1305,7 @@ impl<M: Clone> Islands<'_, M> {
                 radius: self.corners(island.place, radius),
             },
             shadow: Shadow {
-                color: self.colors.shadow_color().scale_alpha(island.open),
+                color: self.colors.shadow_color().scale_alpha(open),
                 offset: Vector::new(0.0, 12.0),
                 blur_radius: 32.0,
             },
@@ -1222,7 +1355,8 @@ impl<M: Clone> Islands<'_, M> {
                 },
                 near_inner: beside.min(most),
                 far_outer: LEAF.min(most),
-                far_inner: SHARP.min(most),
+                // It is round like a drop until it has fallen
+                far_inner: mix(LEAF, SHARP, island.open.settled()).min(most),
             }
         };
         let mut corners = corners;
@@ -1243,6 +1377,7 @@ impl<M: Clone> Islands<'_, M> {
         let is_top = self.setting.edge == Edge::Top;
         let Outline { row, menu } = outline;
         let closed = HEIGHT / 2.0;
+        let open = island.open.tall.min(1.0);
         let room = menu.width - row.width;
 
         // A row on the line has no background of its own
@@ -1251,10 +1386,10 @@ impl<M: Clone> Islands<'_, M> {
         } else {
             1.0 - self.setting.strip
         };
-        let cover = mix(paint.cover, 1.0, island.open);
+        let cover = mix(paint.cover, 1.0, island.open.wide);
         let surface = paint.surface.scale_alpha(cover);
         let shadow = Shadow {
-            color: self.colors.shadow_color().scale_alpha(island.open),
+            color: self.colors.shadow_color().scale_alpha(open),
             offset: Vector::new(0.0, 12.0),
             blur_radius: 32.0,
         };
@@ -1283,7 +1418,7 @@ impl<M: Clone> Islands<'_, M> {
             let outer = if island.place == Place::Middle {
                 closed
             } else {
-                mix(closed, SHARP, island.open)
+                mix(closed, SHARP, island.open.settled())
             };
             Corners {
                 near_outer: outer * away,
@@ -1314,9 +1449,9 @@ impl<M: Clone> Islands<'_, M> {
         renderer.fill_quad(part(menu, menu_corners, 1.0, Shadow::default()), surface);
         let seam = if is_top { menu.y } else { row.y };
         let joint = Rectangle {
-            x: row.x + 1.0,
+            x: row.x.max(menu.x) + 1.0,
             y: seam - 1.0,
-            width: row.width - 2.0,
+            width: (row.width.min(menu.width) - 2.0).max(0.0),
             height: 2.0,
         };
         fill(renderer, joint, paint.surface);
@@ -1441,14 +1576,42 @@ impl<M: Clone> Islands<'_, M> {
         let dragged = state.drag.as_ref().filter(|drag| drag.moves);
         let items = island.items.iter().chain(&island.extras);
         let count = island.items.len();
-        let mut row_area: Option<Rectangle> = None;
+        let extras = island.extras.len();
+        // What slides in comes from under the row, and stays clear of the round end of it
+        let round = HEIGHT / 2.0 * (1.0 - island.open.wide);
+        let own = layout.children().take(count).map(|item| item.bounds());
+        let own = own.reduce(|all, item| all.union(&item)).unwrap_or(area);
+        let row = outline.map_or(area, |outline| outline.row);
+        let (left, right) = if is_from_right(island.place) {
+            (row.x + round, own.x)
+        } else {
+            (own.x + own.width, row.x + row.width - round)
+        };
+        let extras_area = Rectangle {
+            x: left,
+            y: row_y,
+            width: (right - left).max(0.0),
+            height: HEIGHT,
+        };
         for (index, ((item, tree), layout)) in items.zip(trees).zip(layout.children()).enumerate() {
             let bounds = layout.bounds();
             let content = item.content.as_widget();
-            content.draw(tree, renderer, theme, style, layout, cursor, &area);
             if index >= count {
-                row_area = Some(row_area.map_or(bounds, |all| all.union(&bounds)));
-            } else if item.is_apart && index > 0 {
+                let shown = in_turn(island.open.wide, index - count, extras);
+                let Some(visible) = extras_area.intersection(&bounds) else {
+                    continue;
+                };
+                let cover = island.paint.surface.scale_alpha(1.0 - shown);
+                renderer.with_layer(visible, |renderer| {
+                    content.draw(tree, renderer, theme, style, layout, cursor, &visible);
+                });
+                if shown < 1.0 {
+                    renderer.with_layer(visible, |renderer| fill(renderer, visible, cover));
+                }
+                continue;
+            }
+            content.draw(tree, renderer, theme, style, layout, cursor, &area);
+            if item.is_apart && index > 0 {
                 let line = Rectangle {
                     x: bounds.x - LINE_ROOM / 2.0 - LINE.width / 2.0,
                     y: row_y + (HEIGHT - LINE.height) / 2.0,
@@ -1461,11 +1624,6 @@ impl<M: Clone> Islands<'_, M> {
                 let veil = island.paint.surface.scale_alpha(0.7);
                 renderer.with_layer(area, |renderer| fill(renderer, bounds, veil));
             }
-        }
-        let surface = island.paint.surface;
-        let veil = surface.scale_alpha(1.0 - island.open);
-        if let Some(extras) = row_area.filter(|_| island.open < 1.0) {
-            renderer.with_layer(extras, |renderer| fill(renderer, extras, veil));
         }
         self.draw_menu(
             trees,
@@ -1513,18 +1671,53 @@ impl<M: Clone> Islands<'_, M> {
         if below.height <= 0.0 {
             return;
         }
-        let shown = state.menus.iter().zip(&self.islands);
-        let mut shown = shown.filter(|(_, other)| other.place == island.place);
-        let shown = shown
-            .next()
-            .map_or(1.0, |(menu, _)| menu.progress.at(state.now));
-        renderer.with_layer(below, |renderer| {
+        let refits = state.menus.iter().zip(&self.islands);
+        let mut refits = refits.filter(|(_, other)| other.place == island.place);
+        let refit = refits.next().map(|(refit, _)| refit);
+        let fresh = refit.map_or(1.0, |refit| refit.fresh.at(state.now));
+        let is_moving = refit.is_some_and(|refit| refit.is_moving(state.now));
+        let open = island.open;
+        let shown = part(open.shown, 0.2, 0.95) * fresh;
+        let settled = open.settled();
+        let is_top = self.setting.edge == Edge::Top;
+        // The sides that move
+        let sides: &[Side] = match island.place {
+            Place::Middle => &[Side::Left, Side::Right],
+            place if is_from_right(place) => &[Side::Left],
+            _ => &[Side::Right],
+        };
+        // Content can't be cut off along round corners, so it stays clear of them on its way
+        let clear = LEAF / 3.0 * (1.0 - settled);
+        let beside = 1.0 - part(open.wide, 0.8, 1.0);
+        let at_side = |side| {
+            if sides.contains(&side) {
+                LEAF / 2.0 * beside
+            } else {
+                0.0
+            }
+        };
+        let near = LEAF / 6.0 * beside;
+        let inside = below.shrink(iced::Padding {
+            top: if is_top { near } else { clear },
+            right: at_side(Side::Right),
+            bottom: if is_top { clear } else { near },
+            left: at_side(Side::Left),
+        });
+        // It follows the edge that moves
+        let late = RISE * (1.0 - open.shown * fresh);
+        let late = Vector::new(0.0, if is_top { -late } else { late });
+        if shown <= 0.0 {
+            return;
+        }
+        renderer.with_layer(inside, |renderer| {
             let menu = menu.as_widget();
             let tree = &trees[rest];
-            menu.draw(tree, renderer, theme, style, menu_layout, cursor, &below);
+            renderer.with_translation(late, |renderer| {
+                let seen = inside + late * -1.0;
+                menu.draw(tree, renderer, theme, style, menu_layout, cursor, &seen);
+            });
         });
-        let shown = shown * island.open;
-        if shown < 1.0 {
+        if shown < 1.0 || settled < 1.0 || is_moving {
             let inner = Rectangle {
                 x: below.x + 1.0,
                 width: below.width - 2.0,
@@ -1541,13 +1734,13 @@ impl<M: Clone> Islands<'_, M> {
                     }
                 }
             };
-            let veil = Quad {
-                bounds: inner,
-                border: iced::border::rounded(radius),
-                ..Quad::default()
-            };
             renderer.with_layer(inner, |renderer| {
-                renderer.fill_quad(veil, surface.scale_alpha(1.0 - shown));
+                let cover = (1.0 - shown, 1.0 - part(open.tall, 0.85, 1.0));
+                let far = if is_top { Side::Bottom } else { Side::Top };
+                veil(renderer, inner, radius, surface, cover, far);
+                for side in sides {
+                    veil(renderer, inside, 0.0.into(), surface, (0.0, beside), *side);
+                }
             });
         }
     }
@@ -1665,9 +1858,6 @@ impl<'a, M: Clone + 'a> From<Islands<'a, M>> for Element<'a, M> {
     }
 }
 
-/// How long an island takes to open
-pub const OPENING: Duration = Duration::from_millis(300);
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1679,6 +1869,30 @@ mod tests {
         assert_eq!(starts, [4.0, 25.0, 64.0]);
         assert_eq!(width, 78.0);
         assert_eq!(extras_width(&[30.0, 30.0]), 62.0);
+    }
+
+    #[test]
+    fn a_menu_falls_before_it_shows_what_is_in_it() {
+        let start = Instant::now();
+        let later = |milliseconds| start + std::time::Duration::from_millis(milliseconds);
+        let mut unfold = Unfold::default();
+        assert!(!unfold.at(start).is_out());
+        unfold.go(true, start);
+        let early = unfold.at(later(70));
+        assert!(early.tall > early.wide && early.wide > early.shown);
+        assert!(!early.takes_clicks());
+        assert!(!unfold.is_moving(later(600)));
+        assert!(unfold.at(later(600)).takes_clicks());
+
+        // It turns around on its way, and what is in it goes first
+        unfold.go(false, later(600));
+        let early = unfold.at(later(660));
+        assert!(early.shown < early.wide && early.shown < early.tall);
+        assert!(!early.takes_clicks());
+        unfold.go(true, later(660));
+        assert_eq!(unfold.at(later(660)).tall, early.tall);
+        unfold.go(false, later(660));
+        assert!(!unfold.at(later(1300)).is_out());
     }
 
     #[test]

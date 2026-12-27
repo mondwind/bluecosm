@@ -1,6 +1,7 @@
 //! Arranging the panel: applets can be dragged, and what is below them adds, moves and removes them.
 
 use bluecosm_shell::{
+    islands::Unfold,
     kit::Icon,
     panel::{Applet, Panel, Place, Shape},
 };
@@ -16,7 +17,8 @@ impl Bar {
                 self.chosen = None;
                 for screen in &mut self.screens {
                     screen.menu = None;
-                    screen.open.jump(0.0);
+                    screen.open = Unfold::default();
+                    screen.leaving = None;
                 }
             }
             Message::Choose(applet) => self.chosen = Some(applet),

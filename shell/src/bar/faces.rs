@@ -3,7 +3,7 @@
 use bluecosm_shell::{
     applets::{Sign, Space, with_wheel},
     hub::{Spot, Tab},
-    islands::{Island, Item},
+    islands::{Island, Item, Open},
     kit::Icon,
     panel::{Applet, Place},
     sound::Direction,
@@ -23,9 +23,11 @@ const PLACES: [Place; 5] = [
 ];
 
 impl Bar {
-    pub fn islands(&self, screen: &Screen, open: f32) -> Vec<Island<'_, Message>> {
+    pub fn islands(&self, screen: &Screen) -> Vec<Island<'_, Message>> {
         let islands = PLACES.map(|place| {
-            let menu = screen.menu.filter(|menu| menu.place == place);
+            let menu = screen.menu_at(place, self.now);
+            let open = menu.map_or(Open::default(), |(_, open)| open);
+            let menu = menu.map(|(menu, _)| menu);
             let mut items = self.items(screen, place, place);
             for (index, item) in items.iter_mut().enumerate() {
                 item.is_apart = match item.applet {
@@ -60,7 +62,7 @@ impl Bar {
                 extras,
                 menu: menu.and_then(|menu| {
                     let (content, width) = match menu.applet {
-                        Applet::Centre => self.hub(open),
+                        Applet::Centre => self.hub(open.wide),
                         applet => self.menu(applet)?,
                     };
                     let several = match menu.applet {
@@ -70,7 +72,10 @@ impl Bar {
                     Some((content, (menu.applet, several), width))
                 }),
                 shared: (place == Place::Middle).then(|| self.panel.hub.row_width()),
-                open: if menu.is_some() { open } else { 0.0 },
+                open,
+                follows: self.quick.is_moving()
+                    || self.tray.is_moving(self.now)
+                    || self.notes.is_moving(self.now),
                 paint,
             }
         });
@@ -103,7 +108,7 @@ impl Bar {
         let is_open = screen
             .menu
             .is_some_and(|menu| menu.applet == applet && !self.arranges)
-            && screen.open.at(self.now) > 0.0;
+            && screen.open.at(self.now).is_out();
         let press = Message::Open(window, host, applet);
         let plain = |signs| {
             let signs = self.kit.signs(signs, self.kit.accent_ink(is_open));
@@ -321,12 +326,8 @@ impl Bar {
         let kit = self.hub_kit();
         let hub = &self.hub;
         let setup = &self.panel.hub;
-        let is_hub = screen.menu.is_some_and(|menu| menu.place == Place::Middle);
-        let open = if is_hub {
-            screen.open.at(self.now)
-        } else {
-            0.0
-        };
+        let menu = screen.menu_at(Place::Middle, self.now);
+        let open = menu.map_or(0.0, |(_, open)| open.wide);
         let content = match (self.volume_until, self.volume) {
             (Some(_), Some((volume, _))) if open == 0.0 => {
                 kit.amount_in_hub(self.volume_icon().unwrap_or(Icon::Volume), volume)

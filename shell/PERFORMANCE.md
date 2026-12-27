@@ -16,6 +16,8 @@ rules are for everything that stays on screen or in the background: the panel, i
 4. **A closed menu asks for nothing.** It reads what it shows when it opens, and listens until it closes. Only
    what the panel itself shows is followed all the time.
 5. **Movements follow the display** (`window::frames`), and end when they arrive. No timer draws them.
+   What opens, closes or changes its size in the panel uses a `motion::Spring`, which keeps its speed when it
+   turns around. Nothing appears, disappears or changes its size at once.
 6. **Drawing reads no files** and starts nothing. What `view` needs is there already.
 7. **What isn't in the panel doesn't run.** An applet that was removed costs nothing.
 8. **What fails is tried less and less often**, not at the same pace for ever.

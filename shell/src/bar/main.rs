@@ -25,7 +25,7 @@ use bluecosm_shell::{
     config::{DARK_MODE, DO_NOT_DISTURB, SCREEN_KEYBOARD_ALWAYS},
     desk::{self, Asking, Desk, Wish},
     hub::Tab,
-    islands::{self, Islands, Setting},
+    islands::{self, Islands, Open, Setting, Unfold},
     keyboard::{self, Layout, Source, Typing},
     kit::{self, Colors},
     motion::Motion,
@@ -78,7 +78,9 @@ struct Screen {
     /// The menu that shows, also while it closes
     menu: Option<Opened>,
     /// How far that is open
-    open: Motion,
+    open: Unfold,
+    /// The menu before it, which still closes in another island
+    leaving: Option<(Opened, Unfold)>,
     /// How much it looks like one line, and how far it has moved out of the screen
     strip: Motion,
     hidden: Motion,
@@ -103,6 +105,23 @@ struct Screen {
 struct Opened {
     place: Place,
     applet: Applet,
+}
+
+impl Screen {
+    /// The menu in the island at this place, and how far that is open
+    fn menu_at(&self, place: Place, now: Instant) -> Option<(Opened, Open)> {
+        let menu = self.menu.map(|menu| (menu, self.open));
+        let mut menus = menu.into_iter().chain(self.leaving);
+        let (menu, open) = menus.find(|(menu, _)| menu.place == place)?;
+        Some((menu, open.at(now)))
+    }
+
+    fn is_moving(&self, now: Instant) -> bool {
+        self.open.is_moving(now)
+            || self.leaving.is_some_and(|(_, open)| open.is_moving(now))
+            || self.strip.is_moving(now)
+            || self.hidden.is_moving(now)
+    }
 }
 
 struct Bar {
@@ -473,6 +492,12 @@ impl Bar {
         menus.any(|menu| menu.applet == applet)
     }
 
+    /// The same, or still closes
+    fn is_seen(&self, applet: Applet) -> bool {
+        let mut leaving = self.screens.iter().filter_map(|screen| screen.leaving);
+        self.shows(applet) || leaving.any(|(menu, _)| menu.applet == applet)
+    }
+
     fn is_moving(&self) -> bool {
         let now = self.now;
         self.gap.is_moving(now)
@@ -480,10 +505,7 @@ impl Bar {
             || self.tray.is_moving(now)
             || self.notes.is_moving(now)
             || self.square.is_moving(now)
-            || self.screens.iter().any(|screen| {
-                let motions = [screen.open, screen.strip, screen.hidden];
-                motions.into_iter().any(|motion| motion.is_moving(now))
-            })
+            || self.screens.iter().any(|screen| screen.is_moving(now))
     }
 
     fn read_look(&mut self) {
@@ -859,7 +881,10 @@ impl Bar {
         self.hub.closed();
         self.unfold(window, opened);
         self.months = 0;
-        self.quick.tidy();
+        if opened.applet == Applet::QuickMenu {
+            // Not when it closes, since that can still be seen
+            self.quick.tidy();
+        }
         match opened.applet {
             Applet::InputSource if self.layouts.is_empty() => {
                 let find = tokio::task::spawn_blocking(keyboard::layouts);
@@ -877,15 +902,23 @@ impl Bar {
         self.draws = true;
         for screen in &mut self.screens {
             if screen.window != window {
-                screen.open.go(0.0, now);
+                screen.open.go(false, now);
                 continue;
             }
-            let was = screen.menu.filter(|_| screen.open.at(now) > 0.0);
+            let was = screen.menu.filter(|_| screen.open.at(now).is_out());
             if was.is_none_or(|was| was.place != opened.place) {
-                screen.open.jump(0.0);
+                // The one in the other island closes while this one opens. If this is where the one
+                // before that still closes, it turns around.
+                let back = screen.leaving.take();
+                let back = back.filter(|(menu, _)| menu.place == opened.place);
+                screen.leaving = was.map(|was| (was, screen.open));
+                if let Some((_, open)) = &mut screen.leaving {
+                    open.go(false, now);
+                }
+                screen.open = back.map(|(_, open)| open).unwrap_or_default();
             }
             screen.menu = Some(opened);
-            screen.open.go(1.0, now);
+            screen.open.go(true, now);
         }
     }
 
@@ -893,7 +926,7 @@ impl Bar {
         self.hub.closed();
         self.pointing.closed();
         for screen in &mut self.screens {
-            screen.open.go(0.0, self.now);
+            screen.open.go(false, self.now);
         }
     }
 
@@ -946,7 +979,8 @@ impl Bar {
                 display: name,
                 size,
                 menu: None,
-                open: Motion::new(0.0, islands::OPENING.as_millis() as u64),
+                open: Unfold::default(),
+                leaving: None,
                 strip: Motion::new(0.0, 320),
                 hidden: Motion::new(0.0, 300),
                 is_pointed: false,
@@ -1013,9 +1047,10 @@ impl Bar {
             let screen = &mut self.screens[index];
             screen.strip.go(strip, now);
             screen.hidden.go(f32::from(u8::from(hides)), now);
-            if screen.open.at(now) <= 0.0 && !screen.open.is_moving(now) {
+            if !screen.open.opens() && !screen.open.is_moving(now) {
                 screen.menu = None;
             }
+            screen.leaving = screen.leaving.filter(|(_, open)| open.is_moving(now));
             if screen.zone != zone {
                 screen.zone = zone;
                 tasks.push(Task::done(Message::ExclusiveZoneChange {
@@ -1023,7 +1058,7 @@ impl Bar {
                     zone_size: zone,
                 }));
             }
-            let grows = screen.menu.is_some() || self.arranges;
+            let grows = screen.menu.is_some() || screen.leaving.is_some() || self.arranges;
             let height = if grows {
                 screen.size.height as u32
             } else {
@@ -1075,7 +1110,6 @@ impl Bar {
             return space().into();
         };
         let strip = screen.strip.at(self.now);
-        let open = screen.open.at(self.now);
         let setting = Setting {
             edge: self.panel.edge,
             menus: self.panel.menus,
@@ -1088,7 +1122,7 @@ impl Bar {
             height: screen.size.height / self.panel.size.scale(),
             is_open: screen.takes_all,
         };
-        let islands = Islands::new(self.islands(screen, open), self.kit, setting)
+        let islands = Islands::new(self.islands(screen), self.kit, setting)
             .on_outside(if self.arranges {
                 Message::Nothing
             } else {
