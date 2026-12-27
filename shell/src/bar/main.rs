@@ -9,6 +9,7 @@ mod faces;
 mod hub;
 mod inbox;
 mod menus;
+mod pointing;
 mod status;
 mod tray;
 
@@ -86,7 +87,8 @@ struct Screen {
     left: Instant,
     /// Whether the surface covers the screen, for a menu
     is_grown: bool,
-    /// Whether it takes the keyboard, and clicks anywhere. The hub doesn't if only pointing opened it.
+    /// Whether it takes the keyboard, and clicks anywhere. It doesn't if only pointing opened the
+    /// menu.
     takes_all: bool,
     keyboard: KeyboardInteractivity,
     /// The space that windows keep clear of
@@ -109,6 +111,7 @@ struct Bar {
     kit: Colors,
     hub_kit: Colors,
     hub: hub::Hub,
+    pointing: pointing::Pointing,
     screens: Vec<Screen>,
     /// Everything that is connected, whether it has the panel or not
     displays: Vec<(String, Size)>,
@@ -191,6 +194,7 @@ enum Message {
     Inbox(inbox::Message),
     Clips(clips::Message),
     Hub(hub::Message),
+    Pointing(pointing::Message),
     Volume(i32),
     Mute,
     Start(&'static [&'static str]),
@@ -273,7 +277,10 @@ fn is_quiet(message: &Message) -> bool {
         Message::Hub(message) => hub::is_quiet(message),
         Message::Tray(message) => matches!(
             message,
-            tray::Message::Update(_) | tray::Message::Rows(..) | tray::Message::Changed
+            tray::Message::Update(_)
+                | tray::Message::Rows(..)
+                | tray::Message::Changed
+                | tray::Message::Point(..)
         ),
         Message::Desk(_)
         | Message::Setup(_)
@@ -282,6 +289,7 @@ fn is_quiet(message: &Message) -> bool {
         | Message::Batteries(_)
         | Message::Source(_)
         | Message::Point(..)
+        | Message::Pointing(_)
         | Message::Inbox(inbox::Message::Update(_))
         | Message::Clips(clips::Message::Update(_))
         | Message::Done(_)
@@ -304,6 +312,7 @@ impl Bar {
             kit: kit::colors(true),
             hub_kit: kit::colors(true).on_hub(),
             hub: hub::Hub::new(),
+            pointing: pointing::Pointing::default(),
             screens: Vec::new(),
             displays: Vec::new(),
             now: Instant::now(),
@@ -456,12 +465,6 @@ impl Bar {
         menus.any(|menu| menu.applet == applet)
     }
 
-    fn is_open_at(&self, window: window::Id, place: Place, applet: Applet) -> bool {
-        let opened = Some(Opened { place, applet });
-        let mut screens = self.screens.iter();
-        screens.any(|it| it.window == window && it.menu == opened && it.open.at(self.now) >= 1.0)
-    }
-
     fn is_moving(&self) -> bool {
         let now = self.now;
         self.gap.is_moving(now)
@@ -573,7 +576,7 @@ impl Bar {
                 self.draws |= in_menu || glance != self.quick.glance();
                 return task;
             }
-            Message::Open(window, Place::Middle, _) if !self.arranges => self.click_clock(window),
+            Message::Pointing(message) => return self.update_pointing(message),
             Message::Hub(message) => return self.update_hub(message),
             Message::Open(window, place, applet) => return self.open(window, place, applet),
             Message::CloseMenu if self.arranges => return self.act(Message::Arrange(false)),
@@ -719,6 +722,10 @@ impl Bar {
                     return Task::none();
                 }
                 self.panel = panel;
+                if !self.panel.opens_on_hover {
+                    // It was open by pointing, which doesn't close it any more
+                    self.pointing.hold();
+                }
                 self.read_look();
                 self.read_quiet();
                 self.draws = true;
@@ -833,24 +840,16 @@ impl Bar {
             self.chosen = (self.chosen != Some(applet)).then_some(applet);
             return Task::none();
         }
-        let now = self.now;
-        let opened = Opened { place, applet };
+        self.click(window, place, applet)
+    }
+
+    /// Opens a menu, and closes any other.
+    fn show(&mut self, window: window::Id, opened: Opened) -> Task<Message> {
         self.hub.closed();
-        for screen in &mut self.screens {
-            let was = screen.menu.filter(|_| screen.open.at(now) > 0.0);
-            if screen.window != window || was == Some(opened) {
-                screen.open.go(0.0, now);
-                continue;
-            }
-            if was.is_none_or(|was| was.place != place) {
-                screen.open.jump(0.0);
-            }
-            screen.menu = Some(opened);
-            screen.open.go(1.0, now);
-        }
+        self.unfold(window, opened);
         self.months = 0;
         self.quick.tidy();
-        match applet {
+        match opened.applet {
             Applet::InputSource if self.layouts.is_empty() => {
                 let find = tokio::task::spawn_blocking(keyboard::layouts);
                 Task::perform(find, |found| Message::Layouts(found.unwrap_or_default()))
@@ -859,8 +858,29 @@ impl Bar {
         }
     }
 
+    /// Lets an island grow for its menu.
+    fn unfold(&mut self, window: window::Id, opened: Opened) {
+        let now = self.now;
+        self.pointing.opened(window, opened);
+        // Another menu in the same island doesn't always move
+        self.draws = true;
+        for screen in &mut self.screens {
+            if screen.window != window {
+                screen.open.go(0.0, now);
+                continue;
+            }
+            let was = screen.menu.filter(|_| screen.open.at(now) > 0.0);
+            if was.is_none_or(|was| was.place != opened.place) {
+                screen.open.jump(0.0);
+            }
+            screen.menu = Some(opened);
+            screen.open.go(1.0, now);
+        }
+    }
+
     fn close(&mut self) {
         self.hub.closed();
+        self.pointing.closed();
         for screen in &mut self.screens {
             screen.open.go(0.0, self.now);
         }
@@ -878,6 +898,14 @@ impl Bar {
             .cloned()
             .collect();
         let mut tasks = Vec::new();
+        let open = self.pointing.open;
+        if open.is_some_and(|(window, _)| {
+            let screen = self.screens.iter().find(|screen| screen.window == window);
+            screen.is_some_and(|screen| wanted.iter().all(|(name, _)| *name != screen.display))
+        }) {
+            // It goes with its display
+            self.close();
+        }
         self.screens.retain(|screen| {
             let stays = wanted.iter().any(|(name, _)| *name == screen.display);
             if !stays {
@@ -956,7 +984,7 @@ impl Bar {
             self.draws = true;
         }
         let mut tasks = Vec::new();
-        let is_held = self.hub.is_held || self.arranges;
+        let is_held = self.pointing.is_held || self.arranges;
         for index in 0..self.screens.len() {
             let screen = &self.screens[index];
             let strip = f32::from(u8::from(self.is_one_line(screen)));
@@ -999,13 +1027,12 @@ impl Bar {
                 }));
             }
             screen.is_grown = grows;
-            let is_hub = |menu: Opened| menu.place == Place::Middle;
-            let takes_all = grows && (is_held || !screen.menu.is_some_and(is_hub));
+            let takes_all = grows && is_held;
             screen.takes_all = takes_all;
             let keyboard = match (takes_all, grows) {
                 // For Escape
                 (true, _) => KeyboardInteractivity::Exclusive,
-                // A click in the hub is to give it the keyboard, even if there is no window
+                // A click in the menu is to give it the keyboard, even if there is no window
                 (_, true) => KeyboardInteractivity::OnDemand,
                 _ => KeyboardInteractivity::None,
             };
@@ -1057,7 +1084,7 @@ impl Bar {
                 Message::CloseMenu
             })
             .on_right(Message::Arrange(!self.arranges))
-            .on_middle(move |middle| Message::Hub(hub::Message::Middle(window, middle)))
+            .on_point(move |pointed| Message::Pointing(pointing::Message::Pointed(window, pointed)))
             .on_drop(Message::Drop);
         let mut content = stack![islands];
         if self.arranges {

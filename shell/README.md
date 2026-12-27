@@ -48,12 +48,16 @@ as the session. Run it a second time to close it.
   the volume shows there too.
 - On the right are applets and the quick menu. A menu opens from its island, and other applets slide
   in next to its symbols. "Menus" in the settings of the panel is about how the two meet: as a tab,
-  where the symbols stand on a menu with the corners of a leaf, or as two pieces with a gap between them.
+  where the symbols stand on a menu with the corners of a leaf, or as two pieces with a gap between them. The
+  hub follows it too.
 
-Point at the hub to open it, and at the symbols beside the clock to change what it shows: music, a timer
-and stopwatch, a to-do list, or a month with what there is to do on each day. It closes when the pointer
-leaves. Click anywhere in it to keep it open until you press Escape or click elsewhere. The arrow keys change
-the tab, and Space starts or pauses.
+Point at an applet to open its menu. It closes when the pointer leaves. Click the applet, or anywhere in the
+menu, to keep it open until you press Escape or click elsewhere. "Open menus" in the settings of the panel
+changes this to a click only, and "Hover delay" is how long the pointer has to rest first.
+
+The hub opens in the same way. Point at the symbols beside the clock to change what it shows: music, a timer
+and stopwatch, a to-do list, or a month with what there is to do on each day. The arrow keys change the tab,
+and Space starts or pauses.
 
 - To open the hub with a key, add a custom shortcut for `bluecosm-panel hub` on the Keyboard page of the
   settings. On a workspace without windows, COSMIC gives it the keyboard only after a click.
@@ -226,8 +230,8 @@ And each has its own:
 
 - `src/quick_menu.rs`: the quick menu, and `quick_menu/layout.rs` for which settings are in the grid,
   saved in `~/.config/bluecosm`. `src/quick_settings/` is the program that shows only that.
-- `src/bar/`: the panel. `faces.rs` has what each applet shows, `menus.rs` their menus, and
-  `arrange.rs` how it is arranged.
+- `src/bar/`: the panel. `faces.rs` has what each applet shows, `menus.rs` their menus, `pointing.rs`
+  when those open and close, and `arrange.rs` how it is arranged.
 - `src/panel.rs`: what is in the panel and where
 - `src/islands.rs`: the islands, how they grow for a menu, the shape of the two, and dragging applets
 - `src/applets.rs`, `src/window_lines.rs` and `src/dotted.rs`: what applets are made of

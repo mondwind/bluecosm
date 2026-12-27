@@ -33,6 +33,8 @@ const WIDTH: f32 = 640.0;
 const CLOCK: f32 = 128.0;
 const TAB: f32 = 40.0;
 const REST: f32 = 16.0;
+/// From the row to the side of the hub, at least
+const BESIDE: f32 = 44.0;
 /// Behind the symbol of the tab that is open
 const PILL: Size = Size::new(36.0, 28.0);
 const ICON: f32 = 16.0;
@@ -100,7 +102,6 @@ pub struct Setup {
     /// The tabs on both sides of the clock
     pub left: Vec<Tab>,
     pub right: Vec<Tab>,
-    pub opens_by_pointing: bool,
     pub turns_by_pointing: bool,
     pub first: First,
     /// What shows while it is closed
@@ -117,7 +118,6 @@ impl Default for Setup {
         Self {
             left: vec![Tab::Music, Tab::Weather, Tab::Timer],
             right: vec![Tab::Todo, Tab::Shelf, Tab::Calendar],
-            opens_by_pointing: true,
             turns_by_pointing: true,
             first: First::default(),
             date: true,
@@ -159,10 +159,16 @@ impl Setup {
         self.tabs().contains(&tab)
     }
 
-    pub fn width(&self) -> f32 {
+    /// How wide the row is, with the clock in its middle
+    pub fn row_width(&self) -> f32 {
         // On the right, there are also the settings
         let most = self.left().count().max(self.right().count() + 1);
-        WIDTH.max(2.0 * (CLOCK + REST + TAB * most as f32))
+        2.0 * (CLOCK + REST + TAB * most as f32)
+    }
+
+    /// How wide the hub is. It always goes on beside the row.
+    pub fn width(&self) -> f32 {
+        WIDTH.max(self.row_width() + 2.0 * BESIDE)
     }
 
     /// Where a tab starts, from the middle
@@ -259,7 +265,7 @@ impl<M> Tabs<'_, M> {
     fn spots(&self) -> impl Iterator<Item = (Spot, f32)> {
         let tabs = self.setup.tabs().into_iter();
         let tabs = tabs.map(|tab| (Spot::Tab(tab), self.setup.place(tab)));
-        let settings = self.setup.width() / 2.0 - TAB - REST + 4.0;
+        let settings = self.setup.row_width() / 2.0 - TAB - REST + 4.0;
         tabs.chain([(Spot::Settings, settings)])
     }
 
