@@ -7,6 +7,7 @@ use std::{
 };
 
 use bluecosm_shell::{
+    calendars::{self, Calendar},
     clock,
     gallery::Offer,
     hub::{Bell, First, Keep, Setup, Side, Tab},
@@ -29,6 +30,7 @@ const PLACE: &str = "Place";
 const UNIT: &str = "Unit";
 const BELL: &str = "Sound";
 const KEEP: &str = "Keep things";
+const CALENDARS: &str = "Add a calendar";
 const WEEK: &str = "Weeks start on";
 /// How long the pill at the bottom stays
 const PILL: Duration = Duration::from_secs(6);
@@ -40,6 +42,7 @@ pub const SETTINGS: &[Found] = &[
     Found(HERE, "Celsius or Fahrenheit"),
     Found(HERE, "Sound of the timer"),
     Found(HERE, "Keep things on the shelf"),
+    Found(HERE, CALENDARS),
     Found(HERE, "Date, time, song and timer in the panel"),
     Found(HERE, POINTING),
     Found(HERE, OPENS),
@@ -73,6 +76,11 @@ pub enum Message {
     Find,
     Found(Result<Vec<Place>, String>),
     Rang,
+    TypeAddress(String),
+    AddCalendar,
+    /// The name that the calendar has for itself, if it has one
+    Looked(String, Result<Option<String>, String>),
+    RemoveCalendar(usize),
     Reset,
     Undo,
     Dismiss(u64),
@@ -114,6 +122,20 @@ struct Search {
     found: Option<Result<Vec<Place>, String>>,
 }
 
+/// A calendar that is being added
+#[derive(Default)]
+struct New {
+    address: String,
+    asks: bool,
+    failed: bool,
+}
+
+/// How something was, to go back to
+enum Before {
+    Hub(Box<Setup>),
+    Calendars(Vec<Calendar>),
+}
+
 pub struct State {
     is_here: bool,
     panel: Panel,
@@ -124,10 +146,11 @@ pub struct State {
     first_day: usize,
     open: Shown<Fold>,
     search: Search,
+    calendars: Vec<Calendar>,
+    new: New,
 
     note: String,
-    /// The hub before the last change that can be undone
-    before: Option<Setup>,
+    before: Option<Before>,
     since: Instant,
     notes: u64,
     pill: Motion,
@@ -144,6 +167,8 @@ impl State {
             first_day: 0,
             open: Shown::new(240),
             search: Search::default(),
+            calendars: Vec::new(),
+            new: New::default(),
             note: String::new(),
             before: None,
             since: Instant::now(),
@@ -165,12 +190,14 @@ impl State {
     pub fn reset(&mut self, now: Instant) {
         self.open.show(None, now);
         self.search = Search::default();
+        self.new = New::default();
         self.pill.go(0.0, now);
     }
 
     fn read(&mut self) {
         self.changed = Panel::changed();
         self.panel = Panel::read();
+        self.calendars = calendars::read();
         self.read_formats();
     }
 
@@ -205,8 +232,14 @@ impl State {
         self.read();
     }
 
+    fn write_calendars(&mut self, calendars: &[Calendar]) {
+        report(calendars::write(calendars));
+        // What is on screen is what got saved
+        self.calendars = calendars::read();
+    }
+
     /// Says what happened, with a way back
-    fn tell(&mut self, note: String, before: Setup, now: Instant) -> Task<Message> {
+    fn tell(&mut self, note: String, before: Before, now: Instant) -> Task<Message> {
         self.note = note;
         self.before = Some(before);
         self.since = now;
@@ -226,6 +259,7 @@ impl State {
                 let opens = self.open.current() != Some(&fold);
                 self.open.show(opens.then_some(fold), now);
                 self.search = Search::default();
+                self.new = New::default();
             }
             Message::Act(tab, Act::Press) => {
                 return self.update(Message::Toggle(Fold::Tab(tab)), now);
@@ -239,7 +273,7 @@ impl State {
             }
             Message::Act(tab, Act::Remove) => {
                 if self.panel.hub.has(tab) {
-                    let before = self.panel.hub.clone();
+                    let before = Before::Hub(Box::new(self.panel.hub.clone()));
                     self.open.show(None, now);
                     self.change(|hub| hub.put(tab, Side::Out, 0));
                     return self.tell(format!("{} removed", tab.name()), before, now);
@@ -282,8 +316,55 @@ impl State {
                 self.search.asks = false;
                 self.search.found = Some(found);
             }
+            Message::TypeAddress(address) => {
+                self.new.address = address;
+                self.new.failed = false;
+            }
+            Message::AddCalendar => {
+                let address = self.new.address.trim().to_owned();
+                if address.is_empty() || self.new.asks {
+                    return Task::none();
+                }
+                self.new.asks = true;
+                self.new.failed = false;
+                return Task::perform(calendars::look(address.clone()), move |answer| {
+                    Message::Looked(address.clone(), answer.map(|(name, _)| name))
+                });
+            }
+            Message::Looked(address, answer) => {
+                self.new.asks = false;
+                // Something else may have been typed since
+                if self.new.address.trim() != address {
+                    return Task::none();
+                }
+                match answer {
+                    Ok(name) => {
+                        let name = name.unwrap_or_else(|| calendars::name_of(&address));
+                        let mut calendars = calendars::read();
+                        if calendars.iter().all(|it| it.address != address) {
+                            calendars.push(Calendar { name, address });
+                        }
+                        self.write_calendars(&calendars);
+                        self.new = New::default();
+                    }
+                    Err(why) => {
+                        eprintln!("The calendar can't be read: {why}");
+                        self.new.failed = true;
+                    }
+                }
+            }
+            Message::RemoveCalendar(index) => {
+                let before = calendars::read();
+                if let Some(gone) = before.get(index) {
+                    let note = format!("{} removed", gone.name);
+                    let mut calendars = before.clone();
+                    calendars.remove(index);
+                    self.write_calendars(&calendars);
+                    return self.tell(note, Before::Calendars(before), now);
+                }
+            }
             Message::Reset => {
-                let before = self.panel.hub.clone();
+                let before = Before::Hub(Box::new(self.panel.hub.clone()));
                 self.open.show(None, now);
                 self.change(|hub| {
                     *hub = Setup {
@@ -296,8 +377,10 @@ impl State {
             }
             Message::Undo => {
                 self.pill.go(0.0, now);
-                if let Some(before) = self.before.take() {
-                    self.change(|hub| *hub = before);
+                match self.before.take() {
+                    Some(Before::Hub(before)) => self.change(|hub| *hub = *before),
+                    Some(Before::Calendars(before)) => self.write_calendars(&before),
+                    None => {}
                 }
             }
             Message::Dismiss(notes) if notes == self.notes => self.pill.go(0.0, now),
@@ -471,11 +554,12 @@ impl State {
                     (&DAYS[day][..3], self.first_day == day, choose)
                 });
                 rows.push(kit.steps(WEEK, "", days));
+                rows.extend(self.view_calendars(kit));
             }
             Tab::Music | Tab::Todo => {}
         }
         if hub.has(tab) {
-            let remove = ("Remove", Message::Act(tab, Act::Remove).into());
+            let remove = ("Remove tab", Message::Act(tab, Act::Remove).into());
             rows.push(kit.applet_end(None, Some(remove)));
         }
         column(rows).into()
@@ -512,6 +596,33 @@ impl State {
             });
             rows.push(kit.picks_in_line(picks.collect()));
         }
+        rows
+    }
+
+    /// The calendars that the hub shows, and a field to add one
+    fn view_calendars(&self, kit: Colors) -> Vec<Element<'_, crate::Message>> {
+        let calendars = self.calendars.iter().enumerate();
+        let rows = calendars.map(|(index, calendar)| {
+            let remove = Message::RemoveCalendar(index).into();
+            kit.named_end(&calendar.name, ("Remove", remove))
+        });
+        let mut rows: Vec<_> = rows.collect();
+        let field = kit
+            .field("https://… or ~/file.ics", &self.new.address)
+            .on_change(|words| Message::TypeAddress(words).into())
+            .on_submit(Message::AddCalendar.into());
+        let wrong = self.new.failed.then_some("No calendar was found there");
+        let note = if self.new.asks {
+            "Looking at it…"
+        } else {
+            "Its address to subscribe to, or a file"
+        };
+        rows.push(kit.named_field(CALENDARS, note, wrong, field));
+        rows.push(kit.under_note(
+            "In Google Calendar, it is the secret address in iCal format, in the settings of the \
+             calendar. Whoever has it can read the calendar, so it stays on this computer. The hub \
+             only reads calendars and never changes them.",
+        ));
         rows
     }
 

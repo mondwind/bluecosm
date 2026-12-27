@@ -931,6 +931,20 @@ impl Colors {
         container(content).padding(start).into()
     }
 
+    /// Something with a name in what opens under an applet, and the way to take it away
+    pub fn named_end<'a, M: Clone + 'a>(
+        self,
+        name: &'a str,
+        (words, remove): (&'a str, M),
+    ) -> Element<'a, M> {
+        let name = container(self.words(name, TEXT, self.text)).width(Length::Fill);
+        row![name.clip(true), self.danger_button(words, remove)]
+            .spacing(GAP)
+            .align_y(Alignment::Center)
+            .padding(iced::padding::left(START))
+            .into()
+    }
+
     /// Something to know, in what opens under a row
     pub fn under_note<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
         container(self.explain(words))

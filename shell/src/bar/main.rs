@@ -518,6 +518,7 @@ impl Bar {
         let look = [
             self.look_later(),
             self.look_outside(),
+            self.look_at_calendars(),
             self.look_at_files(),
             self.forget_cleared(),
         ];
