@@ -32,7 +32,7 @@ const SETTINGS: &[Found] = &[
     Found(Page::Time(Tab::Region), "Region and formats"),
 ];
 /// The days in the order of COSMIC's setting, which starts with Monday
-const DAYS: [&str; 7] = [
+pub const DAYS: [&str; 7] = [
     "Monday",
     "Tuesday",
     "Wednesday",

@@ -16,6 +16,7 @@ use iced::{
     },
     border, touch, window,
 };
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -46,7 +47,7 @@ const LATER: Duration = Duration::from_millis(350);
 /// How far the pointer moves before its direction counts
 const STEP: f32 = 6.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Tab {
     Music,
     Weather,
@@ -57,6 +58,15 @@ pub enum Tab {
 }
 
 impl Tab {
+    pub const ALL: [Self; 6] = [
+        Self::Music,
+        Self::Weather,
+        Self::Timer,
+        Self::Todo,
+        Self::Shelf,
+        Self::Calendar,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Music => "Music",
@@ -68,7 +78,7 @@ impl Tab {
         }
     }
 
-    fn icon(self) -> Icon {
+    pub fn icon(self) -> Icon {
         match self {
             Self::Music => Icon::Music,
             Self::Weather => Icon::CloudSun,
@@ -80,6 +90,15 @@ impl Tab {
     }
 }
 
+/// Where a tab can be
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    /// Not in the hub
+    Out,
+}
+
 /// The tab that the hub opens with
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum First {
@@ -88,6 +107,63 @@ pub enum First {
     GoingOn,
     LastUsed,
     Always(Tab),
+}
+
+/// How it sounds when the time is up
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Bell {
+    #[default]
+    Soft,
+    Knocks,
+    None,
+}
+
+impl Bell {
+    /// Rings, if the usual sounds are there.
+    pub async fn ring(self) {
+        const SOUNDS: &str = "/usr/share/sounds/freedesktop/stereo";
+        /// Between the two knocks
+        const PAUSE: Duration = Duration::from_millis(180);
+        let play = async |name| {
+            let sound = format!("{SOUNDS}/{name}.oga");
+            let play = tokio::process::Command::new("pw-play").arg(sound).status();
+            if let Err(why) = play.await {
+                eprintln!("The timer can't ring: {why}");
+            }
+        };
+        match self {
+            Self::Soft => play("complete").await,
+            Self::Knocks => {
+                let second = async {
+                    tokio::time::sleep(PAUSE).await;
+                    play("dialog-information").await;
+                };
+                futures::join!(play("dialog-information"), second);
+            }
+            Self::None => {}
+        }
+    }
+}
+
+/// How long things stay on the shelf
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Keep {
+    Hour,
+    Day,
+    #[default]
+    Always,
+}
+
+impl Keep {
+    /// Since when things may be there, if that matters
+    pub fn oldest(self, now: Timestamp) -> Option<Timestamp> {
+        let hours = match self {
+            Self::Hour => 1,
+            Self::Day => 24,
+            Self::Always => return None,
+        };
+        now.checked_sub(SignedDuration::from_hours(hours)).ok()
+    }
 }
 
 /// How the hub is set up
@@ -106,6 +182,10 @@ pub struct Setup {
     pub timer: bool,
     /// Where the weather is from
     pub place: Option<Place>,
+    /// Whether that is in Fahrenheit. The region says so if nobody has chosen.
+    pub fahrenheit: Option<bool>,
+    pub bell: Bell,
+    pub keep: Keep,
 }
 
 impl Default for Setup {
@@ -120,6 +200,9 @@ impl Default for Setup {
             song: true,
             timer: true,
             place: None,
+            fahrenheit: None,
+            bell: Bell::default(),
+            keep: Keep::default(),
         }
     }
 }
@@ -174,6 +257,61 @@ impl Setup {
         }
         let index = self.right().position(|it| it == tab);
         CLOCK + from_middle(index.unwrap_or_default())
+    }
+
+    /// The tabs at one side of the clock, or those that aren't in the hub
+    pub fn at(&self, side: Side) -> Vec<Tab> {
+        match side {
+            Side::Left => self.left.clone(),
+            Side::Right => self.right.clone(),
+            Side::Out => {
+                let spare = Tab::ALL.into_iter();
+                spare.filter(|tab| !self.has(*tab)).collect()
+            }
+        }
+    }
+
+    pub fn side_of(&self, tab: Tab) -> Side {
+        if self.left.contains(&tab) {
+            Side::Left
+        } else if self.right.contains(&tab) {
+            Side::Right
+        } else {
+            Side::Out
+        }
+    }
+
+    /// Puts a tab in front of the one that is at the index now.
+    pub fn put(&mut self, tab: Tab, side: Side, index: usize) {
+        let was = self.at(side).iter().position(|it| *it == tab);
+        self.left.retain(|it| *it != tab);
+        self.right.retain(|it| *it != tab);
+        // Everything after it has moved up by one
+        let index = index - usize::from(was.is_some_and(|was| was < index));
+        let there = match side {
+            Side::Left => &mut self.left,
+            Side::Right => &mut self.right,
+            Side::Out => return,
+        };
+        there.insert(index.min(there.len()), tab);
+    }
+
+    /// Puts a tab one step on or back, through both sides as if they were one line. The last step
+    /// takes it out of the hub.
+    pub fn shift(&mut self, tab: Tab, on: bool) {
+        let side = self.side_of(tab);
+        let index = self.at(side).iter().position(|it| *it == tab);
+        let index = index.unwrap_or_default();
+        match (side, on) {
+            (Side::Left, true) if index + 1 == self.left.len() => self.put(tab, Side::Right, 0),
+            (Side::Right, true) if index + 1 == self.right.len() => self.put(tab, Side::Out, 0),
+            (Side::Left | Side::Right, true) => self.put(tab, side, index + 2),
+            (Side::Left, false) if index == 0 => {}
+            (Side::Right, false) if index == 0 => self.put(tab, Side::Left, usize::MAX),
+            (Side::Left | Side::Right, false) => self.put(tab, side, index - 1),
+            (Side::Out, false) => self.put(tab, Side::Right, usize::MAX),
+            (Side::Out, true) => {}
+        }
     }
 
     /// Whether this tab is to the right of the other one
@@ -521,6 +659,30 @@ mod tests {
         assert!(setup.width() >= WIDTH);
         assert_eq!(setup.beside(Tab::Music, false), Tab::Music);
         assert_eq!(setup.beside(Tab::Music, true), Tab::Timer);
+    }
+
+    #[test]
+    fn steps_go_past_the_clock_and_out() {
+        let mut setup = Setup {
+            left: vec![Tab::Music, Tab::Timer],
+            right: vec![Tab::Todo],
+            ..Setup::default()
+        };
+        let mut step = |on| {
+            setup.shift(Tab::Music, on);
+            let side = setup.side_of(Tab::Music);
+            let index = setup.at(side).iter().position(|it| *it == Tab::Music);
+            (side, index.unwrap())
+        };
+        assert_eq!(step(false), (Side::Left, 0));
+        assert_eq!(step(true), (Side::Left, 1));
+        assert_eq!(step(true), (Side::Right, 0));
+        assert_eq!(step(true), (Side::Right, 1));
+        assert_eq!(step(true).0, Side::Out);
+        assert_eq!(step(true).0, Side::Out);
+        assert_eq!(step(false), (Side::Right, 1));
+        assert_eq!(step(false), (Side::Right, 0));
+        assert_eq!(step(false), (Side::Left, 1));
     }
 
     #[test]

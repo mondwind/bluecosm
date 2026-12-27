@@ -595,6 +595,7 @@ impl Bar {
             Message::Tick => {
                 self.time = ZonedDateTime::now();
                 let task = self.look_at_timer();
+                self.tidy_shelf();
                 // Without the service that turns it off, this does
                 if self.quiet.until.is_some() || quiet::HOURS.read() {
                     self.read_quiet();

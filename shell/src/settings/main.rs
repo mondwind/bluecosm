@@ -13,6 +13,7 @@ mod apps;
 mod bluetooth;
 mod displays;
 mod dock;
+mod hub;
 mod keyboard;
 mod mouse;
 mod network;
@@ -394,6 +395,7 @@ pub enum Message {
     Users(users::Message),
     About(about::Message),
     Panel(panel::Message),
+    Hub(hub::Message),
     Dock(dock::Message),
     Windows(windows::Message),
     Displays(displays::Message),
@@ -486,6 +488,7 @@ struct Window {
     users: users::State,
     about: about::State,
     panel: panel::State,
+    hub: hub::State,
     dock: dock::State,
     windows: windows::State,
     displays: displays::State,
@@ -565,6 +568,7 @@ impl Window {
             Some("users") => Page::Users,
             Some("about") => Page::About,
             Some("panel") => Page::Panel(panel::Tab::Panel),
+            Some("hub") => Page::Panel(panel::Tab::Hub),
             Some("workspaces") => Page::Windows(windows::Tab::Workspaces),
             Some("windows") => Page::Windows(windows::Tab::Windows),
             Some("dock") => Page::Panel(panel::Tab::Dock),
@@ -600,6 +604,7 @@ impl Window {
             users: users::State::new(),
             about: about::State::new(),
             panel: panel::State::new(),
+            hub: hub::State::new(),
             dock: dock::State::new(),
             windows: windows::State::new(),
             displays: displays::State::new(),
@@ -619,6 +624,7 @@ impl Window {
         let users = window.users.go(page, window.now);
         let about = window.about.go(page, window.now);
         let panel = window.panel.go(page, window.now);
+        let hub = window.hub.go(page, window.now);
         let dock = window.dock.go(page, window.now);
         let windows = window.windows.go(page, window.now);
         let displays = window.displays.go(page, window.now);
@@ -632,6 +638,7 @@ impl Window {
             users.map(Message::from),
             about.map(Message::from),
             panel.map(Message::from),
+            hub.map(Message::from),
             dock.map(Message::from),
             windows.map(Message::from),
             displays.map(Message::from),
@@ -665,6 +672,7 @@ impl Window {
             || self.users.is_moving(self.now)
             || self.about.is_moving(self.now)
             || self.panel.is_moving(self.now)
+            || self.hub.is_moving(self.now)
             || self.dock.is_moving(self.now)
             || self.windows.is_moving(self.now)
             || self.displays.is_moving(self.now)
@@ -797,6 +805,7 @@ impl Window {
                     let users = self.users.go(page, self.now).map(Message::from);
                     let about = self.about.go(page, self.now).map(Message::from);
                     let panel = self.panel.go(page, self.now).map(Message::from);
+                    let hub = self.hub.go(page, self.now).map(Message::from);
                     let dock = self.dock.go(page, self.now).map(Message::from);
                     let windows = self.windows.go(page, self.now).map(Message::from);
                     let displays = self.displays.go(page, self.now).map(Message::from);
@@ -814,6 +823,7 @@ impl Window {
                         users,
                         about,
                         panel,
+                        hub,
                         dock,
                         windows,
                         displays,
@@ -846,6 +856,7 @@ impl Window {
                 self.apps.refresh(self.now);
                 self.time.refresh();
                 self.panel.refresh();
+                self.hub.refresh();
                 self.dock.refresh();
                 self.windows.refresh();
                 let notifications = self.notifications.refresh(self.now);
@@ -904,6 +915,7 @@ impl Window {
                     || self.time.is_opening(before)
                     || self.users.is_opening(before)
                     || self.panel.is_opening(before)
+                    || self.hub.is_opening(before)
                     || self.dock.is_opening(before)
                     || self.windows.is_opening(before)
                     || self.displays.is_opening(before);
@@ -948,6 +960,9 @@ impl Window {
             Message::Panel(message) => {
                 return self.panel.update(message, self.now).map(Message::from);
             }
+            Message::Hub(message) => {
+                return self.hub.update(message, self.now).map(Message::from);
+            }
             Message::Dock(message) => {
                 return self.dock.update(message, self.now).map(Message::from);
             }
@@ -991,6 +1006,7 @@ impl Window {
                 self.users.reset(self.now);
                 self.about.reset(self.now);
                 self.panel.reset(self.now);
+                self.hub.reset(self.now);
                 self.dock.reset(self.now);
                 self.windows.reset(self.now);
                 let displays = self.displays.reset(self.now).map(Message::from);
@@ -1234,6 +1250,7 @@ impl Window {
                 Page::Users => self.users.view(kit, self.now),
                 Page::About => self.about.view(kit),
                 Page::Panel(panel::Tab::Panel) => self.panel.view(kit, self.now),
+                Page::Panel(panel::Tab::Hub) => self.hub.view(kit, self.now),
                 Page::Panel(panel::Tab::Dock) => self.dock.view(kit, self.now),
                 Page::Windows(_) => self.windows.view(kit, self.now),
                 Page::Displays => self.displays.view(kit, &self.system, self.now),
@@ -1258,6 +1275,7 @@ impl Window {
         let offer = self.users.offer_view(kit, self.now).or(offer);
         let offer = self.about.offer_view(kit, self.now).or(offer);
         let offer = self.panel.offer_view(kit, self.now).or(offer);
+        let offer = self.hub.offer_view(kit, self.now).or(offer);
         let offer = self.dock.offer_view(kit, self.now).or(offer);
         let offer = self.displays.offer_view(kit, self.now).or(offer);
         let picture = match self.page {
@@ -1366,7 +1384,8 @@ impl Window {
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
                 Page::Panel(_) => {
-                    let settings = panel::SETTINGS.iter().chain(dock::SETTINGS);
+                    let settings = panel::SETTINGS.iter();
+                    let settings = settings.chain(hub::SETTINGS).chain(dock::SETTINGS);
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
                 Page::About => {

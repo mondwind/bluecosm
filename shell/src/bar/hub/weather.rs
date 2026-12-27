@@ -208,7 +208,8 @@ impl Bar {
     }
 
     fn degrees(&self, celsius: f32) -> String {
-        let degrees = if self.formats.units().ends_with("°F") {
+        let region = || self.formats.units().ends_with("°F");
+        let degrees = if self.panel.hub.fahrenheit.unwrap_or_else(region) {
             celsius * 1.8 + 32.0
         } else {
             celsius
