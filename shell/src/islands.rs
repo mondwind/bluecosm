@@ -576,7 +576,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
 
         let resting = |place: Place| {
             let index = self.islands.iter().position(|island| island.place == place);
-            index.map_or(0.0, |index| parts[index].1)
+            index.map_or(0.0, |index| parts[index].2)
         };
         let middle = resting(Place::Middle);
         let center = screen.width / 2.0;
