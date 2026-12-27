@@ -94,7 +94,7 @@ systemctl is-enabled brew-setup.service
 for timer in brew-update.timer brew-upgrade.timer; do
     [[ "$(systemctl is-enabled "${timer}" || true)" == disabled ]]
 done
-# Unpack it with the same commands as brew-setup.service, which run uutils here
+# Unpack it with the same commands as brew-setup.service
 mkdir /tmp/brew
 tar --zstd -xf /usr/share/homebrew.tar.zst -C /tmp/brew
 cp -R -n /tmp/brew/home/linuxbrew/.linuxbrew /tmp/brew/copy
@@ -130,12 +130,13 @@ systemd-sysusers --dry-run
 grep '192.168.150.1' /etc/libvirt/qemu/networks/autostart/default.xml
 
 ### Rust tools
-# No GNU coreutils left: each of its commands leads to uutils
-rpm -qa 'coreutils*' | xargs rpm -ql | grep -E '^/usr/s?bin/' | grep -v '/coreutils$' | while read -r file; do
+# GNU coreutils' commands all lead to uutils, except cp; rust.sh says why
+rpm -qa 'coreutils*' | xargs rpm -ql | grep -E '^/usr/s?bin/' | grep -vE '/(coreutils|cp)$' | while read -r file; do
     [[ "$(readlink "${file}")" == "uu_${file##*/}" && -x "${file}" ]] || { echo "${file} is not uutils"; exit 1; }
 done
 [[ ! -e /usr/bin/coreutils ]]
-cp --version | grep uutils
+ls --version | grep uutils
+cp --version | grep 'GNU coreutils'
 [[ "$(printf 'b\na\n' | sort | head -n1)" == a ]]
 [[ "$(stdbuf -oL echo works)" == works ]]
 [[ "$(date -u -d @0 +%Y-%m-%d)" == 1970-01-01 ]]

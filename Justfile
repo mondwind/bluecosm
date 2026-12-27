@@ -122,6 +122,10 @@ build $target_image=image_name $tag=default_tag:
     LABELS+=("--label" "org.opencontainers.image.title={{ image_name }}")
     LABELS+=("--label" "org.opencontainers.image.vendor={{ repo_organization }}")
 
+    # tools/vm.sh passes the app and desktop it built from the worktree
+    read -ra EXTRA_ARGS <<< "${EXTRA_BUILD_ARGS:-}"
+    BUILD_ARGS+=("${EXTRA_ARGS[@]}")
+
     # This actually builds the image!
     PODMAN_BUILD_ARGS=("${BUILD_ARGS[@]}" "${LABELS[@]}" --pull=newer --tag "${target_image}:${tag}" --file Containerfile)
 
@@ -446,6 +450,31 @@ spawn-vm rebuild="0" type="qcow2" ram="6G":
       --network-user-mode \
       --vsock=false --pass-ssh-key=false \
       -i ./output/**/*.{{ type }}
+
+# Build the worktree into a fresh test VM and start it, without sudo
+[group('Test VM')]
+vm-new:
+    tools/vm.sh new
+
+# Run the checks in tests/vm.sh inside the test VM
+[group('Test VM')]
+vm-test:
+    tools/vm.sh test
+
+# Save the test VM's screen as a PNG
+[group('Test VM')]
+vm-screenshot file="output/vm/screenshot.png":
+    tools/vm.sh screenshot {{ quote(file) }}
+
+# Open the test VM in a window (login: test / test)
+[group('Test VM')]
+vm-show:
+    tools/vm.sh show
+
+# Any other test VM command; without one, lists them all
+[group('Test VM')]
+vm *args:
+    tools/vm.sh {{ args }}
 
 # Runs shell check on all Bash scripts
 lint:
