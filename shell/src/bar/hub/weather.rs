@@ -253,7 +253,7 @@ impl Bar {
         let found: Element<'_, Message> = match &weather.places {
             _ if weather.asks => say("Looking it up…"),
             _ if weather.failed => say("That didn’t work. Is the computer online?"),
-            None => say("Press Enter to look it up. Only the name goes to Open-Meteo.com."),
+            None => say("Press Enter to look it up. Only the town goes to Open-Meteo.com."),
             Some(places) if places.is_empty() => say("There is no place with that name."),
             Some(places) => {
                 let rows = places.iter().enumerate().map(|(index, place)| {

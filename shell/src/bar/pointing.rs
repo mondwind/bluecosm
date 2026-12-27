@@ -14,7 +14,7 @@ use iced::{Task, window};
 use super::{Bar, Opened};
 
 /// How long the pointer is gone before a menu closes
-const CLOSES: Duration = Duration::from_millis(320);
+pub const CLOSES: Duration = Duration::from_millis(320);
 
 #[derive(Default)]
 pub struct Pointing {
@@ -45,6 +45,10 @@ impl Pointing {
         self.waits += 1;
         let message = super::Message::Pointing(message(self.waits));
         Task::perform(tokio::time::sleep(time), move |()| message)
+    }
+
+    pub fn waits_no_more(&mut self) {
+        self.waits += 1;
     }
 
     /// Whether nothing else happened since

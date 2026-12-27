@@ -78,11 +78,6 @@ impl Tab {
             Self::Calendar => Icon::Calendar,
         }
     }
-
-    /// The others can be set up, but don't exist yet.
-    fn is_there(self) -> bool {
-        self != Self::Shelf
-    }
 }
 
 /// The tab that the hub opens with
@@ -143,11 +138,11 @@ impl Setup {
     }
 
     fn left(&self) -> impl DoubleEndedIterator<Item = Tab> {
-        self.left.iter().copied().filter(|tab| tab.is_there())
+        self.left.iter().copied()
     }
 
     fn right(&self) -> impl DoubleEndedIterator<Item = Tab> {
-        self.right.iter().copied().filter(|tab| tab.is_there())
+        self.right.iter().copied()
     }
 
     /// All tabs in the order that they stand in

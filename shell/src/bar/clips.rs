@@ -2,6 +2,7 @@
 
 use bluecosm_shell::{
     clips::{self, Board, Clips},
+    hub::Tab,
     kit::Icon,
     panel::Applet,
 };
@@ -17,7 +18,7 @@ const HEIGHT: f32 = 400.0;
 
 #[derive(Default)]
 pub struct Copied {
-    clips: Clips,
+    pub clips: Clips,
     board: Option<Board>,
 }
 
@@ -36,9 +37,7 @@ impl Bar {
             Message::Update(clips::Update::Ready(new)) => *board = Some(new),
             Message::Update(clips::Update::Now(clip)) => clips.update(clip),
             Message::Copy(index) => {
-                if let Some((clip, board)) = clips.get(index).zip(board.as_ref()) {
-                    board.copy(clip);
-                }
+                self.copy_clip(index);
                 self.close();
             }
             Message::Clear(index) => {
@@ -56,12 +55,33 @@ impl Bar {
         }
     }
 
+    pub fn copy_clip(&self, index: usize) {
+        let Copied { clips, board } = &self.copied;
+        if let Some((clip, board)) = clips.get(index).zip(board.as_ref()) {
+            board.copy(clip);
+        }
+    }
+
+    pub fn clear_or_undo_clips(&mut self) {
+        let was_cleared = self.copied.clips.cleared() > 0;
+        self.update_clips(if was_cleared {
+            Message::Undo
+        } else {
+            Message::Clear(None)
+        });
+    }
+
+    /// Whether what is copied is kept
+    pub fn keeps_clips(&self) -> bool {
+        self.panel.place_of(Applet::Clipboard).is_some() || self.panel.hub.has(Tab::Shelf)
+    }
+
     /// Once the menu is gone, what was cleared in it can't come back.
     pub fn forget_clips(&mut self) {
-        if self.panel.place_of(Applet::Clipboard).is_none() {
+        if !self.keeps_clips() {
             // Nobody could see any more what is kept
             self.copied = Copied::default();
-        } else if !self.shows(Applet::Clipboard) {
+        } else if !self.shows(Applet::Clipboard) && !self.is_shelf_open() {
             self.copied.clips.forget();
         }
     }

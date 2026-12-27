@@ -55,14 +55,21 @@ Point at an applet to open its menu. It closes when the pointer leaves. Click th
 menu, to keep it open until you press Escape or click elsewhere. "Open menus" in the settings of the panel
 changes this to a click only, and "Hover delay" is how long the pointer has to rest first.
 
-The hub opens in the same way. Point at the symbols beside the clock to change what it shows: music, a timer
-and stopwatch, a to-do list, or a month with what there is to do on each day. The arrow keys change the tab,
+The hub opens in the same way. Point at the symbols beside the clock to change what it shows: music, the
+weather, a timer and stopwatch, a to-do list, a shelf for files and what you copied, or a month with what there
+is to do on each day. The arrow keys change the tab,
 and Space starts or pauses.
 
 - To open the hub with a key, add a custom shortcut for `bluecosm-panel hub` on the Keyboard page of the
   settings. On a workspace without windows, COSMIC gives it the keyboard only after a click.
 - Music is what any app plays that other programs can control (MPRIS). Covers show if they are files on the
   computer. Nothing is loaded from the internet.
+- The weather comes from [Open-Meteo](https://open-meteo.com), which is free for uses that don't earn money
+  (CC BY 4.0). The hub asks it, through `curl`, only while somebody looks at the weather, and at most every half
+  hour. It learns the town and nothing else about you.
+- Drag files onto the clock to put them on the shelf. They stay where they are, and the shelf only remembers
+  where that is, in `~/.local/state/bluecosm/shelf.ron`. With several displays, the hub opens on the one with the
+  window in use. Files can't be dragged out of the shelf yet, but a click opens them.
 - A timer that ends opens the hub for a moment, with a sound if `sound-theme-freedesktop` and `pw-play` are
   there. It doesn't go on after the panel was closed.
 - The to-do list is in `~/.local/state/bluecosm/todo.ron`.
@@ -79,7 +86,7 @@ notification is about, since only the panel that the session starts may tell an 
 come back until the menu closes.
 
 The clipboard has the last 30 things that you copied, also pictures and files. A click puts one back into
-the clipboard. They stay in memory only, and passwords from password managers are left out.
+the clipboard. It is kept while the clipboard is in the panel or the shelf in the hub. The things stay in memory only, and passwords from password managers are left out.
 
 The on-screen keyboard is COSMIC's own. Its applet shows and hides it.
 
