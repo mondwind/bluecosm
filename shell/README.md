@@ -46,8 +46,9 @@ as the session. Run it a second time to close it.
   window and at its height. Click a line to go to its window, or turn the wheel to change workspaces.
 - In the middle are date and time with a calendar, until Centre takes that place. A change of the
   volume shows there too.
-- On the right are applets and the quick menu. A menu opens inside its island, and other applets slide
-  in next to its symbols.
+- On the right are applets and the quick menu. A menu opens from its island, and other applets slide
+  in next to its symbols. "Menus" in the settings of the panel is about how the two meet: as a tab,
+  where the symbols stand on a menu with the corners of a leaf, or as two pieces with a gap between them.
 
 Right-click the panel to arrange it: drag applets to another place, or away from the panel to remove
 them. It can also be notches or one line, which it becomes by itself while a window is maximized, and
@@ -215,7 +216,7 @@ And each has its own:
 - `src/bar/`: the panel. `faces.rs` has what each applet shows, `menus.rs` their menus, and
   `arrange.rs` how it is arranged.
 - `src/panel.rs`: what is in the panel and where
-- `src/islands.rs`: the islands, how they grow for a menu, and dragging applets
+- `src/islands.rs`: the islands, how they grow for a menu, the shape of the two, and dragging applets
 - `src/applets.rs`, `src/window_lines.rs` and `src/dotted.rs`: what applets are made of
 - `src/tray.rs`: the icons and menus of the status area
 - `src/desk.rs`: workspaces and windows, as the compositor tells
