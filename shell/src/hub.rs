@@ -23,6 +23,7 @@ use crate::{
     kit::{Colors, Icon},
     motion::{Motion, mix},
     switch::between,
+    weather::Place,
 };
 
 /// Its height is the same for every tab, and so is its width unless one side has many.
@@ -68,7 +69,7 @@ impl Tab {
     fn icon(self) -> Icon {
         match self {
             Self::Music => Icon::Music,
-            Self::Weather => Icon::Brightness,
+            Self::Weather => Icon::CloudSun,
             Self::Timer => Icon::Timer,
             Self::Todo => Icon::Tasks,
             Self::Shelf => Icon::Layers,
@@ -78,7 +79,7 @@ impl Tab {
 
     /// The others can be set up, but don't exist yet.
     fn is_there(self) -> bool {
-        !matches!(self, Self::Weather | Self::Shelf)
+        self != Self::Shelf
     }
 }
 
@@ -107,6 +108,8 @@ pub struct Setup {
     pub time: bool,
     pub song: bool,
     pub timer: bool,
+    /// Where the weather is from
+    pub place: Option<Place>,
 }
 
 impl Default for Setup {
@@ -121,6 +124,7 @@ impl Default for Setup {
             time: true,
             song: true,
             timer: true,
+            place: None,
         }
     }
 }

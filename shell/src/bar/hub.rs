@@ -7,6 +7,7 @@ mod month;
 mod music;
 mod timer;
 mod todo;
+mod weather;
 
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,7 @@ use bluecosm_shell::{
     players::{self, Song, Wish},
     timer::{Stopwatch, Timer},
     todo::Todo,
+    weather::{Forecast, Place as Somewhere},
 };
 use iced::{
     Alignment, Element, Length, Task, Theme, border,
@@ -39,7 +41,7 @@ const TURN: u64 = 380;
 const ASIDE: f32 = 36.0;
 /// From the edge of the hub to what is in it
 const INSET: f32 = 28.0;
-/// The field for a new entry of the to-do list
+/// The field for a new entry of the to-do list, or for a town
 const FIELD: &str = "hub-to-do";
 
 const BODY: f32 = 13.0;
@@ -71,6 +73,7 @@ pub struct Hub {
     /// The first day of the month that shows, and the day that is chosen. None is today.
     month: Option<Date>,
     day: Option<Date>,
+    pub weather: weather::Weather,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -107,6 +110,15 @@ pub enum Message {
     ClearDone,
     Month(i32),
     Day(Option<Date>),
+    Forecast(Result<Forecast, String>),
+    /// The hour that the pointer is on
+    Hour(usize),
+    ChangePlace,
+    KeepPlace,
+    TypePlace(String),
+    FindPlace,
+    Places(Result<Vec<Somewhere>, String>),
+    ChoosePlace(usize),
 }
 
 impl Hub {
@@ -129,6 +141,7 @@ impl Hub {
             words: String::new(),
             month: None,
             day: None,
+            weather: weather::Weather::default(),
         }
     }
 
@@ -196,6 +209,7 @@ impl Hub {
         self.is_fresh = false;
         self.spot = None;
         self.todo.forget();
+        self.weather.closed();
         if self.is_seen && self.timer.is_done() && self.tab == Tab::Timer {
             self.timer.cancel();
         }
@@ -381,6 +395,18 @@ impl Bar {
                 self.write_todo();
             }
             Message::Month(by) => self.turn_month(by),
+            Message::Forecast(answer) => self.take_forecast(answer),
+            Message::Hour(hour) => self.hub.weather.hour = hour,
+            Message::ChangePlace => {
+                self.hub.weather.closed();
+                self.hub.weather.chooses = true;
+                return iced::widget::operation::focus(FIELD);
+            }
+            Message::KeepPlace => self.hub.weather.chooses = false,
+            Message::TypePlace(words) => self.hub.weather.words = words,
+            Message::FindPlace => return self.find_place(),
+            Message::Places(answer) => self.take_places(answer),
+            Message::ChoosePlace(index) => self.choose_place(index),
             Message::Day(day) => {
                 self.hub.day = day;
                 self.hub.month = day.map(Date::first_of_month);
@@ -400,7 +426,7 @@ impl Bar {
                 self.hub.spot = Some(Spot::Tab(self.hub.tab));
                 self.draws = true;
             }
-            Key::Down if self.hub.tab == Tab::Todo => {
+            Key::Down if matches!(self.hub.tab, Tab::Todo | Tab::Weather) => {
                 return iced::widget::operation::focus(FIELD);
             }
             Key::Space if self.hub.tab == Tab::Music => {
@@ -483,7 +509,8 @@ impl Bar {
             Tab::Music => self.music(kit),
             Tab::Timer => self.timer(kit),
             Tab::Todo => self.todo(kit),
-            Tab::Calendar | Tab::Weather | Tab::Shelf => self.month(kit),
+            Tab::Weather => self.weather(kit),
+            Tab::Calendar | Tab::Shelf => self.month(kit),
         };
         let (top, bottom) = match self.panel.edge {
             Edge::Top => (14, 22),

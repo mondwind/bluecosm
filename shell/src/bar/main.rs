@@ -504,7 +504,12 @@ impl Bar {
         } else {
             Task::none()
         };
-        Task::batch([task, settle, draw, self.look_later(), self.forget_cleared()])
+        let look = [
+            self.look_later(),
+            self.look_outside(),
+            self.forget_cleared(),
+        ];
+        Task::batch([task, settle, draw].into_iter().chain(look))
     }
 
     /// Comes back when something has been on screen for long enough.
