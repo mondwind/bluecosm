@@ -30,15 +30,18 @@ pub const HEIGHT: f32 = 44.0;
 const SWITCH: f32 = 42.0;
 const GAP: f32 = 2.0;
 const ICON: f32 = 20.0;
-/// The corners outside, and those in the middle
-const ROUND: f32 = 14.0;
-const TIGHT: f32 = 4.0;
+/// The corners. A setting that is off is a pill. One that is on is a leaf: two corners opposite each
+/// other are round, and the other two sharp.
+const ROUND: f32 = HEIGHT / 2.0;
+const SHARP: f32 = 4.0;
 /// Beside the name
 const INSET: f32 = 9.0;
 const NAME: f32 = 12.5;
 const STATUS: f32 = 11.5;
 /// How long something takes to fade into something else, in milliseconds
 const FADE: u64 = 150;
+/// How long the pill takes to turn into the leaf
+const TURN: u64 = 280;
 /// The minus on a setting that can be taken away
 const MINUS: f32 = 18.0;
 
@@ -79,13 +82,16 @@ struct State {
     /// How far each half shows what a click does
     hints: [Motion; 2],
     on: Motion,
+    /// How far it is a leaf. Pointing at it doesn't change that.
+    leaf: Motion,
     now: Instant,
 }
 
 impl State {
     fn is_moving(&self, now: Instant) -> bool {
         let [icon, name] = self.hints;
-        [icon, name, self.on].iter().any(|it| it.is_moving(now))
+        let motions = [icon, name, self.on, self.leaf];
+        motions.iter().any(|it| it.is_moving(now))
     }
 }
 
@@ -108,6 +114,12 @@ impl Paint {
             ink: kit.on_accent(),
         }
     }
+}
+
+/// The corners of a whole tile on its way from the pill to the leaf
+fn corners(leaf: f32) -> Radius {
+    let turning = mix(ROUND, SHARP, leaf);
+    Radius::new(ROUND).top_right(turning).bottom_left(turning)
 }
 
 impl<M> Tile<'_, M> {
@@ -147,6 +159,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tile<'_, M> {
             is_done: false,
             hints: [Motion::new(0.0, FADE); 2],
             on: Motion::new(f32::from(u8::from(self.is_on)), FADE),
+            leaf: Motion::new(f32::from(u8::from(self.is_on)), TURN),
             now: Instant::now(),
         })
     }
@@ -180,6 +193,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tile<'_, M> {
                     hint.go(f32::from(u8::from(shown == Some(half))), *now);
                 }
                 state.on.go(f32::from(u8::from(self.is_on)), *now);
+                state.leaf.go(f32::from(u8::from(self.is_on)), *now);
                 if state.is_moving(*now) {
                     shell.request_redraw();
                 }
@@ -261,10 +275,11 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tile<'_, M> {
         let switch = between(between(paint.fill, kit.accent, on), quiet, next);
         let ink = between(between(kit.text, paint.ink, on), quiet_ink, next);
         let icon_area = self.half(bounds, Half::Icon);
-        let corners = if self.list.is_some() {
-            Radius::new(ROUND).right(TIGHT)
+        let corners = corners(state.leaf.at(state.now));
+        let icon_corners = if self.list.is_some() {
+            corners.right(SHARP)
         } else {
-            Radius::new(ROUND)
+            corners
         };
         let mut fill = |bounds, radius, color, line: Option<Color>| {
             let quad = Quad {
@@ -276,7 +291,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tile<'_, M> {
             };
             renderer.fill_quad(quad, color);
         };
-        fill(icon_area, corners, press(switch, Half::Icon), None);
+        fill(icon_area, icon_corners, press(switch, Half::Icon), None);
         if let Some(list) = &self.list {
             let rest = between(paint.fill, paint.tint, on);
             let pointed = between(paint.fill_pointed, paint.tint_pointed, on);
@@ -284,7 +299,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tile<'_, M> {
             let line = list.is_open.then_some(kit.accent);
             fill(
                 self.half(bounds, Half::Name),
-                Radius::new(ROUND).left(TIGHT),
+                corners.left(SHARP),
                 color,
                 line,
             );
@@ -397,5 +412,20 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tile<'_, M> {
 impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
     fn from(tile: Tile<'a, M>) -> Self {
         Element::new(tile)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pill_turns_into_a_leaf() {
+        assert_eq!(<[f32; 4]>::from(corners(0.0)), [22.0; 4]);
+        assert_eq!(<[f32; 4]>::from(corners(1.0)), [22.0, 4.0, 22.0, 4.0]);
+        let icon = corners(1.0).right(SHARP);
+        assert_eq!(<[f32; 4]>::from(icon), [22.0, 4.0, 4.0, 4.0]);
+        let name = corners(1.0).left(SHARP);
+        assert_eq!(<[f32; 4]>::from(name), [4.0, 4.0, 22.0, 4.0]);
     }
 }

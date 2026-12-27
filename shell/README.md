@@ -28,7 +28,7 @@ that disconnects it.
 A tile has two halves. Click the icon to switch the setting. Click the name, or right-click the tile,
 for what belongs to it, such as the networks, which slides in under its row. The last line there opens
 the settings page for it. Under the pointer each half says what a click does: "Go offline", or
-"3 networks". A tile in one piece only switches. Click the volume in numbers to choose where sound plays.
+"3 networks". A tile in one piece only switches. One that is off is a pill, and one that is on a leaf. Click the volume in numbers to choose where sound plays.
 
 The menu symbol opens a short list: add or remove settings, and take a screenshot. While you add or
 remove, the symbol is a tick, and clicking it finishes. Airplane mode and screenshot start outside
