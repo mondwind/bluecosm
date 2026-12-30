@@ -17,3 +17,6 @@ futures.workspace = true
 iced.workspace = true
 iced_exwlshell.workspace = true
 tokio.workspace = true
+
+[lints]
+workspace = true

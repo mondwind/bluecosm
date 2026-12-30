@@ -16,3 +16,6 @@ path = "src/bin/bluecosm-auto-login.rs"
 
 [dependencies]
 toml_edit.workspace = true
+
+[lints]
+workspace = true

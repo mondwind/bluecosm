@@ -26,3 +26,6 @@ wayland-client.workspace = true
 wayland-protocols.workspace = true
 zbus.workspace = true
 zeroize.workspace = true
+
+[lints]
+workspace = true

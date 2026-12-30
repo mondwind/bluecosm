@@ -3,6 +3,8 @@
 //! Without a name, nobody gets in like that. It needs the rights of an administrator, which the
 //! settings get for it through `pkexec`.
 
+#![forbid(unsafe_code)]
+
 use std::{
     env, fs,
     io::{self, Write as _},

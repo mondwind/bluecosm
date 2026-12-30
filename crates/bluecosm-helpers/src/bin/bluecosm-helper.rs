@@ -4,6 +4,8 @@
 //! Callers start it through pkexec. The polkit policy in system/ decides which of
 //! these actions need a password. Anything that isn't on the list is refused.
 
+#![forbid(unsafe_code)]
+
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitCode};
 

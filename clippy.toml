@@ -1,3 +1,6 @@
+# Allow `.unwrap()` in unit/integration tests while denying it in production code.
+allow-unwrap-in-tests = true
+
 # Our performance rules, see PERFORMANCE.md
 disallowed-methods = [
     { path = "iced::time::every", reason = "it wakes the computer up again and again. Follow what changes instead, or say in an `expect` why nothing tells" },
