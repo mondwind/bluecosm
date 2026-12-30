@@ -1,0 +1,21 @@
+<!-- Bluecosm, after "keyboard" from lucide-static v1.96.0 - ISC -->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <rect width="20" height="11" x="2" y="11" rx="2" />
+  <path d="M7 15h.01" />
+  <path d="M12 15h.01" />
+  <path d="M17 15h.01" />
+  <path d="M8 18.5h8" />
+  <path d="M12 3v4" />
+  <path d="m5.5 4.5 1.8 2.8" />
+  <path d="m18.5 4.5-1.8 2.8" />
+</svg>

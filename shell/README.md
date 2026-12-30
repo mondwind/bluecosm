@@ -31,6 +31,9 @@ for what belongs to it, such as the networks, which slides in under its row. The
 the settings page for it. Under the pointer each half says what a click does: "Go offline", or
 "3 networks". A tile in one piece only switches. One that is off is a pill, and one that is on a leaf. Click the volume in numbers to choose where sound plays.
 
+Rest the pointer on a button without words to see its name. Icons in buttons and rows move a little under
+the pointer, which `src/live.rs` does for all of them.
+
 The menu symbol opens a short list: add or remove settings, and take a screenshot. While you add or
 remove, the symbol is a tick, and clicking it finishes. Airplane mode and screenshot start outside
 the tiles. Parts your computer doesn't have are left out.

@@ -3,7 +3,7 @@
 use std::f32::consts::PI;
 
 use iced::{
-    Alignment, Background, Border, Color, Element, Length, Theme, border, color,
+    Alignment, Border, Color, Element, Length, Theme, border, color,
     widget::{button, column, container, mouse_area, row, space, stack, text},
 };
 
@@ -13,6 +13,7 @@ use crate::{
     drawing::Drawing,
     islands::Paint,
     kit::{CHECK, Colors, Icon},
+    live::Link,
     motion::mix,
     panel::Edge,
     switch::between,
@@ -48,6 +49,8 @@ pub struct Space<M> {
 /// What an applet shows
 pub enum Sign<'a> {
     Icon(Icon),
+    /// One that asks for attention, such as a battery that is low
+    Alert(Icon),
     /// One with a dot, since there is something new
     New(Icon),
     /// Such as "de"
@@ -87,38 +90,32 @@ impl Colors {
     /// The button of an applet. Its middle button and wheel can do something too.
     pub fn applet<'a, M: Clone + 'a>(
         self,
-        content: impl Into<Element<'a, M>>,
+        signs: Vec<Sign<'a>>,
+        ink: Color,
         on: bool,
         message: M,
     ) -> Element<'a, M> {
-        let content = container(content).center_y(Length::Fill);
+        let link = Link::default();
+        let content = container(self.signs(signs, ink, &link)).center_y(Length::Fill);
         let held = row![space().height(HEIGHT), content].align_y(Alignment::Center);
         let inside = container(held).center_x(Length::Shrink);
-        button(inside)
-            .on_press(message)
+        let button = self
+            .plain_button(inside, message)
             .padding([0, 7])
-            .height(HEIGHT)
-            .style(move |_: &Theme, status| button::Style {
-                background: match status {
-                    _ if on => Some(Background::Color(self.tint)),
-                    button::Status::Active | button::Status::Disabled => None,
-                    _ => Some(Background::Color(self.hover)),
-                },
-                border: border::rounded(HEIGHT / 2.0),
-                text_color: self.text,
-                ..button::Style::default()
-            })
-            .into()
+            .height(HEIGHT);
+        self.live(button, HEIGHT / 2.0, on.then_some(self.tint), link)
     }
 
     /// Symbols and words next to each other
-    pub fn signs<'a, M: 'a>(self, signs: Vec<Sign<'a>>, ink: Color) -> Element<'a, M> {
+    fn signs<'a, M: 'a>(self, signs: Vec<Sign<'a>>, ink: Color, link: &Link) -> Element<'a, M> {
+        let glyph = |icon, ink| self.glyph(icon, (ink, ink), SYMBOL, link);
         let is_alone = signs.len() == 1;
         let signs = signs.into_iter().map(|sign| match sign {
-            Sign::Icon(icon) if is_alone => container(self.sized(icon, ink, SYMBOL))
-                .center_x(LEAST - 14.0)
-                .into(),
-            Sign::Icon(icon) => self.sized(icon, ink, SYMBOL),
+            Sign::Icon(icon) if is_alone => {
+                container(glyph(icon, ink)).center_x(LEAST - 14.0).into()
+            }
+            Sign::Icon(icon) => glyph(icon, ink),
+            Sign::Alert(icon) => glyph(icon, self.danger),
             Sign::New(icon) => {
                 let dot = container(space().width(6).height(6)).style(move |_: &Theme| {
                     container::Style {
@@ -127,7 +124,7 @@ impl Colors {
                         ..container::Style::default()
                     }
                 });
-                let symbol = container(self.sized(icon, ink, SYMBOL)).padding([0, 1]);
+                let symbol = container(glyph(icon, ink)).padding([0, 1]);
                 stack![symbol, container(dot).align_right(Length::Fill)].into()
             }
             Sign::Words(words) => self.words(words, WORDS, ink),
@@ -240,8 +237,9 @@ impl Colors {
         end: Option<Element<'a, M>>,
         message: M,
     ) -> Element<'a, M> {
+        let link = Link::default();
         let content = row![
-            self.sized(icon, self.quiet, SYMBOL),
+            self.glyph(icon, (self.quiet, self.text), SYMBOL, &link),
             self.words(words, BODY, self.text),
             space().width(Length::Fill),
         ]
@@ -249,10 +247,11 @@ impl Colors {
         .spacing(10)
         .align_y(Alignment::Center);
         let press = self
-            .press(container(content).center_y(Length::Fill), message)
+            .plain_button(container(content).center_y(Length::Fill), message)
             .padding([0, 8])
             .width(Length::Fill)
             .height(ROW);
+        let press = self.live(press, self.radius, None, link);
         container(press).padding([0, 8]).into()
     }
 
