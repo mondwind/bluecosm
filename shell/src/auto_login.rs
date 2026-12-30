@@ -4,11 +4,12 @@
 use std::{fs, io, path::Path, process::Stdio};
 
 use tokio::process::Command;
+use toml_edit::{DocumentMut, Table, TomlError, value};
 
 /// How COSMIC's login screen is set up
 pub const FILE: &str = "/etc/greetd/cosmic-greeter.toml";
 const HELPER: &str = "/usr/libexec/bluecosm-auto-login";
-const SECTION: &str = "[initial_session]";
+const SECTION: &str = "initial_session";
 
 /// Whether this computer can do it
 pub fn is_possible() -> bool {
@@ -37,38 +38,27 @@ pub async fn choose(user: Option<&str>) -> io::Result<()> {
     })
 }
 
-fn is_section(line: &str) -> bool {
-    line.trim_start().starts_with('[')
-}
-
 fn user_in(file: &str) -> Option<String> {
-    let mut lines = file.lines().skip_while(|line| line.trim() != SECTION);
-    lines.next()?;
-    let mut lines = lines.take_while(|line| !is_section(line));
-    lines.find_map(|line| {
-        let (key, value) = line.split_once('=')?;
-        let value = value.trim().trim_matches(['"', '\'']);
-        (key.trim() == "user").then(|| value.to_owned())
-    })
+    let file: DocumentMut = file.parse().ok()?;
+    let user = file.get(SECTION)?.as_table_like()?.get("user")?;
+    user.as_str().map(str::to_owned)
 }
 
-/// The same file, so that it lets in this account or none. Everything else in it stays.
-pub fn with_user(file: &str, user: Option<&str>) -> String {
-    let mut inside = false;
-    let kept = file.lines().filter(|line| {
-        if is_section(line) {
-            inside = line.trim() == SECTION;
-        }
-        !inside
-    });
-    let kept = kept.collect::<Vec<_>>().join("\n");
-    let kept = kept.trim_end();
-    match user {
-        Some(user) => format!(
-            "{kept}\n\n{SECTION}\ncommand = \"start-cosmic\"\nuser = \"{user}\"\nservice = \"cosmic-greeter\"\n"
-        ),
-        None => format!("{kept}\n"),
-    }
+/// The same file, so that it lets in this account or none. Everything else in it stays, but not a
+/// comment right above that part. Fails if the file is broken already.
+pub fn with_user(file: &str, user: Option<&str>) -> Result<String, TomlError> {
+    let mut file: DocumentMut = file.parse()?;
+    file.remove(SECTION);
+    let kept = file.to_string();
+    let kept = kept.trim();
+    let Some(user) = user else {
+        return Ok(format!("{kept}\n"));
+    };
+    let mut session = Table::new();
+    session["command"] = value("start-cosmic");
+    session["user"] = value(user);
+    session["service"] = value("cosmic-greeter");
+    Ok(format!("{kept}\n\n[{SECTION}]\n{session}"))
 }
 
 #[cfg(test)]
@@ -80,18 +70,39 @@ mod tests {
     #[test]
     fn changes_only_its_own_part() {
         assert_eq!(user_in(USUAL), None);
-        let one = with_user(USUAL, Some("jo"));
+        let one = with_user(USUAL, Some("jo")).unwrap();
         assert!(one.starts_with(USUAL));
         assert_eq!(user_in(&one).as_deref(), Some("jo"));
-        let other = with_user(&one, Some("sam"));
+        let other = with_user(&one, Some("sam")).unwrap();
         assert_eq!(user_in(&other).as_deref(), Some("sam"));
         assert_eq!(other.matches(SECTION).count(), 1);
-        assert_eq!(with_user(&other, None), USUAL);
+        assert_eq!(with_user(&other, None).unwrap(), USUAL);
     }
 
     #[test]
     fn keeps_what_comes_after_it() {
         let file = "[initial_session]\nuser = \"jo\"\n\n[general]\nservice = \"x\"\n";
-        assert_eq!(with_user(file, None), "[general]\nservice = \"x\"\n");
+        let none = with_user(file, None).unwrap();
+        assert_eq!(none, "[general]\nservice = \"x\"\n");
+    }
+
+    #[test]
+    fn finds_it_however_it_is_written() {
+        for section in [
+            "[initial_session] # mine\nuser = \"jo\"\n",
+            "[ initial_session ]\nuser = 'jo' # me\n",
+            "[\"initial_session\"]\nuser = \"jo\"\n",
+        ] {
+            let file = format!("{USUAL}\n{section}");
+            assert_eq!(user_in(&file).as_deref(), Some("jo"));
+            let other = with_user(&file, Some("sam")).unwrap();
+            assert_eq!(other, with_user(USUAL, Some("sam")).unwrap());
+            assert_eq!(with_user(&file, None).unwrap(), USUAL);
+        }
+        let inline = format!("initial_session = {{ user = \"jo\" }}\n{USUAL}");
+        assert_eq!(user_in(&inline).as_deref(), Some("jo"));
+        assert_eq!(with_user(&inline, None).unwrap(), USUAL);
+        // Half a file isn't made worse
+        assert!(with_user("[terminal\n", Some("jo")).is_err());
     }
 }

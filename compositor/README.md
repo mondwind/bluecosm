@@ -24,8 +24,11 @@ bar keep it. The settings are on the "Title bars" tab of Bluecosm's settings.
 ## New versions of COSMIC
 
 The version in the `Containerfile` has to be the one of `cosmic-comp` in the base image. If the image has
-another one, its build leaves COSMIC's own in place and says so. To move to a new version:
+another one, its build stops, and nobody gets an update until this is done. To move to a new version:
 
 1. Clone the new tag of `cosmic-comp` and apply `bluecosm.patch` with `git apply --3way`.
 2. Copy the `.rs` files to its `src/` and build it.
 3. Write the patch again with `git diff`, and change `VERSION`.
+
+If an update can't wait for that, start "Build container image" by hand on GitHub and tick the box for COSMIC's own
+window manager. That image has no title bars from Bluecosm, and shows the volume twice.

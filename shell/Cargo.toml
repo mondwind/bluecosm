@@ -40,7 +40,7 @@ path = "src/dock_bar/main.rs"
 
 [dependencies]
 libc = "0.2"
-zeroize = "1"
+zeroize = { version = "1", features = ["std"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 futures = "0.3"
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "svg", "image-without-codecs", "wayland", "advanced"] }
@@ -73,6 +73,7 @@ icu_decimal = "2"
 icu_calendar = "2"
 icu_locale_core = "2"
 jiff = "1"
+toml_edit = "0.25"
 tzf-rs = { version = "2", default-features = false, features = ["bundled"] }
 
 # COSMIC's sound service. It holds no interface code.

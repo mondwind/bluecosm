@@ -5,6 +5,8 @@ PartOf=cosmic-session.target
 After=cosmic-session.target
 # The dock and the launcher belong to the same desktop
 Wants=bluecosm-dock.service
+# COSMIC's own come back when the session ends
+Wants=bluecosm-hand-back.service
 # If it keeps crashing, COSMIC's own panel comes back
 StartLimitIntervalSec=60
 StartLimitBurst=4

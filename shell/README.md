@@ -14,8 +14,9 @@ It is a prototype. The system image includes it, switched off:
 
 If the panel or the dock keeps crashing, COSMIC's own comes back by itself until you log in again.
 
-Going back to a system version without these programs doesn't bring COSMIC's panel and dock back, so turn the
-desktop off first.
+COSMIC's own also come back whenever you log out or restart, and go when you log in. So a system version without
+these programs has a panel and a dock too. After a power cut they stay away: log in and out once, or run
+`ujust uninstall-bluecosm-desktop`, before you go back to such a version.
 
 ## Quick settings
 
@@ -141,6 +142,9 @@ shortcut, when nobody was there for a while, or before the computer sleeps. `blu
 - Just type the password. It is checked by the same rules as in COSMIC's lock screen (`cosmic-greeter` in
   PAM), so fingers and security keys that work there work here. After five wrong ones in a row it waits for
   half a minute.
+- If those rules ask for more, such as a code or a security key, the question shows in place of "Type your
+  password".
+- It never opens calendars itself. `bluecosm-saver --coming` does, and gives it only times.
 - The compositor keeps the screen locked, not this program. If it crashes, nothing can be seen, and it is
   back and locked at once. If it keeps crashing, COSMIC's lock screen takes over.
 - On the way out, the clock moves to its place in the panel.

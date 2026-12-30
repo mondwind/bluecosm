@@ -1,0 +1,17 @@
+[Unit]
+Description=Give COSMIC its panel, dock and launcher back at the end of the session
+# COSMIC's settings are in the home folder, which stays as it is when the system goes back to a version
+# without Bluecosm's desktop. So they are only different while that runs.
+PartOf=cosmic-session.target
+After=cosmic-session.target
+# What starts first stops last
+Before=bluecosm-panel.service bluecosm-dock.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+# One goes on without the other
+ExecStop=-/usr/libexec/bluecosm/cosmic-panel leave
+ExecStop=-/usr/bin/bluecosm-dock give-back
+TimeoutStopSec=5

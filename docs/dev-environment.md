@@ -202,8 +202,8 @@ without a login.
 
 ## 7. Try it in a VM
 
-One command builds the current worktree, uncommitted changes, `app/` and `shell/`
-included, installs it on a fresh disk and starts it. It needs no password:
+One command builds the current worktree, uncommitted changes, `app/`, `shell/` and
+`compositor/` included, installs it on a fresh disk and starts it. It needs no password:
 
 **toolbox or host**
 

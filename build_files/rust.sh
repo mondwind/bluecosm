@@ -4,8 +4,7 @@
 # belong to Fedora's packages.
 set -ouex pipefail
 
-# From Fedora's testing repository: its stable one still has uutils 0.7
-dnf5 install -y --enablerepo=updates-testing uutils-coreutils sudo-rs
+dnf5 install -y uutils-coreutils sudo-rs
 dnf5 install -y eza bat ripgrep fd-find zoxide
 
 ### uutils
@@ -15,9 +14,11 @@ dnf5 install -y eza bat ripgrep fd-find zoxide
 #
 # GNU's cp stays: bootupd copies the bootloader to the EFI partition with `cp -rp`,
 # and uutils 0.9 fails there ("Operation not supported"), because FAT has no access
-# control lists. Without it Bluecosm can't be installed. uutils' own is uu_cp.
+# control lists. Without it Bluecosm can't be installed. GNU's mv and rm stay too, as
+# in Ubuntu 26.04: files that change while they work could mislead the ones of uutils.
+# uutils' own are uu_cp, uu_mv and uu_rm.
 mapfile -t gnu < <(rpm -qa 'coreutils*' | xargs rpm -ql | grep -E '^/usr/s?bin/' |
-    grep -vE '/(coreutils|cp)$' | sort -u)
+    grep -vE '/(coreutils|cp|mv|rm)$' | sort -u)
 missing=()
 for file in "${gnu[@]}"; do
     [[ -x "/usr/bin/uu_${file##*/}" ]] || missing+=("${file##*/}")
@@ -26,12 +27,12 @@ if [[ ${#gnu[@]} -eq 0 || ${#missing[@]} -gt 0 ]]; then
     echo "uutils can't replace GNU coreutils. Missing commands: ${missing[*]:-could not list the GNU ones}"
     exit 1
 fi
-# By their uu_ names, because ln and rm are among the commands being replaced
+# By its uu_ name, because ln is among the commands being replaced
 # Relative links, because bootc's lint takes absolute ones as leading out of the image
 for file in "${gnu[@]}"; do
     /usr/bin/uu_ln -sf "uu_${file##*/}" "${file}"
 done
-/usr/bin/uu_rm -rf /usr/bin/coreutils /usr/libexec/coreutils
+rm -rf /usr/bin/coreutils /usr/libexec/coreutils
 
 ### sudo-rs
 # Moved and not linked, so that they get the security labels of the real names.

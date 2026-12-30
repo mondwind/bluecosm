@@ -3,7 +3,8 @@
 //! settings get for it through `pkexec`.
 
 use std::{
-    env, fs, io,
+    env, fs,
+    io::{self, Write as _},
     process::{Command, ExitCode},
 };
 
@@ -30,10 +31,14 @@ fn choose(user: Option<&str>) -> io::Result<()> {
             "{user} isn't the account of a person"
         )));
     }
-    let file = with_user(&fs::read_to_string(FILE)?, user);
+    let file = with_user(&fs::read_to_string(FILE)?, user).map_err(io::Error::other)?;
     // Under another name until it is whole, since nobody could log in with half of it
     let new = format!("{FILE}.new");
-    fs::write(&new, file)?;
+    let mut whole = fs::File::create(&new)?;
+    whole.set_permissions(fs::metadata(FILE)?.permissions())?;
+    whole.write_all(file.as_bytes())?;
+    // On the disk before it has its name, in case the power goes
+    whole.sync_all()?;
     fs::rename(new, FILE)
 }
 

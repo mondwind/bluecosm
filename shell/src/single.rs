@@ -5,21 +5,23 @@ use std::{env, fs, io, os::unix::net as unix, path::PathBuf, time::Duration};
 use futures::{Stream, StreamExt, stream};
 use tokio::{io::AsyncReadExt as _, net::UnixListener};
 
-fn socket(name: &str) -> PathBuf {
-    PathBuf::from(env::var_os("XDG_RUNTIME_DIR").unwrap_or_else(|| "/tmp".into()))
-        .join(format!("{name}.sock"))
+/// Only in the folder that nobody else can write to. Elsewhere, another account could take its place.
+fn socket(name: &str) -> io::Result<PathBuf> {
+    let folder = env::var_os("XDG_RUNTIME_DIR").filter(|folder| !folder.is_empty());
+    let folder = folder.ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR isn't set"))?;
+    Ok(PathBuf::from(folder).join(format!("{name}.sock")))
 }
 
 /// Closes this program where it already runs. False if it doesn't.
 pub fn close_running(name: &str) -> bool {
     // It closes as soon as someone connects to it
-    unix::UnixStream::connect(socket(name)).is_ok()
+    socket(name).and_then(unix::UnixStream::connect).is_ok()
 }
 
 /// Asks this program for something where it already runs. False if it doesn't.
 pub fn ask(name: &str, wish: &str) -> bool {
     use io::Write as _;
-    let stream = unix::UnixStream::connect(socket(name));
+    let stream = socket(name).and_then(unix::UnixStream::connect);
     stream.is_ok_and(|mut stream| stream.write_all(wish.as_bytes()).is_ok())
 }
 
@@ -31,11 +33,12 @@ pub async fn asked_to_close(name: &str) -> io::Result<()> {
 
 fn listen(name: &str) -> io::Result<UnixListener> {
     // Nobody else needs a file that is still there: it is from one that crashed or is closing
-    match fs::remove_file(socket(name)) {
+    let socket = socket(name)?;
+    match fs::remove_file(&socket) {
         Err(why) if why.kind() != io::ErrorKind::NotFound => return Err(why),
         _ => {}
     }
-    UnixListener::bind(socket(name))
+    UnixListener::bind(socket)
 }
 
 /// What other starts of this program ask it for. A start that asks for nothing wants it to close.

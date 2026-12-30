@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Runs a fixed list of system actions as root, for the Bluecosm app.
+//! Runs a fixed list of system actions as root, for the Bluecosm app and the desktop.
 //!
-//! The app starts it through pkexec. The polkit policy in data/ decides which of
+//! They start it through pkexec. The polkit policy in data/ decides which of
 //! these actions need a password. Anything that isn't on the list is refused.
 
 use std::os::unix::process::CommandExt;
@@ -71,6 +71,7 @@ fn action(name: &str) -> Option<(&'static str, &'static [&'static str])> {
         "updates-off" => (SYSTEMCTL, &["disable", "--now", "uupd.timer"]),
         "virtual-machines-on" => (SYSTEMCTL, VIRTUAL_MACHINES_ON),
         "virtual-machines-off" => (SYSTEMCTL, VIRTUAL_MACHINES_OFF),
+        "bluetooth-on" => (SYSTEMCTL, &["enable", "--now", "bluetooth.service"]),
         _ => return None,
     })
 }

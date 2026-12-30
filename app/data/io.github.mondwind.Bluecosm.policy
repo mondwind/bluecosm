@@ -92,4 +92,16 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/bluecosm/bluecosm-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">virtual-machines-off</annotate>
   </action>
+
+  <action id="io.github.mondwind.Bluecosm.bluetooth-on">
+    <description>Turn Bluetooth on</description>
+    <message>Authentication is required to turn Bluetooth on</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/bluecosm/bluecosm-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">bluetooth-on</annotate>
+  </action>
 </policyconfig>
