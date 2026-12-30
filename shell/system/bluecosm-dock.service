@@ -2,6 +2,7 @@
 Description=Bluecosm's dock and launcher
 PartOf=bluecosm-session.target
 After=cosmic-session.target
+ConditionEnvironment=BLUECOSM_SESSION=1
 
 [Service]
 ExecStart=/usr/bin/bluecosm-dock

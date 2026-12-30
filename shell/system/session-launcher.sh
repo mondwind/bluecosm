@@ -5,6 +5,6 @@
 set -uo pipefail
 
 if [[ $# -eq 0 && "$(cat "/proc/${PPID}/comm" 2> /dev/null || true)" != "cosmic-session" ]]; then
-    exec /usr/bin/bluecosm-dock launcher
+    /usr/bin/bluecosm-dock launcher && exit 0
 fi
 exec /usr/bin/cosmic-launcher "$@"
