@@ -1,0 +1,19 @@
+:root {
+  --accent-bg-color: ACCENT;
+  --accent-fg-color: ON_ACCENT;
+  --accent-color: ACCENT;
+  --destructive-color: DANGER;
+  --error-color: DANGER;
+  --overview-bg-color: SURFACE;
+  --overview-fg-color: TEXT;
+  --active-toggle-bg-color: TINT;
+  --active-toggle-fg-color: TEXT;
+  --bluecosm-quiet: QUIET;
+  --bluecosm-line: LINE;
+  --bluecosm-hover: HOVER;
+  --bluecosm-off: OFF;
+  --bluecosm-dots: DOTS;
+  --bluecosm-tint: TINT;
+  --bluecosm-track: TRACK;
+  --bluecosm-danger-tint: DANGER_FILL;
+}

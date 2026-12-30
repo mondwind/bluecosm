@@ -1,5 +1,5 @@
 [Unit]
-Description=Bluecosm's power saving, quiet hours and time zone
+Description=Bluecosm's power saving, quiet hours, time zone and look of GNOME's apps
 # COSMIC's session alone. `ujust install-bluecosm-desktop` turns it on.
 PartOf=cosmic-session.target
 After=cosmic-session.target

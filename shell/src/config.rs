@@ -256,6 +256,11 @@ pub fn state_folder() -> PathBuf {
     folder("XDG_STATE_HOME", ".local/state")
 }
 
+/// Where programs keep the user's data
+pub fn data_folder() -> PathBuf {
+    folder("XDG_DATA_HOME", ".local/share")
+}
+
 /// Where programs keep what they can make again
 pub fn cache_folder() -> PathBuf {
     folder("XDG_CACHE_HOME", ".cache")

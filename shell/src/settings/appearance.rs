@@ -80,7 +80,7 @@ pub const SETTINGS: [Found; 17] = [
     Found(Page::Appearance, "Active window hint size"),
     Found(Page::Appearance, "Gaps around tiled windows"),
     Found(Page::Appearance, "Window shadow and corners"),
-    Found(Page::Appearance, "Apply current theme to GNOME apps"),
+    Found(Page::Appearance, "GNOME apps look like Bluecosm"),
     Found(Page::DarkTheme, "Accent colour"),
     Found(Page::DarkTheme, "Window background"),
     Found(Page::LightTheme, "Accent colour"),
@@ -1045,8 +1045,8 @@ impl State {
             kit.pick(name, looks.density == density, set)
         });
         let gnome = kit.toggle(
-            "Apply current theme to GNOME apps",
-            Some("Non-COSMIC apps may need to be restarted after a theme change."),
+            "GNOME apps look like Bluecosm",
+            Some("Colours, icons and font. Open apps change when you start them again."),
             looks.gnome_apps,
             Message::Set(Edit::GnomeApps(!looks.gnome_apps)),
         );
@@ -1057,7 +1057,7 @@ impl State {
             (Some("Interface density"), densities.into()),
             (Some("Frosted glass"), self.glass_rows(kit, looks)),
             (Some("Window management"), self.window_rows(kit, looks, now)),
-            (Some("Toolkit theming"), vec![gnome]),
+            (Some("Other apps"), vec![gnome]),
         ];
         kit.groups(groups.map(|(title, rows)| Group {
             title: title.map(Into::into),
