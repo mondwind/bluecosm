@@ -61,12 +61,14 @@ const SMALL: u32 = 480;
 /// Something that was copied
 #[derive(Debug, Clone)]
 pub struct Clip {
-    /// Everything that it can be pasted as, under the names of the kinds
-    forms: Vec<(String, Arc<[u8]>)>,
+    /// Everything that it can be pasted as
+    pub forms: Forms,
     /// What tells it from others
     pub words: String,
     pub picture: Option<Picture>,
     pub at: Timestamp,
+    /// Whether it stays when the others are cleared, and however old it is
+    pub is_pinned: bool,
 }
 
 impl Clip {
@@ -94,15 +96,16 @@ impl Clip {
         // Offices send a picture of words along
         let picture = if words.is_empty() { picture() } else { None };
         (!words.is_empty() || picture.is_some()).then_some(Self {
-            forms,
+            forms: Forms(forms),
             words,
             picture,
             at: Timestamp::now(),
+            is_pinned: false,
         })
     }
 
     fn size(&self) -> usize {
-        self.forms.iter().map(|(_, bytes)| bytes.len()).sum()
+        self.forms.0.iter().map(|(_, bytes)| bytes.len()).sum()
     }
 }
 
@@ -178,16 +181,11 @@ pub struct Board {
 
 impl Board {
     pub fn copy(&self, clip: &Clip) {
-        let forms = Forms(clip.forms.clone());
-        let source = self.manager.create_data_source(&self.queue, forms);
-        for (kind, _) in &clip.forms {
-            if kind == WORDS[0] {
-                for name in WORDS {
-                    source.offer(name.to_owned());
-                }
-            } else {
-                source.offer(kind.clone());
-            }
+        let source = self
+            .manager
+            .create_data_source(&self.queue, clip.forms.clone());
+        for kind in clip.forms.kinds() {
+            source.offer(kind.to_owned());
         }
         self.device.set_selection(Some(&source));
         self.flush();
@@ -205,8 +203,40 @@ impl Board {
     }
 }
 
-#[derive(Debug)]
-struct Forms(Vec<(String, Arc<[u8]>)>);
+/// What something can be pasted or dropped as, under the names of the kinds
+#[derive(Debug, Clone, Default)]
+pub struct Forms(pub(crate) Vec<(String, Arc<[u8]>)>);
+
+impl Forms {
+    /// All names that others may ask for it by
+    pub fn kinds(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().flat_map(|(kind, _)| {
+            let names = if kind == WORDS[0] { &WORDS[..] } else { &[] };
+            let own = names.is_empty().then_some(kind.as_str());
+            names.iter().copied().chain(own)
+        })
+    }
+
+    pub(crate) fn get(&self, kind: &str) -> Option<&Arc<[u8]>> {
+        let name = if WORDS.contains(&kind) {
+            WORDS[0]
+        } else {
+            kind
+        };
+        let form = self.0.iter().find(|(kind, _)| kind == name)?;
+        Some(&form.1)
+    }
+
+    /// Files, as a list of their addresses
+    pub(crate) fn of_files(files: &[std::path::PathBuf]) -> Self {
+        let addresses = files.iter().map(|file| crate::files::address_of(file));
+        let list: String = addresses.map(|address| address + "\r\n").collect();
+        let paths = files.iter().map(|file| file.to_string_lossy());
+        let paths = paths.collect::<Vec<_>>().join("\n");
+        let form = |kind: &str, words: String| (kind.to_owned(), Arc::from(words.into_bytes()));
+        Self(vec![form(FILES, list), form(WORDS[0], paths)])
+    }
+}
 
 /// The kinds that something can be pasted as
 #[derive(Default)]
@@ -328,18 +358,13 @@ impl Dispatch<ExtDataControlSourceV1, Forms> for Listener {
         _: &mut Self,
         source: &ExtDataControlSourceV1,
         event: ext_data_control_source_v1::Event,
-        Forms(forms): &Forms,
+        forms: &Forms,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         match event {
             ext_data_control_source_v1::Event::Send { mime_type, fd } => {
-                let name = if WORDS.contains(&mime_type.as_str()) {
-                    WORDS[0]
-                } else {
-                    &mime_type
-                };
-                if let Some((_, bytes)) = forms.iter().find(|(kind, _)| kind == name) {
+                if let Some(bytes) = forms.get(&mime_type) {
                     let bytes = Arc::clone(bytes);
                     thread::spawn(move || {
                         // An app may stop when it has seen enough
@@ -388,16 +413,50 @@ struct Cleared {
 impl Clips {
     pub fn update(&mut self, now: Option<Clip>) {
         self.is_current = now.is_some();
-        let Some(clip) = now else {
+        let Some(mut clip) = now else {
             return;
         };
-        self.clips.retain(|known| known.forms != clip.forms);
-        self.clips.insert(0, clip);
-        self.clips.truncate(MOST);
-        // The newest stays, however large it is
-        while self.clips.len() > 1 && self.clips.iter().map(Clip::size).sum::<usize>() > ALL {
-            self.clips.pop();
+        let mut known = self.clips.iter();
+        let known = known.position(|known| known.forms.0 == clip.forms.0);
+        if let Some(known) = known.map(|index| self.clips.remove(index)) {
+            clip.is_pinned = known.is_pinned;
         }
+        self.clips.insert(0, clip);
+        // The newest stays, however large it is, and so do those that are pinned
+        let is_full = |clips: &[Clip]| {
+            clips.len() > MOST || clips.iter().map(Clip::size).sum::<usize>() > ALL
+        };
+        while is_full(&self.clips) {
+            let spare = self.clips.iter().rposition(|clip| !clip.is_pinned);
+            let Some(spare) = spare.filter(|index| *index > 0) else {
+                break;
+            };
+            self.clips.remove(spare);
+        }
+    }
+
+    /// Pins one, or lets go of it.
+    pub fn pin(&mut self, index: usize) {
+        if let Some(clip) = self.clips.get_mut(index) {
+            clip.is_pinned = !clip.is_pinned;
+        }
+    }
+
+    /// In the order to show them in a row: what a paste would give, those that are pinned, and the
+    /// others. Each comes with its index.
+    pub fn in_row(&self) -> impl Iterator<Item = (usize, &Clip, bool)> {
+        let mut clips: Vec<_> = self
+            .all()
+            .enumerate()
+            .map(|(index, (clip, is_current))| (index, clip, is_current))
+            .collect();
+        clips.sort_by_key(|(_, clip, is_current)| (!is_current, !clip.is_pinned));
+        clips.into_iter()
+    }
+
+    /// Whether there are any that are not pinned
+    pub fn has_loose(&self) -> bool {
+        self.clips.iter().any(|clip| !clip.is_pinned)
     }
 
     /// All of them, and whether a paste would give this one
@@ -418,9 +477,10 @@ impl Clips {
         self.cleared.as_ref().map_or(0, |cleared| cleared.count)
     }
 
-    /// Clears one or all of them, and says whether the clipboard itself is to be emptied.
+    /// Clears one, or all that are not pinned, and says whether the clipboard itself is to be emptied.
     pub fn clear(&mut self, index: Option<usize>) -> bool {
-        let is_current = self.is_current && index.is_none_or(|index| index == 0);
+        let is_first_pinned = self.clips.first().is_some_and(|clip| clip.is_pinned);
+        let is_current = self.is_current && index.map_or(!is_first_pinned, |index| index == 0);
         let before = self.clips.clone();
         let count = match index {
             Some(index) if index < self.clips.len() => {
@@ -428,7 +488,10 @@ impl Clips {
                 1
             }
             Some(_) => return false,
-            None => std::mem::take(&mut self.clips).len(),
+            None => {
+                self.clips.retain(|clip| clip.is_pinned);
+                before.len() - self.clips.len()
+            }
         };
         // Undoing goes back to before the first of them
         let cleared = self.cleared.get_or_insert(Cleared {
@@ -447,7 +510,7 @@ impl Clips {
     /// Brings everything back that was cleared, and says what to copy again.
     pub fn undo(&mut self) -> Option<Clip> {
         let cleared = self.cleared.take()?;
-        let is_old = |clip: &Clip| cleared.clips.iter().any(|old| old.forms == clip.forms);
+        let is_old = |clip: &Clip| cleared.clips.iter().any(|old| old.forms.0 == clip.forms.0);
         // Something may have been copied in the meantime
         self.clips.retain(|clip| !is_old(clip));
         let is_new = !self.clips.is_empty();
@@ -459,7 +522,7 @@ impl Clips {
     /// Loses what was copied before this.
     pub fn tidy(&mut self, oldest: Timestamp) {
         let first = self.clips.first().map(|clip| clip.at);
-        self.clips.retain(|clip| clip.at > oldest);
+        self.clips.retain(|clip| clip.is_pinned || clip.at > oldest);
         self.is_current &= self.clips.first().map(|clip| clip.at) == first;
     }
 

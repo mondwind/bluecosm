@@ -8,11 +8,11 @@ use std::{
 
 use bluecosm_shell::{
     calendars::{self, Calendar, Happening},
-    hub::Tab,
+    hub::{HubSize, Tab},
     kit::{Colors, Icon},
 };
 use iced::{
-    Alignment, Element, Length, Task, Theme, border,
+    Alignment, Element, Length, Size, Task, Theme, border,
     widget::{button, column, container, row, space, stack, text},
 };
 use jiff::{SignedDuration, Timestamp, ToSpan as _, civil::Date};
@@ -20,11 +20,15 @@ use jiff::{SignedDuration, Timestamp, ToSpan as _, civil::Date};
 use super::{BODY, Message, SMALL, round_button, strong, word_button};
 use crate::{Bar, menus::DAYS};
 
-const DAY: iced::Size = iced::Size::new(32.0, 24.0);
-/// All weeks together, however many the month has
-const WEEKS: f32 = 124.0;
-/// How long the plans may be before they are cut off
-const PLAN: f32 = 270.0;
+/// The most that a day is high
+const DAY: f32 = 24.0;
+/// Between two days, and the height of the title and of the names of the days
+const APART: f32 = 2.0;
+const TITLE: f32 = 26.0;
+const NAMES: f32 = 18.0;
+/// The bar and the time or the day in front of a plan
+const MARK: f32 = 17.0;
+const WHEN: f32 = 66.0;
 /// How long a calendar from the web is good for, in minutes
 const FRESH: i64 = 30;
 /// Around the bar in front of a plan
@@ -138,6 +142,14 @@ impl Bar {
         let today = self.time.date();
         let chosen = self.hub.day.unwrap_or(today);
         let first = self.hub.month.unwrap_or(today.first_of_month());
+        // How wide a day is, and the room beside the month
+        let (day_width, beside) = match self.panel.hub.size {
+            HubSize::Small => (28.0, 24.0),
+            HubSize::Medium => (30.0, 28.0),
+            HubSize::Large => (32.0, 36.0),
+        };
+        let room = self.panel.hub.room();
+        let width = 7.0 * day_width + 6.0 * APART;
 
         let name = if first.year() == today.year() {
             first.strftime("%B").to_string()
@@ -145,7 +157,7 @@ impl Bar {
             first.strftime("%B %Y").to_string()
         };
         let back = || word_button(kit, "Today", false, (24.0, 8.0), Message::Day(None));
-        let turn = |icon, by| round_button(kit, icon, (28.0, 15.0), Some(Message::Month(by)));
+        let turn = |icon, by| round_button(kit, icon, (TITLE, 15.0), Some(Message::Month(by)));
         let top = row![
             container(strong(kit, name, BODY))
                 .padding(iced::padding::left(8))
@@ -154,36 +166,49 @@ impl Bar {
         .push((chosen != today).then(back))
         .push(turn(Icon::ChevronLeft, -1))
         .push(turn(Icon::ChevronRight, 1))
-        .height(28)
+        .height(TITLE)
         .align_y(Alignment::Center);
 
         let names = (0..7).map(|index| {
             let name = DAYS[(self.first_day + index) % 7];
             container(kit.words(name, 11.0, kit.quiet_color()))
-                .center_x(DAY.width)
+                .center_x(day_width)
                 .into()
         });
-        let names = row(names).spacing(2).height(20).align_y(Alignment::Center);
+        let names = row(names)
+            .spacing(APART)
+            .height(NAMES)
+            .align_y(Alignment::Center);
 
         let before = first.weekday().to_monday_zero_offset() as usize;
         let before = (before + 7 - self.first_day) % 7;
         let weeks = (before + first.days_in_month() as usize).div_ceil(7);
-        let height = DAY.height.min(WEEKS / weeks as f32);
-        let gap = (WEEKS - height * weeks as f32) / (weeks - 1).max(1) as f32;
+        // They take the same room however many the month has
+        let all = room.height - TITLE - NAMES;
+        let height = DAY.min(all / weeks as f32);
+        let gap = (all - height * weeks as f32) / (weeks - 1).max(1) as f32;
         let start = first.checked_sub((before as i64).days()).unwrap_or(first);
         let days = (0..weeks).map(|week| {
             let days = (0..7).filter_map(|place| {
                 let away = (week * 7 + place) as i64;
                 let day = start.checked_add(away.days()).ok()?;
                 let is_outside = day.month() != first.month();
-                Some(self.month_day(kit, day, (today, chosen), (is_outside, height)))
+                Some(self.month_day(
+                    kit,
+                    day,
+                    (today, chosen),
+                    (is_outside, Size::new(day_width, height)),
+                ))
             });
-            row(days).spacing(2).into()
+            row(days).spacing(APART).into()
         });
-        let month = column![top, names, column(days).spacing(gap.max(0.0))].width(236);
-        row![month, self.plans(kit, chosen, today)]
-            .spacing(36)
-            .into()
+        let month = column![top, names, column(days).spacing(gap.max(0.0))].width(width);
+        row![
+            month,
+            self.plans(kit, (chosen, today), room.width - width - beside)
+        ]
+        .spacing(beside)
+        .into()
     }
 
     fn month_day<'a>(
@@ -191,7 +216,7 @@ impl Bar {
         kit: Colors,
         day: Date,
         (today, chosen): (Date, Date),
-        (is_outside, height): (bool, f32),
+        (is_outside, size): (bool, Size),
     ) -> Element<'a, Message> {
         let is_chosen = day == chosen;
         let ink = if is_chosen {
@@ -234,8 +259,8 @@ impl Bar {
         button(stack![number].push(dot))
             .on_press(Message::Day(Some(day).filter(|day| *day != today)))
             .padding(0)
-            .width(DAY.width)
-            .height(height)
+            .width(size.width)
+            .height(size.height)
             .style(move |_: &Theme, status| button::Style {
                 background: match status {
                     _ if is_chosen => Some(kit.accent_color().into()),
@@ -244,14 +269,14 @@ impl Bar {
                     }
                     _ => None,
                 },
-                border: border::rounded(height / 2.0),
+                border: border::rounded(size.height / 2.0),
                 ..button::Style::default()
             })
             .into()
     }
 
     /// What is planned on the day that is chosen, and after it
-    fn plans(&self, kit: Colors, chosen: Date, today: Date) -> Element<'_, Message> {
+    fn plans(&self, kit: Colors, (chosen, today): (Date, Date), room: f32) -> Element<'_, Message> {
         let open = self.hub.todo.all().iter().filter(|entry| !entry.is_done);
         let mut plans: Vec<_> = open
             .filter_map(|entry| {
@@ -272,7 +297,8 @@ impl Bar {
         plans.sort_by_key(|plan| plan.at);
 
         let title = self.formats.day_of_week(chosen.at(0, 0, 0, 0));
-        let title = container(strong(kit, title, BODY)).center_y(28);
+        let title = kit.fit_in(&title, BODY, room, kit.strong());
+        let title = container(strong(kit, title, BODY)).center_y(TITLE);
         let mut rows = column![];
         let is_on_day = |plan: &&Plan<'_>| match plan.happening {
             Some(happening) => happening.is_on(chosen),
@@ -290,13 +316,15 @@ impl Bar {
                 .map_or_else(|| "To-do".to_owned(), |it| self.when(it, chosen, today));
             let words = column![
                 kit.words(
-                    kit.fit_in(plan.words, BODY, PLAN, kit.font()),
+                    kit.fit_in(plan.words, BODY, room - MARK, kit.font()),
                     BODY,
                     kit.text()
                 ),
                 kit.words(when, SMALL, kit.quiet_color()),
             ];
-            let plan = row![mark, words].spacing(14).align_y(Alignment::Center);
+            let plan = row![mark, words]
+                .spacing(MARK - BAR)
+                .align_y(Alignment::Center);
             rows = rows.push(container(plan).center_y(38));
         }
         if on_day.is_empty() {
@@ -317,9 +345,9 @@ impl Bar {
         for plan in later {
             let day = plan.at.date();
             let when = kit.words(self.day(day, today), SMALL, kit.quiet_color());
-            let words = kit.fit_in(plan.words, BODY, PLAN, kit.font());
+            let words = kit.fit_in(plan.words, 12.5, room - WHEN, kit.font());
             let words = kit.words(words, 12.5, kit.text());
-            let plan = row![container(when).width(66), words].align_y(Alignment::Center);
+            let plan = row![container(when).width(WHEN), words].align_y(Alignment::Center);
             let go = button(container(plan).center_y(Length::Fill))
                 .on_press(Message::Day(Some(day)))
                 .padding(0)

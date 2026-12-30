@@ -16,8 +16,8 @@ use crate::Bar;
 const ROW: f32 = 32.0;
 const TICK: f32 = 18.0;
 const SPACING: f32 = 12.0;
-/// The longest that an entry gets before it is cut off
-const WORDS: f32 = 440.0;
+/// Beside the words of an entry: what is in front of them, and the day
+const BESIDE: f32 = 144.0;
 const BUTTON: (f32, f32) = (24.0, 8.0);
 
 impl Bar {
@@ -74,7 +74,8 @@ impl Bar {
                     ..container::Style::default()
                 }
             });
-        let words = kit.fit_in(&entry.words, BODY, WORDS, kit.font());
+        let room = self.panel.hub.room().width - BESIDE;
+        let words = kit.fit_in(&entry.words, BODY, room, kit.font());
         let ink = if is_done {
             kit.quiet_color()
         } else {

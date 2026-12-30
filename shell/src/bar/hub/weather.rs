@@ -2,6 +2,7 @@
 
 use bluecosm_shell::{
     hour_line::HourLine,
+    hub::HubSize,
     kit::{Colors, Icon},
     weather::{self, Forecast, Moment, Outlook, Place},
 };
@@ -11,7 +12,7 @@ use iced::{
 };
 use jiff::Timestamp;
 
-use super::{BODY, FIELD, Message, SMALL, Tab, strong, word_button};
+use super::{BODY, FIELD, Message, SMALL, Tab, nothing, strong, word_button};
 use crate::Bar;
 
 const ROW: f32 = 32.0;
@@ -122,12 +123,11 @@ impl Bar {
         };
         let forecast = weather.forecast.as_ref();
         let Some(forecast) = forecast.filter(|forecast| forecast.place == *place) else {
-            let words = if weather.failed {
-                "The weather can’t be reached. Open the hub again to try once more."
-            } else {
-                "Looking outside…"
-            };
-            return container(kit.words(words, BODY, kit.quiet_color()))
+            if weather.failed {
+                let words = "It can’t be reached. Open the hub again to try once more.";
+                return nothing(kit, "No weather", words);
+            }
+            return container(kit.words("Looking outside…", BODY, kit.quiet_color()))
                 .center(Length::Fill)
                 .into();
         };
@@ -142,13 +142,25 @@ impl Bar {
         let degrees = text(self.degrees(hour.degrees)).size(54).font(light);
         let degrees = degrees.color(kit.text()).line_height(1.0);
         let degrees = degrees.wrapping(text::Wrapping::None);
-        let more = format!(
-            "Feels like {}, wind {}",
-            self.degrees(hour.feels),
-            self.wind(hour.wind)
-        );
+        // There is less room for words in a small hub, and for the days
+        let size = self.panel.hub.size;
+        let (days_apart, room) = match size {
+            HubSize::Small => (16.0, 176.0),
+            HubSize::Medium => (18.0, 220.0),
+            HubSize::Large => (24.0, 300.0),
+        };
+        let feels = format!("Feels like {}", self.degrees(hour.feels));
+        let more = if size == HubSize::Large {
+            format!("{feels}, wind {}", self.wind(hour.wind))
+        } else {
+            feels
+        };
+        let room = room - kit.width(&more, BODY) - 2.0 * BUTTON.1;
         let more = kit.words(more, BODY, kit.quiet_color());
-        let change = || word_button(kit, place.name.clone(), false, BUTTON, Message::ChangePlace);
+        let change = || {
+            let name = kit.fit_in(&place.name, SMALL, room, kit.font());
+            word_button(kit, name, false, BUTTON, Message::ChangePlace)
+        };
         let more = row![more]
             .push((weather.hour == 0).then(change))
             .height(24)
@@ -166,7 +178,7 @@ impl Bar {
         let top = row![
             container(degrees),
             container(words).width(Length::Fill).clip(true),
-            row(days).spacing(24)
+            row(days).spacing(days_apart)
         ]
         .spacing(18)
         .height(60)
@@ -177,6 +189,8 @@ impl Bar {
             0 => "Now".to_owned(),
             _ if self.formats.has_24_hours() => hour.time.hour().to_string(),
             _ => match hour.time.hour() {
+                // The hours around it say which half of the day it is
+                0 | 12 if size == HubSize::Small => "12".to_owned(),
                 0 => "12 AM".to_owned(),
                 12 => "12 PM".to_owned(),
                 hour => (hour % 12).to_string(),
@@ -254,7 +268,7 @@ impl Bar {
         let found: Element<'_, Message> = match &weather.places {
             _ if weather.asks => say("Looking it up…"),
             _ if weather.failed => say("That didn’t work. Is the computer online?"),
-            None => say("Press Enter to look it up. Only the town goes to Open-Meteo.com."),
+            None => say("Press Enter to look. Only the town goes to Open-Meteo.com."),
             Some(places) if places.is_empty() => say("There is no place with that name."),
             Some(places) => {
                 let rows = places.iter().enumerate().map(|(index, place)| {

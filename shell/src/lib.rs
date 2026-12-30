@@ -30,6 +30,7 @@ pub mod files;
 pub mod flatpak;
 pub mod frost;
 pub mod gallery;
+pub mod grab;
 pub mod hands;
 pub mod hour_line;
 pub mod hub;

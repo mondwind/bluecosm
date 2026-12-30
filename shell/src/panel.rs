@@ -189,8 +189,9 @@ pub enum Shape {
 /// How a menu belongs to the island that it opens from
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Menus {
-    /// The island stands on its menu
-    Tab,
+    /// Both are one box
+    #[serde(alias = "Tab")]
+    Whole,
     /// There is room between them
     Pieces,
 }
@@ -308,7 +309,7 @@ impl Default for Panel {
             with_text: vec![Applet::Battery, Applet::SystemLoad, Applet::DateTime],
             window_lines: true,
             shape: Shape::Islands,
-            menus: Menus::Tab,
+            menus: Menus::Whole,
             one_line_when_maximized: true,
             edge: Edge::Top,
             display: None,
@@ -483,6 +484,8 @@ mod tests {
         assert_eq!(panel.far_left, [Applet::Workspaces]);
         assert_eq!(panel.middle, [Applet::Centre]);
         assert_eq!(panel.gap, 8);
+        // What it was called at first
+        assert_eq!(Panel::parse("(menus: Tab)").menus, Menus::Whole);
         assert_eq!(Panel::parse("nonsense"), Panel::default());
     }
 

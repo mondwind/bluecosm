@@ -1,5 +1,6 @@
 //! The hub: the tabs that are in it, and what they do. `pointing` is about when it opens and closes.
 
+mod bluetooth;
 mod month;
 mod music;
 pub mod shelf;
@@ -11,22 +12,24 @@ use std::time::{Duration, Instant};
 
 use bluecosm_shell::{
     calendars::Happening,
-    hub::{Action, First, HEIGHT, Setup, Spot, Tab, Tabs},
+    hub::{Action, First, Setup, Spot, Tab, Tabs},
     islands,
     kit::{Colors, Icon},
     motion::{Pull, Slide, Spring, part},
     panel::{Applet, Edge, Menus, Place},
     players::{self, Song, Wish},
+    system::Change,
     timer::{Stopwatch, Timer},
     todo::Todo,
     weather::{Forecast, Place as Somewhere},
 };
 use iced::{
     Alignment, Element, Length, Task, Theme, border,
-    widget::{button, column, container},
+    widget::{button, column, container, row, space},
     window,
 };
 use jiff::{Timestamp, civil::Date};
+use zbus::OwnedObjectPath;
 
 use super::{Bar, Opened};
 
@@ -38,13 +41,13 @@ const ASIDE: f32 = 36.0;
 /// The part of that in which the one before it goes, and how far that moves
 const GOES: f32 = 0.2;
 const AWAY: f32 = 12.0;
-/// From the edge of the hub to what is in it
-const INSET: f32 = 28.0;
 /// The field for a new entry of the to-do list, or for a town
 const FIELD: &str = "hub-to-do";
 
 const BODY: f32 = 13.0;
 const SMALL: f32 = 12.0;
+/// The title of a part of a tab
+const HEAD: f32 = 20.0;
 
 pub struct Hub {
     pub tab: Tab,
@@ -71,6 +74,9 @@ pub struct Hub {
     pub weather: weather::Weather,
     pub dates: month::Dates,
     pub shelf: shelf::Shelf,
+    /// The Bluetooth device that the pointer is on, and the one that is being connected or disconnected
+    device: Option<OwnedObjectPath>,
+    pub busy: Option<OwnedObjectPath>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -115,6 +121,10 @@ pub enum Message {
     Places(Result<Vec<Somewhere>, String>),
     ChoosePlace(usize),
     Shelf(shelf::Do),
+    PointDevice(Option<OwnedObjectPath>),
+    Change(Change),
+    /// Opens this page of the settings
+    Settings(&'static str),
 }
 
 impl Hub {
@@ -138,15 +148,24 @@ impl Hub {
             weather: weather::Weather::default(),
             dates: month::Dates::default(),
             shelf: shelf::Shelf::new(),
+            device: None,
+            busy: None,
         }
     }
 
     pub fn is_moving(&self, now: Instant) -> bool {
-        self.at.is_some() && self.turn.is_moving(now)
+        self.at.is_some() && (self.turn.is_moving(now) || self.shelf.is_moving(now))
     }
 
-    fn first(&self, setup: &Setup) -> Option<Tab> {
-        let tabs = setup.tabs();
+    /// How much this tab shows while another one comes in, from 0 to 1
+    pub fn shows(&self, tab: Tab, now: Instant) -> f32 {
+        let turn = self.turn.at(now).clamp(0.0, 1.0);
+        let comes = if tab == self.tab { turn } else { 0.0 };
+        let goes = if tab == self.before { 1.0 - turn } else { 0.0 };
+        comes + goes
+    }
+
+    fn first(&self, setup: &Setup) -> Tab {
         let going_on = || {
             if self.timer.is_on() || self.timer.is_done() || self.watch.runs() {
                 Tab::Timer
@@ -161,8 +180,10 @@ impl Hub {
             First::LastUsed => self.tab,
             First::Always(tab) => tab,
         };
-        let found = tabs.iter().find(|tab| **tab == wanted);
-        found.or(tabs.first()).copied()
+        // It may have been taken out
+        Some(wanted)
+            .filter(|tab| setup.has(*tab))
+            .unwrap_or(Tab::Calendar)
     }
 
     /// Whether seconds that go by can be seen
@@ -191,6 +212,7 @@ impl Hub {
             return;
         }
         self.spot = None;
+        self.device = None;
         self.todo.forget();
         self.weather.closed();
         self.dates.closed();
@@ -213,12 +235,8 @@ pub fn is_quiet(message: &Message) -> bool {
 impl Bar {
     pub fn open_hub(&mut self, window: window::Id, tab: Option<Tab>) {
         let setup = &self.panel.hub;
-        let Some(tab) = tab
-            .filter(|tab| setup.has(*tab))
-            .or_else(|| self.hub.first(setup))
-        else {
-            return;
-        };
+        let tab = tab.filter(|tab| setup.has(*tab));
+        let tab = tab.unwrap_or_else(|| self.hub.first(setup));
         let opened = Opened {
             place: Place::Middle,
             applet: Applet::Centre,
@@ -233,7 +251,7 @@ impl Bar {
         self.draws = true;
     }
 
-    fn turn_to(&mut self, tab: Tab) {
+    pub fn turn_to(&mut self, tab: Tab) {
         if tab != self.hub.tab {
             self.hub.from_right = self.panel.hub.is_after(tab, self.hub.tab);
             if self.hub.turn.at(self.now) >= GOES {
@@ -262,10 +280,17 @@ impl Bar {
         let today = self.time.date();
         match message {
             Message::Tabs(Action::Point(spot)) => self.hub.spot = spot,
-            Message::Tabs(Action::Open(Spot::Tab(tab))) => self.turn_to(tab),
+            Message::Tabs(Action::Open(Spot::Tab(tab))) => {
+                // Many people point at the clock and click in one go, so that doesn't close it
+                self.pointing.is_fresh |= tab == Tab::Calendar && self.hub.tab != tab;
+                self.turn_to(tab);
+            }
             Message::Tabs(Action::Open(Spot::Settings)) => {
                 return self.act(super::Message::Settings("hub"));
             }
+            Message::Settings(page) => return self.act(super::Message::Settings(page)),
+            Message::PointDevice(device) => self.hub.device = device,
+            Message::Change(change) => return self.ask_bluetooth(change),
             Message::Key(key) => return self.press_key(key),
             Message::Toggle => {
                 if self.hub.at.is_some() {
@@ -422,18 +447,15 @@ impl Bar {
         Task::none()
     }
 
-    pub fn hub_kit(&self) -> Colors {
-        self.hub_kit
-    }
-
     /// Everything that opens: the tabs beside the clock, and the one that is open
     pub fn hub(&self, open: f32) -> (Element<'_, super::Message>, f32) {
-        let kit = self.hub_kit;
+        let kit = self.kit;
         let setup = &self.panel.hub;
         let tabs = Tabs {
             kit,
             setup,
             tab: self.hub.tab,
+            is_whole: self.panel.menus == Menus::Whole,
             open,
             on: |action| super::Message::Hub(Message::Tabs(action)),
         };
@@ -451,28 +473,32 @@ impl Bar {
             Tab::Todo => self.todo(kit),
             Tab::Weather => self.weather(kit),
             Tab::Shelf => self.shelf(kit),
+            Tab::Bluetooth => self.bluetooth(kit),
             Tab::Calendar => self.month(kit),
         };
+        let (side, near, far) = setup.size.insets();
         let (top, bottom) = match self.panel.edge {
-            Edge::Top => (14, 22),
-            Edge::Bottom => (22, 14),
+            Edge::Top => (near, far),
+            Edge::Bottom => (far, near),
         };
+        // Its rows go on to the edge of the hub
+        let side = if tab == Tab::Shelf { shelf::EDGE } else { side };
         let content = container(content.map(super::Message::Hub))
             .padding(
                 iced::padding::top(top)
                     .bottom(bottom)
-                    .left(INSET)
-                    .right(INSET),
+                    .left(side)
+                    .right(side),
             )
             .width(Length::Fill)
-            .height(HEIGHT - islands::HEIGHT);
+            .height(setup.height() - islands::HEIGHT);
         let content = Slide::new(content, progress, kit.surface_color()).aside(aside);
         let all = match self.panel.edge {
             Edge::Top => column![Element::from(tabs), Element::from(content)],
             Edge::Bottom => column![Element::from(content), Element::from(tabs)],
         };
         let apart = match self.panel.menus {
-            Menus::Tab => 0.0,
+            Menus::Whole => 0.0,
             Menus::Pieces => islands::APART,
         };
         (all.spacing(apart).into(), setup.width())
@@ -531,6 +557,20 @@ fn word_button<'a>(
                 ..button::Style::default()
             }
         })
+        .into()
+}
+
+/// The title of a part of a tab, with something at its end
+fn head<'a>(
+    kit: Colors,
+    name: &'static str,
+    end: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let name = strong(kit, name.to_owned(), 12.5);
+    row![name, space().width(Length::Fill)]
+        .push(end)
+        .height(HEAD)
+        .align_y(Alignment::Center)
         .into()
 }
 

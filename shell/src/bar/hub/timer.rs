@@ -1,6 +1,7 @@
 //! The timer and the stopwatch.
 
 use bluecosm_shell::{
+    hub::HubSize,
     kit::Colors,
     timer::{MOST, clock},
 };
@@ -14,8 +15,11 @@ use super::{BODY, Message, word_button};
 use crate::Bar;
 
 const PRESETS: [u32; 5] = [5, 10, 15, 25, 45];
-/// As many laps as fit next to each other
-const LAPS: usize = 5;
+/// Those for smaller hubs, which have less room beside them
+const FEW: [u32; 3] = [5, 15, 25];
+const SOME: [u32; 4] = [5, 15, 25, 45];
+/// About how much room a lap takes, with that to the next one
+const LAP: f32 = 118.0;
 const BUTTON: (f32, f32) = (32.0, 13.0);
 
 impl Bar {
@@ -23,6 +27,7 @@ impl Bar {
         let now = Timestamp::now();
         let (timer, watch) = (&self.hub.timer, &self.hub.watch);
         let is_watch = self.hub.shows_watch;
+        let room = self.panel.hub.room().width;
         let has_run = !watch.passed(now).is_zero();
 
         let digits = if is_watch {
@@ -91,7 +96,7 @@ impl Bar {
             .align_y(Alignment::Center);
 
         let middle: Element<'_, Message> = if is_watch {
-            let start = watch.laps.len().saturating_sub(LAPS);
+            let start = watch.laps.len().saturating_sub((room / LAP) as usize);
             let laps = watch.laps.iter().enumerate().skip(start);
             let laps = laps.map(|(index, lap)| {
                 let name = kit.words(format!("Lap {}", index + 1), BODY, kit.quiet_color());
@@ -112,7 +117,13 @@ impl Bar {
             })
         };
 
-        let presets = PRESETS.map(|minutes| {
+        let presets = match self.panel.hub.size {
+            HubSize::Small => &FEW[..],
+            HubSize::Medium => &SOME[..],
+            HubSize::Large => &PRESETS[..],
+        };
+        let presets = presets.iter().map(|minutes| {
+            let minutes = *minutes;
             let is_on = !timer.is_on() && timer.minutes == minutes;
             let set = Message::Minutes(minutes);
             word_button(kit, format!("{minutes} min"), is_on, BUTTON, set)
