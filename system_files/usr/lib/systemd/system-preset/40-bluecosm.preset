@@ -1,0 +1,7 @@
+# The first start of a new installation goes by these, whatever was enabled in the image
+enable bluecosm-store.timer
+enable brew-setup.service
+enable uupd.timer
+# uupd updates Homebrew too
+disable brew-update.timer
+disable brew-upgrade.timer

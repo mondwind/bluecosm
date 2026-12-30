@@ -19,6 +19,7 @@ if [[ $- == *i* && -x "${HOME}/.local/bin/starship" ]]; then
             export BLUECOSM_CONTAINER="${__bluecosm_name:-${HOSTNAME:-container}}"
         fi
         if [[ -r /etc/os-release ]]; then
+            # shellcheck source=/dev/null
             BLUECOSM_BOX_OS=$(. /etc/os-release && printf '%s' "${ID:-linux}${VERSION_ID:+ ${VERSION_ID}}")
             export BLUECOSM_BOX_OS
         fi

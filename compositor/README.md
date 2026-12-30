@@ -23,8 +23,9 @@ bar keep it. The settings are on the "Title bars" tab of Bluecosm's settings.
 
 ## New versions of COSMIC
 
-The version in the `Containerfile` has to be the one of `cosmic-comp` in the base image. If the image has
-another one, its build stops, and nobody gets an update until this is done. To move to a new version:
+GitHub builds the window manager for the version of `cosmic-comp` in the base image, so a new one needs nothing
+as long as the patch fits and its tests pass. Otherwise the build stops, and nobody gets an update until this is
+done. `just vm-new` uses the version in the `Containerfile`. To move to a new version:
 
 1. Clone the new tag of `cosmic-comp` and apply `bluecosm.patch` with `git apply --3way`.
 2. Copy the `.rs` files to its `src/` and build it.

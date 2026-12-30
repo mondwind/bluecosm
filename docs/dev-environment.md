@@ -322,9 +322,10 @@ In the toolbox the window opens but says "The system status isn't known": the ap
 needs its helper and polkit rules, which only exist on an installed Bluecosm. That
 is enough to work on how it looks.
 
-The OS image doesn't build the app. It copies the one GitHub published from `main`,
-so a change to the app reaches the image once it is merged: GitHub publishes the app
-and then builds the image again by itself.
+On GitHub, one run builds the app, the desktop, the window manager and the OS image
+from the same commit, also for a pull request. A folder that didn't change isn't built
+again: `.github/parts.sh` finds the published one by the folder's hash. `just build`
+takes the last ones published from `main`, and `just vm-new` builds your own.
 
 ## 9. Obsidian and the vault
 

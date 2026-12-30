@@ -1,9 +1,4 @@
+# For a disk that isn't a test. It has no login, so add one here before you use it.
 [[customizations.filesystem]]
 mountpoint = "/"
 minsize = "20 GiB"
-
-# Login for test VMs only. The installer (iso.toml) asks for a real user.
-[[customizations.user]]
-name = "test"
-password = "test"
-groups = ["wheel"]

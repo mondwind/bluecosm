@@ -6,11 +6,12 @@ FROM scratch AS ctx
 COPY build_files /
 COPY system_files /system_files
 COPY cosign.pub /cosign.pub
-# The Bluecosm app, built from app/ by its own workflow
+# The Bluecosm app, built from app/. GitHub replaces "latest" with the one of the same commit,
+# and so does tools/vm.sh. That holds for the next two as well.
 COPY --from=ghcr.io/mondwind/bluecosm-app:latest / /app
-# Bluecosm's desktop, built from shell/ by its own workflow
+# Bluecosm's desktop, built from shell/
 COPY --from=ghcr.io/mondwind/bluecosm-shell:latest / /shell
-# COSMIC's window manager with Bluecosm's title bars, built from compositor/ by its own workflow
+# COSMIC's window manager with Bluecosm's title bars, built from compositor/
 COPY --from=ghcr.io/mondwind/bluecosm-comp:latest / /comp
 # Homebrew, packed by Universal Blue: https://github.com/ublue-os/brew
 # The digest only fixes the version it starts with. Homebrew updates itself after that.
