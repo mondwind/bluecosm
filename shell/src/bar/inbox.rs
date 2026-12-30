@@ -138,7 +138,7 @@ impl Bar {
         let cleared = inbox.cleared();
         if cleared > 0 {
             let end = Some(kit.menu_end(format!("{cleared} cleared")));
-            rows.push(kit.menu_row(Icon::Restart, "Undo", end, send(Message::Undo)));
+            rows.push(kit.menu_row(Icon::Undo, "Undo", end, send(Message::Undo)));
         }
         if !inbox.is_empty() {
             let clear = send(Message::ClearAll);

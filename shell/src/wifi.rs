@@ -12,6 +12,7 @@ use zbus::{Connection, OwnedObjectPath, Proxy, Variant};
 
 use crate::{
     attempt::{Failure, Steps},
+    kit::Icon,
     manager::{
         ACTIVE, CONNECTED, Changes, DEVICE, NETWORK, Over, SAVED, Settings, delete, manager,
         saved_connections, words,
@@ -33,6 +34,17 @@ pub struct Wifi {
     pub adapters: Vec<String>,
     pub adapter: String,
     device: OwnedObjectPath,
+}
+
+impl Wifi {
+    pub fn icon(&self) -> Icon {
+        match &self.connected {
+            // Right after it was switched off, the name is still there
+            _ if !self.on => Icon::WifiOff,
+            Some(_) => Icon::Wifi,
+            None => Icon::WifiNone,
+        }
+    }
 }
 
 /// How a network is protected
@@ -553,6 +565,36 @@ mod tests {
         assert_eq!(networks[0].saved_id(), Some("c"), "the last one used");
         assert!(networks[1].needs_password() && !networks[1].is_known());
         assert!(networks[2].is_known() && !networks[2].is_in_range());
+    }
+
+    #[test]
+    fn the_icon_tells_on_from_connected() {
+        let wifi = |on, connected: Option<&str>| Wifi {
+            on,
+            connected: connected.map(str::to_owned),
+            networks: Vec::new(),
+            adapters: Vec::new(),
+            adapter: String::new(),
+            device: OwnedObjectPath::default(),
+        };
+        assert_eq!(wifi(true, Some("Home")).icon(), Icon::Wifi);
+        assert_eq!(wifi(true, None).icon(), Icon::WifiNone);
+        assert_eq!(wifi(false, None).icon(), Icon::WifiOff);
+        assert_eq!(wifi(false, Some("Home")).icon(), Icon::WifiOff);
+
+        let icon = |wifi, wired| {
+            let system = crate::system::System {
+                wifi,
+                wired,
+                ..Default::default()
+            };
+            system.network_icon()
+        };
+        let away = Some(wifi(true, None));
+        assert_eq!(icon(away.clone(), false), Some(Icon::WifiNone));
+        assert_eq!(icon(away, true), Some(Icon::Ethernet));
+        assert_eq!(icon(Some(wifi(true, Some("Home"))), true), Some(Icon::Wifi));
+        assert_eq!(icon(None, false), None);
     }
 
     #[test]

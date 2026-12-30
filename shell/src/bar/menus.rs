@@ -42,7 +42,7 @@ impl Bar {
                 let slider = kit.slider(volume, 100, !is_muted, |volume| {
                     Message::Quick(bluecosm_shell::quick_menu::Message::Volume(volume))
                 });
-                let icon = if is_muted { Icon::Muted } else { Icon::Volume };
+                let icon = Icon::of_volume(volume, is_muted);
                 let line = kit.line(icon, Some(Message::Mute), slider, None);
                 let devices = self.quick.only(kit, List::Outputs)?.map(Message::Quick);
                 Some((
@@ -81,9 +81,9 @@ impl Bar {
                 let memory = format!("{used:.1} of {:.1} GB", gigabytes(load.memory_all));
                 let processor = format!("{:.0} %", load.processor * 100.0);
                 let rows = vec![
-                    kit.menu_told(Icon::Activity, "Processor", processor),
+                    kit.menu_told(Icon::Processor, "Processor", processor),
                     kit.menu_part(load.processor),
-                    kit.menu_told(Icon::Layers, "Memory", memory),
+                    kit.menu_told(Icon::Memory, "Memory", memory),
                     kit.menu_part(load.memory),
                 ];
                 Some((self.framed(kit, rows), 300.0))
@@ -185,7 +185,7 @@ impl Bar {
         };
         let percent = format!("{:.0} %", battery.percent);
         let mut rows = vec![
-            kit.menu_told(Icon::Battery, words, percent),
+            kit.menu_told(battery.icon(), words, percent),
             kit.menu_part(battery.percent as f32 / 100.0),
         ];
         if let Some(power) = &self.quick.system.power

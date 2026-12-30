@@ -8,7 +8,7 @@ use iced::{
     font,
     widget::{
         Row, button, column, container, mouse_area, opaque, row, scrollable, space, stack, svg,
-        text, text_input,
+        text, text_input, tooltip,
     },
 };
 
@@ -18,6 +18,7 @@ use crate::{
     columns::Columns,
     dots::Progress,
     kit::{CHECK, Colors, Icon},
+    live::Link,
     motion::Slide,
     reveal::{OPENING, PAGE},
     switch::{Switch, between},
@@ -349,8 +350,13 @@ impl Colors {
         names: bool,
         message: M,
     ) -> Element<'a, M> {
-        let tint = if here { self.accent } else { self.quiet };
-        let mut content = row![self.sized(icon, tint, 16.0)]
+        let inks = if here {
+            (self.accent, self.accent)
+        } else {
+            (self.quiet, self.text)
+        };
+        let link = Link::default();
+        let mut content = row![self.glyph(icon, inks, 16.0, &link)]
             .spacing(10)
             .align_y(Alignment::Center);
         if names {
@@ -358,21 +364,17 @@ impl Colors {
                 .push(self.words(name, 13.0, self.text))
                 .push(space().width(Length::Fill));
         }
-        button(container(content).center_y(Length::Fill))
-            .on_press(message)
+        let button = self
+            .plain_button(container(content).center_y(Length::Fill), message)
             .padding([0, 10])
             .width(Length::Fill)
-            .height(self.side_row)
-            .style(move |_: &Theme, status| button::Style {
-                background: match status {
-                    _ if here => Some(self.tint.into()),
-                    button::Status::Active => None,
-                    _ => Some(self.hover.into()),
-                },
-                border: border::rounded(self.radius),
-                ..button::Style::default()
-            })
-            .into()
+            .height(self.side_row);
+        let row = self.live(button, self.radius, here.then_some(self.tint), link);
+        if names {
+            row
+        } else {
+            self.named(row, name, tooltip::Position::Right)
+        }
     }
 
     pub fn title<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
@@ -411,16 +413,12 @@ impl Colors {
         tint: Tint,
         message: M,
     ) -> Element<'a, M> {
-        let tint = self.of(tint);
-        button(container(self.sized(icon, tint, 16.0)).center(size))
-            .on_press(message)
-            .padding(0)
-            .style(move |_: &Theme, status| button::Style {
-                background: (status != button::Status::Active).then(|| self.hover.into()),
-                border: border::rounded(size / 2.0),
-                ..button::Style::default()
-            })
-            .into()
+        let link = Link::default();
+        let icon = self.glyph(icon, (self.of(tint), self.text), 16.0, &link);
+        let button = self
+            .plain_button(container(icon).center(size), message)
+            .padding(0);
+        self.live(button, size / 2.0, None, link)
     }
 
     fn of(self, tint: Tint) -> Color {
@@ -600,14 +598,27 @@ impl Colors {
         height: f32,
         message: M,
     ) -> Element<'a, M> {
+        self.linked_row(content, end, height, message, Link::default())
+    }
+
+    /// The same, with an icon at its end that answers to the pointer
+    fn linked_row<'a, M: Clone + 'a>(
+        self,
+        content: impl Into<Element<'a, M>>,
+        end: impl Into<Element<'a, M>>,
+        height: f32,
+        message: M,
+        link: Link,
+    ) -> Element<'a, M> {
         let content = row![container(content).width(Length::Fill), end.into()]
             .spacing(10)
             .align_y(Alignment::Center);
-        self.press(container(content).center_y(Length::Fill), message)
+        let button = self
+            .plain_button(container(content).center_y(Length::Fill), message)
             .padding(iced::padding::left(START).right(EDGE))
             .width(Length::Fill)
-            .height(height)
-            .into()
+            .height(height);
+        self.live(button, self.radius, None, link)
     }
 
     /// A setting that is on or off, with a note for what isn't clear from its name
@@ -641,10 +652,11 @@ impl Colors {
         let note = text(note).size(SMALL).font(self.font).color(self.quiet);
         let words = column![name, note].spacing(2).width(Length::Fill);
         let content = row![words, end].spacing(16).align_y(Alignment::Center);
-        self.press(content, message)
+        let button = self
+            .plain_button(content, message)
             .padding(iced::padding::vertical(8).left(START).right(EDGE))
-            .width(Length::Fill)
-            .into()
+            .width(Length::Fill);
+        self.live(button, self.radius, None, Link::default())
     }
 
     /// A row that opens a page inside this one, with how things are there
@@ -656,17 +668,24 @@ impl Colors {
     ) -> Element<'a, M> {
         let value = value.into_fragment();
         let taken = self.width(name, TEXT) + self.width(&value, MEDIUM);
+        let link = Link::default();
         let end = row![
             self.words(value, MEDIUM, self.quiet),
-            self.sized(Icon::ChevronRight, self.quiet, 14.0)
+            self.glyph(Icon::ChevronRight, (self.quiet, self.text), 14.0, &link)
         ]
         .spacing(10)
         .align_y(Alignment::Center);
         if self.is_narrow && taken > BESIDE {
             let name = text(name).size(TEXT).font(self.font).color(self.text);
-            return self.page_row(name, end, self.row + 8.0, message);
+            return self.linked_row(name, end, self.row + 8.0, message, link);
         }
-        self.page_row(self.words(name, TEXT, self.text), end, self.row, message)
+        self.linked_row(
+            self.words(name, TEXT, self.text),
+            end,
+            self.row,
+            message,
+            link,
+        )
     }
 
     /// A row that only tells something

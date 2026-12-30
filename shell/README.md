@@ -22,13 +22,17 @@ desktop off first.
 One menu in the top right corner, with a tile for each setting: Wi-Fi, Bluetooth, keyboard light,
 microphone, Do Not Disturb and dark mode. Beside them are power off, lock, the menu symbol and the
 settings, and below them the lines for volume, screen brightness and power mode. The Wi-Fi tile shows
-the name of the network you are connected to. A VPN that is on has a row under the tiles, with a button
+the name of the network you are connected to. While Wi-Fi is on without a network, its symbol is faint with a
+cross, there and in the panel. The panel shows a cable instead if you are connected with one. A VPN that is on has a row under the tiles, with a button
 that disconnects it.
 
 A tile has two halves. Click the icon to switch the setting. Click the name, or right-click the tile,
 for what belongs to it, such as the networks, which slides in under its row. The last line there opens
 the settings page for it. Under the pointer each half says what a click does: "Go offline", or
 "3 networks". A tile in one piece only switches. One that is off is a pill, and one that is on a leaf. Click the volume in numbers to choose where sound plays.
+
+Rest the pointer on a button without words to see its name. Icons in buttons and rows move a little under
+the pointer, which `src/live.rs` does for all of them.
 
 The menu symbol opens a short list: add or remove settings, and take a screenshot. While you add or
 remove, the symbol is a tick, and clicking it finishes. Airplane mode and screenshot start outside

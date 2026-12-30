@@ -6,6 +6,7 @@ use bluecosm_shell::{
     islands::{Island, Item, Open},
     kit::Icon,
     panel::{Applet, Place},
+    power::Battery,
     sound::Direction,
     window_lines::Line,
 };
@@ -111,8 +112,8 @@ impl Bar {
             && screen.open.at(self.now).is_out();
         let press = Message::Open(window, host, applet);
         let plain = |signs| {
-            let signs = self.kit.signs(signs, self.kit.accent_ink(is_open));
-            Some(self.kit.applet(signs, is_open, press.clone()))
+            let ink = self.kit.accent_ink(is_open);
+            Some(self.kit.applet(signs, ink, is_open, press.clone()))
         };
         let starts = |command: &'static [&'static str]| {
             let press = if self.arranges {
@@ -120,10 +121,8 @@ impl Bar {
             } else {
                 Message::Start(command)
             };
-            let signs = self
-                .kit
-                .signs(vec![Sign::Icon(applet.icon())], self.kit.text());
-            Some(self.kit.applet(signs, false, press))
+            let signs = vec![Sign::Icon(applet.icon())];
+            Some(self.kit.applet(signs, self.kit.text(), false, press))
         };
         let with_text = |icon: Icon, words: String| {
             let mut signs = vec![Sign::Icon(icon)];
@@ -138,17 +137,14 @@ impl Bar {
             Applet::Centre => Some(self.clock(screen)),
             Applet::QuickMenu => {
                 let mut signs = Vec::new();
-                if let Some(wifi) = &system.wifi {
-                    signs.push(Sign::Icon(wifi_icon(wifi.on)));
-                } else if system.connections.is_some() {
-                    signs.push(Sign::Icon(Icon::Ethernet));
+                if let Some(icon) = system.network_icon() {
+                    signs.push(Sign::Icon(icon));
                 }
                 if let Some(icon) = self.volume_icon() {
                     signs.push(Sign::Icon(icon));
                 }
                 if let Some(battery) = &self.batteries.own {
-                    let icon = battery_icon(battery.percent, battery.is_plugged_in());
-                    signs.push(Sign::Icon(icon));
+                    signs.push(battery_sign(battery));
                 }
                 if signs.is_empty() {
                     signs.push(Sign::Icon(Icon::Sliders));
@@ -200,7 +196,7 @@ impl Bar {
             Applet::Network => {
                 let wifi = system.wifi.as_ref();
                 let name = wifi.and_then(|wifi| wifi.connected.clone().filter(|_| wifi.on));
-                let icon = wifi.map_or(Icon::Ethernet, |wifi| wifi_icon(wifi.on));
+                let icon = system.network_icon().unwrap_or(Icon::Ethernet);
                 plain(with_text(icon, name.unwrap_or_default()))
             }
             Applet::Bluetooth => {
@@ -210,7 +206,12 @@ impl Bar {
                 }
                 let connected = bluetooth.paired().find(|device| device.connected);
                 let name = connected.map(|device| device.name.clone());
-                plain(with_text(Icon::Bluetooth, name.unwrap_or_default()))
+                let icon = match &name {
+                    _ if !bluetooth.is_on() => Icon::BluetoothOff,
+                    Some(_) => Icon::BluetoothConnected,
+                    None => Icon::Bluetooth,
+                };
+                plain(with_text(icon, name.unwrap_or_default()))
             }
             Applet::Sound => {
                 let words = format!("{} %", self.quick.sound.volume()?);
@@ -220,8 +221,9 @@ impl Bar {
             }
             Applet::Battery => {
                 let battery = self.batteries.own.as_ref()?;
-                let icon = battery_icon(battery.percent, battery.is_plugged_in());
-                plain(with_text(icon, format!("{:.0} %", battery.percent)))
+                let mut signs = with_text(battery.icon(), format!("{:.0} %", battery.percent));
+                signs[0] = battery_sign(battery);
+                plain(signs)
             }
             Applet::Power => plain(vec![Sign::Icon(Icon::Power)]),
             Applet::WindowName => {
@@ -243,8 +245,8 @@ impl Bar {
                 let press = if self.arranges { press } else { Message::Awake };
                 let words = if is_on { "Awake" } else { "" };
                 let signs = with_text(Icon::Coffee, words.to_owned());
-                let signs = self.kit.signs(signs, self.kit.accent_ink(is_on));
-                Some(self.kit.applet(signs, is_on, press))
+                let ink = self.kit.accent_ink(is_on);
+                Some(self.kit.applet(signs, ink, is_on, press))
             }
             Applet::Accessibility => {
                 let press = if self.arranges {
@@ -253,8 +255,7 @@ impl Bar {
                     Message::Settings("accessibility")
                 };
                 let signs = vec![Sign::Icon(Icon::Accessibility)];
-                let signs = self.kit.signs(signs, self.kit.text());
-                Some(self.kit.applet(signs, false, press))
+                Some(self.kit.applet(signs, self.kit.text(), false, press))
             }
             Applet::StatusArea => self.status_area(window, host, is_open),
             Applet::Clipboard => plain(vec![Sign::Icon(applet.icon())]),
@@ -266,8 +267,8 @@ impl Bar {
                     Message::ScreenKeyboard
                 };
                 let signs = vec![Sign::Icon(applet.icon())];
-                let signs = self.kit.signs(signs, self.kit.accent_ink(is_on));
-                Some(self.kit.applet(signs, is_on, press))
+                let ink = self.kit.accent_ink(is_on);
+                Some(self.kit.applet(signs, ink, is_on, press))
             }
         }
     }
@@ -389,8 +390,8 @@ impl Bar {
             let picture = self.pictures.get(&window.app).and_then(Option::as_ref);
             let sign = picture.map_or(Sign::Icon(Icon::Window), Sign::Picture);
             let press = Message::Wish(bluecosm_shell::desk::Wish::Show(window.id.clone()));
-            let signs = self.kit.signs(vec![sign], self.kit.text());
-            self.kit.applet(signs, window.is_active, press)
+            let ink = self.kit.text();
+            self.kit.applet(vec![sign], ink, window.is_active, press)
         });
         Some(row(windows).spacing(1).into())
     }
@@ -398,25 +399,15 @@ impl Bar {
     fn volume_icon(&self) -> Option<Icon> {
         let volume = self.quick.sound.volume()?;
         let is_muted = self.quick.sound.muted(Direction::Output) == Some(true);
-        Some(match volume {
-            _ if is_muted => Icon::Muted,
-            0 => Icon::Muted,
-            1..=33 => Icon::VolumeLow,
-            _ => Icon::Volume,
-        })
+        Some(Icon::of_volume(volume, is_muted))
     }
 }
 
-fn wifi_icon(is_on: bool) -> Icon {
-    if is_on { Icon::Wifi } else { Icon::WifiOff }
-}
-
-fn battery_icon(percent: f64, is_plugged_in: bool) -> Icon {
-    if is_plugged_in {
-        Icon::BatteryCharging
-    } else if percent <= bluecosm_shell::power::LOW {
-        Icon::BatteryLow
+/// It stands out once the battery is low.
+fn battery_sign(battery: &Battery) -> Sign<'static> {
+    if battery.is_low() {
+        Sign::Alert(battery.icon())
     } else {
-        Icon::Battery
+        Sign::Icon(battery.icon())
     }
 }

@@ -98,9 +98,7 @@ impl Colors {
         let icon = match (volume.is_microphone, volume.muted, volume.value) {
             (true, true, _) => Icon::MicrophoneOff,
             (true, false, _) => Icon::Microphone,
-            (false, true, _) | (false, false, 0) => Icon::Muted,
-            (false, false, 1..50) => Icon::VolumeLow,
-            (false, false, _) => Icon::Volume,
+            (false, muted, value) => Icon::of_volume(value, muted),
         };
         let ink = if volume.muted { self.quiet } else { self.text };
         self.press(
