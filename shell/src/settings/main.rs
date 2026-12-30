@@ -3,7 +3,8 @@
 //!
 //! It can start on a page: `bluecosm-settings wifi`, `bluetooth`, `network`, `appearance`,
 //! `wallpaper`, `sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`,
-//! `notifications`, `apps`, `time`, `language`, `users`, `about`, `panel`,
+//! `notifications`, `apps`, `time`, `language`, `users`, `updates`, `previous-version`, `storage`,
+//! `optional-apps`, `about`, `panel`,
 //! `dock`, `workspaces`, `windows`, `displays` or `accessibility`. With the name of a network after `wifi`, it asks for that network's password.
 
 mod about;
@@ -13,6 +14,7 @@ mod apps;
 mod bluetooth;
 mod displays;
 mod dock;
+mod extras;
 mod hub;
 mod keyboard;
 mod mouse;
@@ -22,6 +24,7 @@ mod panel;
 mod power;
 mod sound;
 mod time;
+mod updates;
 mod users;
 mod wallpaper;
 mod wifi;
@@ -101,8 +104,15 @@ pub enum Page {
     Apps,
     AllApps,
     X11,
+    /// Optional apps, and virtual machines
+    Extras,
     Time(time::Tab),
     Users,
+    Updates,
+    /// The version of the system from before
+    Previous,
+    /// Room on the disk that nothing needs
+    Space,
     About,
     Panel(panel::Tab),
     Windows(windows::Tab),
@@ -135,6 +145,10 @@ impl Page {
             Self::Apps => "Apps",
             Self::Time(_) => "Time & language",
             Self::Users => "Users",
+            Self::Updates => "Updates & storage",
+            Self::Previous => "Previous version",
+            Self::Space => "Free up space",
+            Self::Extras => "Optional apps",
             Self::About => "About",
             Self::Panel(_) => "Panel & dock",
             Self::Windows(_) => "Windows & workspaces",
@@ -156,7 +170,8 @@ impl Page {
             Self::SoundApps | Self::SoundCards => Some(Self::Sound),
             Self::Shortcuts => Some(Self::Keyboard),
             Self::ShortcutGroup(_) => Some(Self::Shortcuts),
-            Self::AllApps | Self::X11 => Some(Self::Apps),
+            Self::AllApps | Self::X11 | Self::Extras => Some(Self::Apps),
+            Self::Previous | Self::Space => Some(Self::Updates),
             Self::Wifi
             | Self::Bluetooth
             | Self::Network
@@ -170,6 +185,7 @@ impl Page {
             | Self::Apps
             | Self::Time(_)
             | Self::Users
+            | Self::Updates
             | Self::About
             | Self::Panel(_)
             | Self::Windows(_)
@@ -201,6 +217,8 @@ impl Page {
                 | Self::ScreenKeyboard
                 | Self::Magnifier
                 | Self::Users
+                | Self::Extras
+                | Self::Space
         )
     }
 
@@ -353,6 +371,12 @@ const SIDEBAR: [&[Entry]; 4] = [
             "account password login people profile picture",
         ),
         entry(
+            Icon::Updates,
+            "Updates & storage",
+            Page::Updates,
+            "upgrade rollback previous version cleanup clean up free disk space flatpak runtimes system image",
+        ),
+        entry(
             Icon::Info,
             "About",
             Page::About,
@@ -393,6 +417,8 @@ pub enum Message {
     Apps(apps::Message),
     Time(time::Message),
     Users(users::Message),
+    Updates(updates::Message),
+    Extras(extras::Message),
     About(about::Message),
     Panel(panel::Message),
     Hub(hub::Message),
@@ -486,6 +512,8 @@ struct Window {
     apps: apps::State,
     time: time::State,
     users: users::State,
+    updates: updates::State,
+    extras: extras::State,
     about: about::State,
     panel: panel::State,
     hub: hub::State,
@@ -566,6 +594,10 @@ impl Window {
             Some("time") => Page::Time(time::Tab::Date),
             Some("language") => Page::Time(time::Tab::Region),
             Some("users") => Page::Users,
+            Some("updates") => Page::Updates,
+            Some("storage") => Page::Space,
+            Some("previous-version") => Page::Previous,
+            Some("optional-apps") => Page::Extras,
             Some("about") => Page::About,
             Some("panel") => Page::Panel(panel::Tab::Panel),
             Some("hub") => Page::Panel(panel::Tab::Hub),
@@ -602,6 +634,8 @@ impl Window {
             apps: apps::State::new(),
             time: time::State::new(),
             users: users::State::new(),
+            updates: updates::State::new(),
+            extras: extras::State::new(),
             about: about::State::new(),
             panel: panel::State::new(),
             hub: hub::State::new(),
@@ -622,6 +656,8 @@ impl Window {
         let apps = window.apps.go(page, window.now);
         let time = window.time.go(page, window.now);
         let users = window.users.go(page, window.now);
+        let updates = window.updates.go(page, window.now);
+        let extras = window.extras.go(page, window.now);
         let about = window.about.go(page, window.now);
         let panel = window.panel.go(page, window.now);
         let hub = window.hub.go(page, window.now);
@@ -636,6 +672,8 @@ impl Window {
             apps.map(Message::from),
             time.map(Message::from),
             users.map(Message::from),
+            updates.map(Message::from),
+            extras.map(Message::from),
             about.map(Message::from),
             panel.map(Message::from),
             hub.map(Message::from),
@@ -670,6 +708,8 @@ impl Window {
             || self.apps.is_moving(self.now)
             || self.time.is_moving(self.now)
             || self.users.is_moving(self.now)
+            || self.updates.is_moving(self.now)
+            || self.extras.is_moving(self.now)
             || self.about.is_moving(self.now)
             || self.panel.is_moving(self.now)
             || self.hub.is_moving(self.now)
@@ -803,6 +843,8 @@ impl Window {
                     let apps = self.apps.go(page, self.now).map(Message::from);
                     let time = self.time.go(page, self.now).map(Message::from);
                     let users = self.users.go(page, self.now).map(Message::from);
+                    let updates = self.updates.go(page, self.now).map(Message::from);
+                    let extras = self.extras.go(page, self.now).map(Message::from);
                     let about = self.about.go(page, self.now).map(Message::from);
                     let panel = self.panel.go(page, self.now).map(Message::from);
                     let hub = self.hub.go(page, self.now).map(Message::from);
@@ -821,6 +863,8 @@ impl Window {
                         apps,
                         time,
                         users,
+                        updates,
+                        extras,
                         about,
                         panel,
                         hub,
@@ -859,6 +903,7 @@ impl Window {
                 self.hub.refresh();
                 self.dock.refresh();
                 self.windows.refresh();
+                self.updates.refresh(self.now);
                 let notifications = self.notifications.refresh(self.now);
                 let notifications = notifications.map(Message::from);
                 let users = self.users.refresh().map(Message::from);
@@ -914,6 +959,8 @@ impl Window {
                     || self.apps.is_opening(before)
                     || self.time.is_opening(before)
                     || self.users.is_opening(before)
+                    || self.updates.is_opening(before)
+                    || self.extras.is_opening(before)
                     || self.panel.is_opening(before)
                     || self.hub.is_opening(before)
                     || self.dock.is_opening(before)
@@ -971,6 +1018,12 @@ impl Window {
             }
             Message::Displays(message) => return self.displays.update(message, self.now),
             Message::QuickMenu => return run(QUICK_MENU, vec!["edit".to_owned()]),
+            Message::Updates(message) => {
+                return self.updates.update(message, self.now).map(Message::from);
+            }
+            Message::Extras(message) => {
+                return self.extras.update(message, self.now).map(Message::from);
+            }
             Message::About(message) => {
                 return self.about.update(message, self.now).map(Message::from);
             }
@@ -1004,6 +1057,8 @@ impl Window {
                 self.apps.reset(self.now);
                 self.time.reset(self.now);
                 self.users.reset(self.now);
+                self.updates.reset(self.now);
+                self.extras.reset(self.now);
                 self.about.reset(self.now);
                 self.panel.reset(self.now);
                 self.hub.reset(self.now);
@@ -1248,6 +1303,10 @@ impl Window {
                 Page::Apps => self.apps.view(kit, self.now),
                 Page::Time(_) => self.time.view(kit, self.now),
                 Page::Users => self.users.view(kit, self.now),
+                Page::Updates => self.updates.view(kit, self.now),
+                Page::Previous => self.updates.view_previous(kit, self.now),
+                Page::Space => self.updates.view_space(kit, self.now),
+                Page::Extras => self.extras.view(kit, self.now),
                 Page::About => self.about.view(kit),
                 Page::Panel(panel::Tab::Panel) => self.panel.view(kit, self.now),
                 Page::Panel(panel::Tab::Hub) => self.hub.view(kit, self.now),
@@ -1388,11 +1447,19 @@ impl Window {
                     let settings = settings.chain(hub::SETTINGS).chain(dock::SETTINGS);
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
+                Page::Updates => {
+                    let settings = updates::SETTINGS.iter();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                }
                 Page::About => {
                     let settings = about::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
                 }
-                Page::Apps => names.extend(apps::State::settings()),
+                Page::Apps => {
+                    names.extend(apps::State::settings());
+                    let settings = extras::SETTINGS.iter();
+                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                }
                 Page::Notifications => {
                     let settings = notifications::SETTINGS.iter();
                     names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));

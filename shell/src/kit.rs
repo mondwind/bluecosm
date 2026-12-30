@@ -257,6 +257,7 @@ icons! {
     Touchpad = "touchpad",
     Tray = "inbox",
     Unplugged = "unplug",
+    Updates = "refresh-cw",
     User = "user",
     Volume = "volume-2",
     VolumeLow = "volume-1",
