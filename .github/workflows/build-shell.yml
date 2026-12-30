@@ -32,7 +32,7 @@ jobs:
       - name: Install what it needs
         run: >-
           dnf5 install -y cargo clippy rustfmt gcc git-core pkgconf-pkg-config
-          libxkbcommon-devel wayland-devel
+          libxkbcommon-devel wayland-devel pam-devel
           sway dbus-daemon dejavu-sans-fonts findutils gawk
 
       - name: Checkout
@@ -48,7 +48,7 @@ jobs:
       - name: Check that the panel rests
         working-directory: shell
         run: |
-          cargo build --locked --bin bluecosm-panel --bin bluecosm-dock
+          cargo build --locked --bin bluecosm-panel --bin bluecosm-dock --bin bluecosm-lock
           checks/at-rest.sh
 
   # Only main publishes. The system image takes the programs from here.

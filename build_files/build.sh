@@ -20,6 +20,15 @@ dnf5 install -y --enablerepo=copr:copr.fedorainfracloud.org:ublue-os:packages uu
 
 /ctx/virtual-machines.sh
 
+### Lock screen
+# COSMIC's session starts its lock screen by name. This one starts Bluecosm's for those who turned on
+# its desktop, and COSMIC's own for everybody else and for the login screen.
+# A shell that was built before it had a lock screen leaves COSMIC's as it is.
+if [[ -x /usr/libexec/bluecosm/lock-screen ]]; then
+    mv /usr/bin/cosmic-greeter /usr/libexec/bluecosm/cosmic-greeter
+    ln -s ../libexec/bluecosm/lock-screen /usr/bin/cosmic-greeter
+fi
+
 ### Homebrew
 # Unpacks itself at the first start. uupd does the updates, so Homebrew's own timers
 # stay off. The preset would switch them on at the first start of a new installation.

@@ -118,6 +118,23 @@ COSMIC's own panel should not run at the same edge. "Show keys while Super is he
   comes first. The last line searches the web with DuckDuckGo. Nothing goes out before you choose it.
 - `bluecosm-dock give-back` brings COSMIC's dock and launcher back.
 
+## Lock screen
+
+`bluecosm-lock` runs for as long as the session and waits for the system to lock the screen: with the
+shortcut, when nobody was there for a while, or before the computer sleeps. `bluecosm-lock now` locks too.
+
+- It shows the time, how far the day is and what comes next, the song that plays, and how many notifications
+  are new. It shows no words of theirs, and nothing about them in Do Not Disturb.
+- Just type the password. It is checked by the same rules as in COSMIC's lock screen (`cosmic-greeter` in
+  PAM), so fingers and security keys that work there work here. After five wrong ones in a row it waits for
+  half a minute.
+- The compositor keeps the screen locked, not this program. If it crashes, nothing can be seen, and it is
+  back and locked at once. If it keeps crashing, COSMIC's lock screen takes over.
+- On the way out, the clock moves to its place in the panel.
+
+COSMIC's session starts it, as `system/cosmic-greeter.sh` says, but only for those who turned on Bluecosm's
+desktop. A change of that counts from the next time you log in. The login screen is still COSMIC's.
+
 ## Settings
 
 One window with every page in a quiet sidebar. So far it has these pages:
@@ -271,6 +288,7 @@ And each has its own:
 - `src/applets.rs`, `src/window_lines.rs` and `src/dotted.rs`: what applets are made of
 - `src/tray.rs`: the icons and menus of the status area
 - `src/desk.rs`: workspaces and windows, as the compositor tells
+- `src/lock_screen/` and `src/pam.rs`: the lock screen, and how it checks a password
 - `src/settings/`: the settings window, with a file for each page
 
 - `system/`: what the programs need from the system, such as their services. `Containerfile` puts it all
@@ -278,4 +296,4 @@ And each has its own:
 - `icons/`: from [Lucide](https://lucide.dev), under the licence in that folder
 
 Build it on Fedora with `cargo build --release`. It needs `cargo`, `gcc`, `pkgconf-pkg-config`,
-`libxkbcommon-devel` and `wayland-devel`.
+`libxkbcommon-devel`, `wayland-devel` and `pam-devel`.

@@ -54,6 +54,7 @@ pub mod motion;
 pub mod network;
 pub mod notices;
 pub mod page;
+pub mod pam;
 pub mod panel;
 pub mod paper;
 pub mod pen;

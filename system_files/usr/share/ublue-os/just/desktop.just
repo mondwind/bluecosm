@@ -1,4 +1,4 @@
-# Turn on Bluecosm's own desktop: panel, dock, launcher, quick menu and settings
+# Turn on Bluecosm's own desktop: panel, dock, launcher, quick menu, lock screen and settings
 install-bluecosm-desktop:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -36,7 +36,7 @@ install-bluecosm-desktop:
         exit 1
     fi
     echo "Bluecosm's desktop is on. To go back to COSMIC's: ujust uninstall-bluecosm-desktop"
-    echo "The dock's Settings icon opens Bluecosm's settings once you log in again."
+    echo "The dock's Settings icon opens Bluecosm's settings, and its lock screen comes, once you log in again."
 
 # Turn off Bluecosm's desktop and go back to COSMIC's panel, dock and settings
 uninstall-bluecosm-desktop:
@@ -56,7 +56,7 @@ uninstall-bluecosm-desktop:
         rm "${own}"
     fi
     echo "COSMIC's own panel, dock, launcher and settings are back. Your arrangement of Bluecosm's panel is kept."
-    echo "The dock's Settings icon opens COSMIC's settings once you log in again."
+    echo "The dock's Settings icon opens COSMIC's settings, and its lock screen is back, once you log in again."
     quiet="${XDG_CONFIG_HOME:-${HOME}/.config}/cosmic/com.system76.CosmicNotifications/v1/do_not_disturb"
     if [[ "$(cat "${quiet}" 2>/dev/null)" == true ]]; then
         echo "Do Not Disturb is on. You can turn it off at the bell in the panel."

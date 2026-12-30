@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Measures what bluecosm-panel and bluecosm-dock do while nobody uses the computer: how often they wake
+# Measures what bluecosm-panel, bluecosm-dock and bluecosm-lock do while nobody uses the computer: how often they wake
 # up, and how often they draw. Fails if that is more than PERFORMANCE.md allows.
 #
-#   checks/at-rest.sh [folder with both]
+#   checks/at-rest.sh [folder with them]
 #
 # It needs sway, which runs without a screen here, and dbus-daemon. It takes almost a minute and a half.
 set -euo pipefail
@@ -44,7 +44,9 @@ if [[ -z "${socket}" ]]; then
     exit 1
 fi
 
-names=(bluecosm-panel bluecosm-dock)
+names=(bluecosm-panel bluecosm-dock bluecosm-lock)
+# These show nothing until somebody needs them
+hidden=(bluecosm-lock)
 declare -A ids wakeups pictures
 for name in "${names[@]}"; do
     WAYLAND_DISPLAY="${socket}" WAYLAND_DEBUG=client ICED_BACKEND=tiny-skia \
@@ -61,7 +63,10 @@ pictures() {
 
 sleep "${start}"
 for name in "${names[@]}"; do
-    if ! kill -0 "${ids[${name}]}" 2>/dev/null || (($(pictures "${name}") == 0)); then
+    is_hidden=
+    [[ " ${hidden[*]} " != *" ${name} "* ]] || is_hidden=yes
+    if ! kill -0 "${ids[${name}]}" 2>/dev/null ||
+        [[ -z "${is_hidden}" && "$(pictures "${name}")" == 0 ]]; then
         grep -v '^\[' "${root}/${name}.log" || true
         echo "${name} didn't show up"
         exit 1
