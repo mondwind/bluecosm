@@ -1,0 +1,5 @@
+fallback_language = "en"
+
+[fluent]
+domain = "common"
+assets_dir = "i18n"

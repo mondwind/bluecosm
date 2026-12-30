@@ -6,10 +6,8 @@ FROM scratch AS ctx
 COPY build_files /
 COPY system_files /system_files
 COPY cosign.pub /cosign.pub
-# The Bluecosm app, built from app/. GitHub replaces "latest" with the one of the same commit,
-# and so does tools/vm.sh. That holds for the next two as well.
-COPY --from=ghcr.io/mondwind/bluecosm-app:latest / /app
-# Bluecosm's desktop, built from shell/
+# Bluecosm's desktop and helpers, built from the root Cargo workspace via shell/Containerfile.
+# GitHub replaces "latest" with the one of the same commit, and so does tools/vm.sh.
 COPY --from=ghcr.io/mondwind/bluecosm-shell:latest / /shell
 # COSMIC's window manager with Bluecosm's title bars, built from compositor/
 COPY --from=ghcr.io/mondwind/bluecosm-comp:latest / /comp

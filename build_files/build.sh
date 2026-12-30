@@ -2,7 +2,6 @@
 set -ouex pipefail
 
 cp -av /ctx/system_files/. /
-cp -av /ctx/app/. /
 cp -av /ctx/shell/. /
 cp -av /ctx/brew/. /
 

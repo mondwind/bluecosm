@@ -1,0 +1,30 @@
+[package]
+name = "bluecosm-panel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Bluecosm top/bottom panel and hub"
+
+[[bin]]
+name = "bluecosm-panel"
+path = "src/main.rs"
+
+[dependencies]
+bluecosm-core.workspace = true
+bluecosm-shell.workspace = true
+bluecosm-ui.workspace = true
+cosmic-protocols.workspace = true
+futures.workspace = true
+iced.workspace = true
+iced_exwlshell.workspace = true
+iced_wayland_subscriber.workspace = true
+jiff.workspace = true
+resvg.workspace = true
+ron.workspace = true
+serde.workspace = true
+tokio.workspace = true
+wayland-backend.workspace = true
+wayland-client.workspace = true
+wayland-protocols.workspace = true
+zbus.workspace = true

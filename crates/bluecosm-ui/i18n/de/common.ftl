@@ -1,0 +1,10 @@
+common-units-metric = Kilometer, °C
+common-units-imperial = Meilen, °F
+common-units-uk = Meilen, °C
+common-paper-a4 = A4
+common-paper-letter = Letter
+common-today = Heute
+common-settings = Einstellungen
+common-cancel = Abbrechen
+common-close = Schließen
+common-restart = Neu starten

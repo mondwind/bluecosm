@@ -1,0 +1,15 @@
+[package]
+name = "bluecosm-saver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Background session daemon for Bluecosm (no GUI dependencies)"
+
+[[bin]]
+name = "bluecosm-saver"
+path = "src/main.rs"
+
+[dependencies]
+bluecosm-core.workspace = true
+tokio.workspace = true

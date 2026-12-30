@@ -210,7 +210,7 @@ One window with every page in a quiet sidebar. So far it has these pages:
   `/usr/libexec`, and `system/org.bluecosm.auto-login.policy` in `/usr/share/polkit-1/actions`.
 - Updates & storage: updates, the previous version, and unused files that can go. Optional apps are on a page of
   their own, which opens from Apps, with the switch for virtual machines. What needs an administrator goes
-  through `/usr/libexec/bluecosm/bluecosm-helper`, which comes with the app in [app/](../app/README.md).
+  through `/usr/libexec/bluecosm/bluecosm-helper`, built from `crates/bluecosm-helpers`.
 - About: the name of the computer, its hardware and what runs on it. The names of graphics cards come from
   `hwdata` and `libdrm`. Changing the name needs systemd's `hostnamed`.
 - Accessibility: pointer size, shake to find, mono audio, magnifier options and the on-screen keyboard

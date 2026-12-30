@@ -1,0 +1,84 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/bluecosm-helpers",
+    "crates/bluecosm-core",
+    "crates/bluecosm-ui",
+    "crates/bluecosm-shell",
+    "crates/bluecosm-saver",
+    "crates/bluecosm-panel",
+    "crates/bluecosm-dock",
+    "crates/bluecosm-lock",
+    "crates/bluecosm-quick-settings",
+    "crates/bluecosm-display-numbers",
+    "crates/bluecosm-settings",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/mondwind/bluecosm"
+
+[workspace.dependencies]
+bluecosm-helpers = { path = "crates/bluecosm-helpers" }
+bluecosm-core = { path = "crates/bluecosm-core" }
+bluecosm-ui = { path = "crates/bluecosm-ui" }
+bluecosm-shell = { path = "crates/bluecosm-shell" }
+
+libc = "0.2"
+zeroize = { version = "1", features = ["std"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+futures = "0.3"
+iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "svg", "image-without-codecs", "wayland", "advanced"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+iced_exwlshell = { version = "0.21", default-features = false, features = ["macros"] }
+iced_wayland_subscriber = "0.21"
+jxl-image-rs-integration = "0.8"
+qrcode = { version = "0.14", default-features = false }
+raw-window-handle = "0.6"
+resvg = "0.45"
+ron = "0.12"
+rustix = { version = "1", features = ["event", "fs", "process", "time"] }
+libflatpak = { version = "0.7", features = ["v1_1_2"] }
+notify = { version = "8", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sunrise = "2.1"
+tokio = { version = "1", features = ["io-util", "net", "process", "sync", "time", "macros", "rt"] }
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+xkb-data = "0.2.2"
+xkbcommon = "0.9"
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
+freedesktop-icons = "0.4"
+freedesktop-desktop-entry = { version = "0.8", default-features = false }
+icu_datetime = "2"
+icu_decimal = "2"
+icu_calendar = "2"
+icu_locale_core = "2"
+jiff = "1"
+toml_edit = "0.25"
+tzf-rs = { version = "2", default-features = false, features = ["bundled"] }
+
+# Localization (compiled into UI binaries via rust-embed)
+i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
+i18n-embed-fl = "0.10"
+rust-embed = "8"
+fluent-syntax = "0.12"
+
+# COSMIC's sound service. It holds no interface code.
+cosmic-settings-audio-client = { git = "https://github.com/pop-os/cosmic-settings-daemon", tag = "epoch-1.12.0", features = ["codec"] }
+# COSMIC's keyboard shortcuts: what they can do, and how it stores them.
+cosmic-settings-config = { git = "https://github.com/pop-os/cosmic-settings-daemon", tag = "epoch-1.12.0" }
+cosmic-protocols = { git = "https://github.com/pop-os/cosmic-protocols", default-features = false, features = ["client"] }
+# COSMIC's themes: how it stores them, and how it works out all colours from a few.
+cosmic-theme-bundle-config = { git = "https://github.com/pop-os/cosmic-settings", tag = "epoch-1.12.0" }
+cosmic-theme = { git = "https://github.com/pop-os/libcosmic", default-features = false }
+cosmic-config = { git = "https://github.com/pop-os/libcosmic", default-features = false }
+cosmic-bg-config = { git = "https://github.com/pop-os/cosmic-bg" }
+
+[profile.release]
+lto = "thin"
+strip = true

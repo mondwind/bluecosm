@@ -1,0 +1,36 @@
+[package]
+name = "bluecosm-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Shared GUI-free system backends for Bluecosm"
+
+[dependencies]
+bluecosm-helpers.workspace = true
+chrono.workspace = true
+cosmic-bg-config.workspace = true
+cosmic-config.workspace = true
+cosmic-settings-config.workspace = true
+cosmic-theme.workspace = true
+cosmic-theme-bundle-config.workspace = true
+futures.workspace = true
+icu_calendar.workspace = true
+icu_datetime.workspace = true
+icu_decimal.workspace = true
+icu_locale_core.workspace = true
+jiff.workspace = true
+libc.workspace = true
+libflatpak.workspace = true
+notify.workspace = true
+ron.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sunrise.workspace = true
+tokio.workspace = true
+tzf-rs.workspace = true
+xkb-data.workspace = true
+xkbcommon.workspace = true
+zbus.workspace = true
+zeroize.workspace = true

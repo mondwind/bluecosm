@@ -1,0 +1,42 @@
+[package]
+name = "bluecosm-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Bluecosm Settings window"
+
+[[bin]]
+name = "bluecosm-settings"
+path = "src/main.rs"
+
+[dependencies]
+bluecosm-core.workspace = true
+bluecosm-helpers.workspace = true
+bluecosm-ui.workspace = true
+cosmic-config.workspace = true
+cosmic-protocols.workspace = true
+cosmic-settings-audio-client.workspace = true
+cosmic-settings-config.workspace = true
+cosmic-theme.workspace = true
+cosmic-theme-bundle-config.workspace = true
+futures.workspace = true
+i18n-embed.workspace = true
+i18n-embed-fl.workspace = true
+iced.workspace = true
+image.workspace = true
+jiff.workspace = true
+libc.workspace = true
+qrcode.workspace = true
+raw-window-handle.workspace = true
+resvg.workspace = true
+ron.workspace = true
+rust-embed.workspace = true
+serde.workspace = true
+tokio.workspace = true
+wayland-backend.workspace = true
+wayland-client.workspace = true
+wayland-protocols.workspace = true
+xkbcommon.workspace = true
+zbus.workspace = true
+zeroize.workspace = true
