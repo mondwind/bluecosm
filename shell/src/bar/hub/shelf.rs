@@ -335,7 +335,7 @@ impl Bar {
                 self.pointing.hold();
                 self.draws = true;
             }
-            drops::Event::Over(x) => {
+            drops::Event::Over(at) => {
                 // Nobody tells which display they are over. They come from the window in use, so it is
                 // most likely the one with that window.
                 let window = self.hub.at.or_else(|| self.window_in_use());
@@ -349,7 +349,7 @@ impl Bar {
                 } else {
                     REACH
                 };
-                let from_middle = (x - screen.size.width / 2.0).abs();
+                let from_middle = (at.x - screen.size.width / 2.0).abs();
                 let holds = from_middle < half * self.panel.size.scale();
                 if holds && !is_open && !self.arranges {
                     self.open_hub(screen.window, Some(Tab::Shelf));
@@ -366,6 +366,8 @@ impl Bar {
                 }
                 self.draws = holds != was_held;
             }
+            // Only those who ask for it hear it
+            drops::Event::Files(_) => {}
             drops::Event::Away => {
                 self.hub.shelf.hold(false, self.now);
                 self.draws = was_held;

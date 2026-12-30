@@ -7,6 +7,10 @@ description = "Bluecosm's own desktop interface, starting with its settings"
 repository = "https://github.com/mondwind/bluecosm"
 
 [[bin]]
+name = "bluecosm-lock"
+path = "src/lock_screen/main.rs"
+
+[[bin]]
 name = "bluecosm-quick-settings"
 path = "src/quick_settings/main.rs"
 
@@ -30,7 +34,13 @@ path = "src/saver/main.rs"
 name = "bluecosm-auto-login"
 path = "src/auto_login/main.rs"
 
+[[bin]]
+name = "bluecosm-dock"
+path = "src/dock_bar/main.rs"
+
 [dependencies]
+libc = "0.2"
+zeroize = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 futures = "0.3"
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "svg", "image-without-codecs", "wayland", "advanced"] }
@@ -42,7 +52,7 @@ qrcode = { version = "0.14", default-features = false }
 raw-window-handle = "0.6"
 resvg = "0.45"
 ron = "0.12"
-rustix = { version = "1", features = ["fs", "time"] }
+rustix = { version = "1", features = ["event", "fs", "process", "time"] }
 # Which Flatpaks nothing uses any more, which only its library tells
 libflatpak = { version = "0.7", features = ["v1_1_2"] }
 notify = { version = "8", default-features = false }

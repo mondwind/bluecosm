@@ -161,6 +161,18 @@ impl Wallpapers {
     }
 }
 
+/// What a display shows now, and how it fits there
+pub fn now_on(display: &str, dark: bool) -> Option<(Source, ScalingMode)> {
+    let mode = if dark { Mode::Dark } else { Mode::Light };
+    let all = Wallpapers::read()
+        .inspect_err(|why| eprintln!("Wallpapers can't be read: {why}"))
+        .ok()?;
+    let entry = entry(all.of(mode), display);
+    let showing = Showing::read().on(display).cloned();
+    let source = showing.unwrap_or_else(|| entry.source.clone());
+    Some((source, entry.scaling_mode.clone()))
+}
+
 /// The settings of a display, or of all
 pub fn entry<'a>(config: &'a Config, display: &str) -> &'a Entry {
     let own = config.entry(display).filter(|_| !config.same_on_all);
@@ -360,15 +372,23 @@ fn state_file() -> PathBuf {
 
 /// When any of this last changed, to know whether to read it again
 pub fn changed() -> [Option<SystemTime>; 5] {
+    places().map(|folder| fs::metadata(folder).ok()?.modified().ok())
+}
+
+/// Where all of it is
+pub(crate) fn folders() -> Vec<PathBuf> {
+    places().into()
+}
+
+fn places() -> [PathBuf; 5] {
     let settings = |name: &str| user_folder().join("cosmic").join(name).join("v1");
-    let folders = [
+    [
         settings(Mode::Dark.wallpapers()),
         settings(Mode::Light.wallpapers()),
         settings(OWN),
         settings(cosmic_bg_config::MODE_NAME),
         state_file(),
-    ];
-    folders.map(|folder| fs::metadata(folder).ok()?.modified().ok())
+    ]
 }
 
 trait Named {

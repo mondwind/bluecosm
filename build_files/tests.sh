@@ -104,6 +104,14 @@ for step in hide show; do
     fi
 done
 rm -r "${home}"
+# The login screen and the lock screen of everybody else stay COSMIC's
+if [[ -x /usr/bin/bluecosm-lock ]]; then
+    [[ "$(realpath /usr/bin/cosmic-greeter)" == /usr/libexec/bluecosm/lock-screen ]]
+    [[ "$(stat -c '%a %U' /usr/libexec/bluecosm/lock-screen)" == "755 root" ]]
+    [[ -x /usr/libexec/bluecosm/cosmic-greeter && ! -L /usr/libexec/bluecosm/cosmic-greeter ]]
+    # What it asks who may unlock
+    test -s /usr/lib/pam.d/cosmic-greeter || test -s /etc/pam.d/cosmic-greeter
+fi
 
 ### Homebrew
 systemctl is-enabled brew-setup.service

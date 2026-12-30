@@ -30,6 +30,10 @@ pub struct App {
     pub is_hidden: bool,
     /// Its name there, if it is a Flatpak
     pub flatpak: Option<String>,
+    /// Other words that find it
+    pub also: Vec<String>,
+    /// What its windows call themselves, if that isn't the name of its file
+    pub class: Option<String>,
 }
 
 impl App {
@@ -54,6 +58,13 @@ impl App {
             is_terminal: categories.contains(&"TerminalEmulator"),
             is_hidden: entry.no_display(),
             flatpak: entry.flatpak().map(str::to_owned),
+            also: {
+                let generic = entry.generic_name(languages).into_iter();
+                let words = entry.keywords(languages).unwrap_or_default().into_iter();
+                let all = generic.chain(words).map(|words| words.trim().to_owned());
+                all.filter(|words| !words.is_empty()).collect()
+            },
+            class: entry.startup_wm_class().map(str::to_owned),
         }
     }
 
@@ -65,6 +76,46 @@ impl App {
         let mut homes = home.iter().chain(&real);
         self.flatpak.is_none() && homes.any(|home| self.file.starts_with(home))
     }
+}
+
+/// The app that a window belongs to, by what the window says
+pub fn of_window<'a>(apps: &'a [App], says: &str) -> Option<&'a App> {
+    if says.is_empty() {
+        return None;
+    }
+    let is = |name: &str| name.eq_ignore_ascii_case(says);
+    let ways: [&dyn Fn(&App) -> bool; 4] = [
+        &|app| is(&app.id),
+        &|app| app.class.as_deref().is_some_and(is),
+        // "Nautilus" for org.gnome.Nautilus
+        &|app| app.id.rsplit('.').next().is_some_and(is),
+        &|app| is(&app.name),
+    ];
+    // One that is in menus is more likely to be meant
+    let find = |way: &&dyn Fn(&App) -> bool| {
+        let mut fits: Vec<_> = apps.iter().filter(|app| way(app)).collect();
+        fits.sort_by_key(|app| app.is_hidden);
+        fits.first().copied()
+    };
+    ways.iter().find_map(find)
+}
+
+/// Starts an app, maybe with files. It outlives the program that started it.
+pub fn launch(app: &App, files: &[PathBuf]) -> io::Result<()> {
+    let start = |command: &mut Command| {
+        let command = command.arg("launch").arg(&app.file).args(files);
+        let done = command.stdin(std::process::Stdio::null()).status()?;
+        if done.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!("{} didn't start", app.id)))
+        }
+    };
+    // In a scope of its own, which systemd keeps when this program starts again
+    let mut scope = Command::new("systemd-run");
+    scope.args(["--user", "--scope", "--quiet", "--collect"]);
+    scope.args(["--slice=app.slice", "--", "gio"]);
+    start(&mut scope).or_else(|_| start(&mut Command::new("gio")))
 }
 
 fn sort(apps: &mut [App]) {

@@ -14,6 +14,7 @@ use std::{
 };
 
 use futures::{Stream, channel::mpsc};
+use iced::Point;
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy as _, QueueHandle, delegate_noop, event_created_child,
     globals::{GlobalListContents, registry_queue_init},
@@ -44,8 +45,10 @@ const AT_ONCE: Duration = Duration::from_millis(40);
 pub enum Event {
     /// Things can be dragged out from now on
     Ready(Box<Hand>),
-    /// Files are held over the panel, this far from its left edge
-    Over(f32),
+    /// Which files are over the window, a moment after the first place, if it was asked for
+    Files(Vec<PathBuf>),
+    /// Files are held over the window, here
+    Over(Point),
     Away,
     Dropped(Vec<PathBuf>),
     /// What is dragged out of the panel is over it, or over something else
@@ -56,10 +59,19 @@ pub enum Event {
 
 /// Follows what is dragged over the windows of this connection.
 pub fn follow(connection: Connection) -> impl Stream<Item = Event> {
+    start(connection, false)
+}
+
+/// The same, and says which files are held as soon as they are.
+pub fn follow_closely(connection: Connection) -> impl Stream<Item = Event> {
+    start(connection, true)
+}
+
+fn start(connection: Connection, asks_early: bool) -> impl Stream<Item = Event> {
     let (sender, receiver) = mpsc::unbounded();
     thread::spawn(move || {
-        if let Err(why) = listen(connection, sender) {
-            eprintln!("Files can't be dropped on the panel: {why}");
+        if let Err(why) = listen(connection, sender, asks_early) {
+            eprintln!("Files can't be dropped here: {why}");
         }
     });
     receiver
@@ -68,6 +80,7 @@ pub fn follow(connection: Connection) -> impl Stream<Item = Event> {
 fn listen(
     connection: Connection,
     sender: mpsc::UnboundedSender<Event>,
+    asks_early: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (globals, mut events): (_, EventQueue<Listener>) = registry_queue_init(&connection)?;
     let queue = events.handle();
@@ -89,6 +102,7 @@ fn listen(
         connection,
         sender,
         offer: None,
+        asks_early,
         has_files: false,
         held,
         left: None,
@@ -113,6 +127,7 @@ struct Listener {
     sender: mpsc::UnboundedSender<Event>,
     /// What is held over the panel now
     offer: Option<WlDataOffer>,
+    asks_early: bool,
     has_files: bool,
     held: Held,
     /// When what is dragged out of the panel was over it last
@@ -158,14 +173,20 @@ impl Listener {
     }
 
     fn drop_files(&mut self) {
-        let Some(offer) = self.offer.take() else {
-            return;
-        };
+        if let Some(offer) = self.offer.take() {
+            self.read(offer, true);
+        }
+    }
+
+    /// Asks for the names of the files, now that they were dropped or already before.
+    fn read(&self, offer: WlDataOffer, is_dropped: bool) {
         let (reader, writer) = match std::io::pipe() {
             Ok(pipe) => pipe,
             Err(why) => {
                 eprintln!("What was dropped can't be read: {why}");
-                offer.destroy();
+                if is_dropped {
+                    offer.destroy();
+                }
                 return;
             }
         };
@@ -177,15 +198,22 @@ impl Listener {
         thread::spawn(move || {
             let mut words = String::new();
             let read = reader.take(LARGEST).read_to_string(&mut words);
-            offer.finish();
-            offer.destroy();
-            let _ = connection.flush();
+            if is_dropped {
+                offer.finish();
+                offer.destroy();
+                let _ = connection.flush();
+            }
             match read {
                 Ok(_) => {
                     let paths = words
                         .lines()
-                        .filter_map(|line| files::path_of(line.trim_end()));
-                    let _ = sender.unbounded_send(Event::Dropped(paths.collect()));
+                        .filter_map(|line| files::path_of(line.trim_end()))
+                        .collect();
+                    let _ = sender.unbounded_send(if is_dropped {
+                        Event::Dropped(paths)
+                    } else {
+                        Event::Files(paths)
+                    });
                 }
                 Err(why) => eprintln!("What was dropped can't be read: {why}"),
             }
@@ -206,18 +234,22 @@ impl Dispatch<WlDataDevice, ()> for Listener {
             wl_data_device::Event::Enter {
                 serial,
                 x,
+                y,
                 id: Some(offer),
                 ..
             } => {
                 if listener.enter(offer, serial) {
-                    listener.tell(Event::Over(x as f32));
+                    listener.tell(Event::Over(Point::new(x as f32, y as f32)));
+                    if let Some(offer) = listener.offer.clone().filter(|_| listener.asks_early) {
+                        listener.read(offer, false);
+                    }
                 } else if listener.held.is_carried.load(Ordering::SeqCst) {
                     listener.tell(Event::Carries(true));
                 }
                 let _ = listener.connection.flush();
             }
-            wl_data_device::Event::Motion { x, .. } if listener.has_files => {
-                listener.tell(Event::Over(x as f32));
+            wl_data_device::Event::Motion { x, y, .. } if listener.has_files => {
+                listener.tell(Event::Over(Point::new(x as f32, y as f32)));
             }
             wl_data_device::Event::Leave => {
                 if let Some(offer) = listener.offer.take() {

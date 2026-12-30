@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=COSMIC with its own title bars
+Comment=The same desktop with COSMIC's own window manager
+Exec=/usr/bin/env BLUECOSM_COMPOSITOR=original /usr/bin/start-cosmic
+Type=Application
+DesktopNames=COSMIC

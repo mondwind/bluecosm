@@ -1,8 +1,8 @@
 # How light the shell is
 
 The shell runs all day, on battery too. Whoever uses the computer should never notice that it does. These
-rules are for everything that stays on screen or in the background: the panel, its menus and
-`bluecosm-saver`. They follow the example of [Isle](https://github.com/mondwind/isle).
+rules are for everything that stays on screen or in the background: the panel, its menus, the
+dock, the lock screen and `bluecosm-saver`. They follow the example of [Isle](https://github.com/mondwind/isle).
 
 ## Rules
 
@@ -29,13 +29,19 @@ rules are for everything that stays on screen or in the background: the panel, i
 - The weather and calendars are asked for only while somebody looks at them, and at most every half hour.
 - Previews of the files on the shelf are made once, when the shelf is first looked at. Dropped files are heard
   about through the panel's own connection to the compositor, which says nothing while nobody drags anything.
+- The dock takes pictures of an app's windows when the pointer rests on it, once each time. The launcher looks
+  for apps and files when it opens, not before.
+- The lock screen reads the wallpaper again each time it locks, and keeps nothing of it in memory while the
+  screen is open. The wallpaper in the display's size is a file in the cache.
+- The unlock animation moves pictures that are finished: the wallpaper, and the clock in a few sizes. The
+  graphics card has them before anything moves.
 - How busy the computer is can only be measured, every three seconds, and only with that applet in the panel.
 - The settings still look every two seconds whether something changed, while their window is open.
 
 ## How this is checked
 
 - `clippy.toml` forbids `iced::time::every`. An exception needs an `#[expect]` that says why.
-- `checks/at-rest.sh` runs the panel without a screen and counts how often it wakes up and draws in a minute.
+- `checks/at-rest.sh` runs the panel, the dock and the lock screen without a screen and counts how often each wakes up and draws in a minute.
   Every pull request that changes the shell runs it. It fails above 120 times (one new minute takes 35 to 70, since threads wake each other) and 6 pictures.
 
 That check has no networks, batteries or sound to follow, and no windows. So also try a change on a real
