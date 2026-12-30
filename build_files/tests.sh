@@ -48,7 +48,8 @@ jq -e '.transports.docker[""][0].type == "insecureAcceptAnything"' "${policy}"
 command -v pkexec
 [[ ! -e /usr/bin/bluecosm ]]
 helper=/usr/libexec/bluecosm/bluecosm-helper
-for file in "${helper}" /usr/libexec/bluecosm-auto-login; do
+pam_worker=/usr/libexec/bluecosm/bluecosm-pam-worker
+for file in "${helper}" "${pam_worker}" /usr/libexec/bluecosm-auto-login; do
     [[ "$(stat -c '%a %U' "${file}")" == "755 root" ]]
     libraries=$(ldd "${file}")
     [[ "${libraries}" != *"not found"* ]] || { echo "${libraries}"; exit 1; }
@@ -114,8 +115,12 @@ if ujust --summary | grep -wE 'install-bluecosm-desktop|uninstall-bluecosm-deskt
     echo "Legacy bluecosm desktop ujust recipes are still present"
     exit 1
 fi
-# What Bluecosm's lock screen asks who may unlock
+# What Bluecosm's lock screen asks who may unlock (via bluecosm-pam-worker, never linked directly)
 test -s /usr/lib/pam.d/cosmic-greeter || test -s /etc/pam.d/cosmic-greeter
+if ldd /usr/bin/bluecosm-lock | grep -qi libpam; then
+    echo "bluecosm-lock unexpectedly links libpam directly"
+    exit 1
+fi
 # Upstream COSMIC binaries must not be shadowed or wrapped
 rpm -V --nomtime cosmic-comp cosmic-greeter cosmic-notifications
 

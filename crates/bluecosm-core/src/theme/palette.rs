@@ -418,11 +418,18 @@ pub fn changed() -> Vec<Option<SystemTime>> {
 }
 
 /// Stops COSMIC from writing a stylesheet for GNOME's apps, since Bluecosm's goes to the same place.
-pub fn stop_cosmic_css() -> io::Result<()> {
+/// Returns `Ok(true)` if it turned COSMIC's export off, or `Ok(false)` if it was already off.
+pub fn stop_cosmic_css() -> io::Result<bool> {
     if GNOME_APPS.read() {
         GNOME_APPS.write(false)?;
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
+}
+
+/// Restores COSMIC's stylesheet export for GNOME's apps.
+pub fn restore_cosmic_css() -> io::Result<()> {
+    GNOME_APPS.write(true)
 }
 
 /// Changes the icons and the font of both themes from the first name to the second. Others stay.

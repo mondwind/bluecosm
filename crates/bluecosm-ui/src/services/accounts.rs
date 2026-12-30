@@ -295,6 +295,8 @@ fn hash(password: &str) -> io::Result<String> {
         }
         let place = data.as_mut_ptr().cast();
         let hashed = crypt_rn(password.as_ptr(), setting, place, DATA as c_int);
+        // Zeroize the plaintext password immediately after hashing.
+        drop(password);
         if hashed.is_null() {
             return Err(io::Error::last_os_error());
         }

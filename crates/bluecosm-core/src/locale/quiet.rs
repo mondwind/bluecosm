@@ -216,6 +216,20 @@ pub fn look() -> io::Result<Quiet> {
     settle(|_, _| {})
 }
 
+/// Runs [`settle`] on Tokio's blocking pool so `flock` never blocks the `current_thread` reactor.
+async fn settle_async(
+    change: impl FnOnce(&mut Kept, &mut bool) + Send + 'static,
+) -> io::Result<Quiet> {
+    tokio::task::spawn_blocking(move || settle(change))
+        .await
+        .map_err(io::Error::other)?
+}
+
+/// Runs [`look`] on Tokio's blocking pool.
+async fn look_async() -> io::Result<Quiet> {
+    settle_async(|_, _| {}).await
+}
+
 /// Turns it on for this long, or off.
 pub fn turn(length: Option<Length>) -> io::Result<Quiet> {
     let until = match length {
@@ -248,13 +262,13 @@ pub async fn keep() -> io::Result<()> {
         watching.map_err(io::Error::other)?;
     }
     // What was shared before this session isn't any more
-    let mut quiet = settle(|kept, _| kept.is_shared = false)?;
+    let mut quiet = settle_async(|kept, _| kept.is_shared = false).await?;
     let mut screens = None;
     let mut arrivals = None;
     loop {
         if !WHILE_SHARED.read() {
             screens = None;
-            quiet = settle(|kept, _| kept.is_shared = false)?;
+            quiet = settle_async(|kept, _| kept.is_shared = false).await?;
         } else if screens.is_none() {
             screens = report("The screen can't be watched", Screens::watch());
         }
@@ -269,15 +283,15 @@ pub async fn keep() -> io::Result<()> {
         quiet = tokio::select! {
             _ = changes.recv() => {
                 while changes.try_recv().is_ok() {}
-                look()?
+                look_async().await?
             }
-            shared = follow(&mut screens) => settle(|kept, _| kept.is_shared = shared)?,
-            () = arrival(&mut arrivals) => settle(|kept, is_on| {
+            shared = follow(&mut screens) => settle_async(move |kept, _| kept.is_shared = shared).await?,
+            () = arrival(&mut arrivals) => settle_async(|kept, is_on| {
                 if *is_on {
                     kept.held += 1;
                 }
-            })?,
-            () = sleep(minute), if is_timed => look()?,
+            }).await?,
+            () = sleep(minute), if is_timed => look_async().await?,
         };
     }
 }

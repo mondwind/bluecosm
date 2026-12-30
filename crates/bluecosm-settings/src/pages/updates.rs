@@ -33,7 +33,9 @@ pub enum Message {
     Check,
     Update,
     Rollback,
+    RollbackAndPause,
     Refreshed(Read),
+    RolledBack(Read, bool),
     Automatic(bool),
     AutomaticIs(bool, Option<Error>),
     Restart,
@@ -222,6 +224,7 @@ impl State {
             Message::Check
                 | Message::Update
                 | Message::Rollback
+                | Message::RollbackAndPause
                 | Message::Automatic(_)
                 | Message::CleanUp
                 | Message::Restart
@@ -233,7 +236,7 @@ impl State {
             Message::Loaded(is_updating, status) => {
                 self.settle(*status);
                 if is_updating {
-                    return self.work(Busy::Updating, updates::update(), now);
+                    return self.work(Busy::Updating, updates::follow_update(), now);
                 }
                 let can_look = self
                     .status
@@ -249,7 +252,21 @@ impl State {
             }
             Message::Update => return self.work(Busy::Updating, updates::update(), now),
             Message::Rollback => return self.work(Busy::GoingBack, updates::rollback(), now),
+            Message::RollbackAndPause => {
+                self.begin(Busy::GoingBack, now);
+                return Task::perform(updates::rollback_and_pause(), |result| match result {
+                    Ok((status, automatic)) => Message::RolledBack(Box::new(Ok(status)), automatic),
+                    Err(err) => Message::RolledBack(Box::new(Err(err)), true),
+                });
+            }
             Message::Refreshed(status) => self.settle(*status),
+            Message::RolledBack(status, automatic) => {
+                let ok = status.is_ok();
+                self.settle(*status);
+                if ok {
+                    self.automatic = automatic;
+                }
+            }
             Message::Automatic(on) => {
                 self.begin(Busy::Switching, now);
                 return Task::perform(updates::set_automatic_updates(on), |(on, error)| {
@@ -322,38 +339,64 @@ impl State {
             .status
             .as_ref()
             .is_some_and(|status| status.staged.is_some());
-        let (title, words, yes, look, message) = match question {
+        let (title, words, buttons) = match question {
             Question::Restart => (
-                "Restart now?",
-                "Save your work first. All open apps will close.",
-                "Restart",
-                Pill::Main,
-                Message::Restart,
+                "Restart now?".to_owned(),
+                "Save your work first. All open apps will close.".to_owned(),
+                vec![
+                    kit.pill("Cancel", Pill::Plain, Some(Message::Cancel.into())),
+                    kit.pill("Restart", Pill::Main, Some(Message::Restart.into())),
+                ],
             ),
+            Question::Rollback if self.automatic => {
+                let note = if drops {
+                    crate::fl!("settings-rollback-pause-drops-note")
+                } else {
+                    crate::fl!("settings-rollback-pause-note")
+                };
+                (
+                    "Go back to the previous version?".to_owned(),
+                    note,
+                    vec![
+                        kit.pill("Cancel", Pill::Plain, Some(Message::Cancel.into())),
+                        kit.pill(
+                            crate::fl!("settings-rollback-keep-updates"),
+                            Pill::Plain,
+                            Some(Message::Rollback.into()),
+                        ),
+                        kit.pill(
+                            crate::fl!("settings-rollback-and-pause"),
+                            Pill::Main,
+                            Some(Message::RollbackAndPause.into()),
+                        ),
+                    ],
+                )
+            }
             Question::Rollback => (
-                "Go back to the previous version?",
+                "Go back to the previous version?".to_owned(),
                 if drops {
                     "It starts at the next restart, and the update that is ready is dropped. Your files and apps \
                      stay as they are."
+                        .to_owned()
                 } else {
                     "It starts at the next restart. Your files and apps stay as they are."
+                        .to_owned()
                 },
-                "Go back",
-                Pill::Main,
-                Message::Rollback,
+                vec![
+                    kit.pill("Cancel", Pill::Plain, Some(Message::Cancel.into())),
+                    kit.pill("Go back", Pill::Main, Some(Message::Rollback.into())),
+                ],
             ),
             Question::CleanUp => (
-                "Remove what isn’t used?",
-                "Everything on this page goes. Flatpak downloads a part again if an app needs it later.",
-                "Remove",
-                Pill::Danger,
-                Message::CleanUp,
+                "Remove what isn’t used?".to_owned(),
+                "Everything on this page goes. Flatpak downloads a part again if an app needs it later.".to_owned(),
+                vec![
+                    kit.pill("Cancel", Pill::Plain, Some(Message::Cancel.into())),
+                    kit.pill("Remove", Pill::Danger, Some(Message::CleanUp.into())),
+                ],
             ),
         };
-        let answers = kit.answers(vec![
-            kit.pill("Cancel", Pill::Plain, Some(Message::Cancel.into())),
-            kit.pill(yes, look, Some(message.into())),
-        ]);
+        let answers = kit.answers(buttons);
         let asked = iced::widget::column![kit.question(title), kit.explain(words), answers];
         Some(kit.slide(kit.under(asked.spacing(6)), open, opens))
     }
@@ -427,6 +470,9 @@ impl State {
         });
         let mut top = vec![standing];
         top.extend(self.question(kit, Question::Restart, now));
+        if status.rollback_queued && self.automatic {
+            top.push(kit.under(kit.complaint(crate::fl!("settings-rollback-automatic-warning"))));
+        }
         top.extend(self.problem(kit));
 
         let previous = status.previous.as_ref();
@@ -507,6 +553,9 @@ impl State {
         })];
         top.extend(self.question(kit, Question::Restart, now));
         top.extend(self.question(kit, Question::Rollback, now));
+        if status.rollback_queued && self.automatic {
+            top.push(kit.under(kit.complaint(crate::fl!("settings-rollback-automatic-warning"))));
+        }
         top.extend(self.problem(kit));
         let mut groups = vec![Group {
             title: None,

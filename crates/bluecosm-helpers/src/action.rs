@@ -10,6 +10,7 @@ pub enum HelperAction {
     Status,
     Check,
     Rollback,
+    RollbackAndPause,
     UpdatesOn,
     UpdatesOff,
     VirtualMachinesOn,
@@ -18,10 +19,11 @@ pub enum HelperAction {
 }
 
 impl HelperAction {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Status,
         Self::Check,
         Self::Rollback,
+        Self::RollbackAndPause,
         Self::UpdatesOn,
         Self::UpdatesOff,
         Self::VirtualMachinesOn,
@@ -34,6 +36,7 @@ impl HelperAction {
             Self::Status => "status",
             Self::Check => "check",
             Self::Rollback => "rollback",
+            Self::RollbackAndPause => "rollback-and-pause",
             Self::UpdatesOn => "updates-on",
             Self::UpdatesOff => "updates-off",
             Self::VirtualMachinesOn => "virtual-machines-on",
@@ -47,6 +50,7 @@ impl HelperAction {
             "status" => Some(Self::Status),
             "check" => Some(Self::Check),
             "rollback" => Some(Self::Rollback),
+            "rollback-and-pause" => Some(Self::RollbackAndPause),
             "updates-on" => Some(Self::UpdatesOn),
             "updates-off" => Some(Self::UpdatesOff),
             "virtual-machines-on" => Some(Self::VirtualMachinesOn),

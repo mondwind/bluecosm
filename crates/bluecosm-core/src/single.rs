@@ -1,13 +1,17 @@
 //! Each of these programs runs once. A second start tells the first one to close.
 
-use std::{env, fs, io, os::unix::net as unix, path::PathBuf, time::Duration};
+use std::{env, ffi::OsString, fs, io, os::unix::net as unix, path::PathBuf, time::Duration};
 
 use futures::{Stream, StreamExt, stream};
 use tokio::{io::AsyncReadExt as _, net::UnixListener};
 
 /// Only in the folder that nobody else can write to. Elsewhere, another account could take its place.
 fn socket(name: &str) -> io::Result<PathBuf> {
-    let folder = env::var_os("XDG_RUNTIME_DIR").filter(|folder| !folder.is_empty());
+    socket_in(env::var_os("XDG_RUNTIME_DIR"), name)
+}
+
+fn socket_in(dir: Option<OsString>, name: &str) -> io::Result<PathBuf> {
+    let folder = dir.filter(|folder| !folder.is_empty());
     let folder = folder.ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR isn't set"))?;
     Ok(PathBuf::from(folder).join(format!("{name}.sock")))
 }
@@ -63,4 +67,19 @@ async fn wish(listener: &UnixListener) -> io::Result<String> {
     let mut stream = stream.take(MOST);
     tokio::time::timeout(SOON, stream.read_to_string(&mut wish)).await??;
     Ok(wish)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_missing_runtime_dir_without_tmp_fallback() {
+        assert!(socket_in(None, "bluecosm-panel").is_err());
+        assert!(socket_in(Some(OsString::new()), "bluecosm-panel").is_err());
+        assert_eq!(
+            socket_in(Some(OsString::from("/run/user/1000")), "bluecosm-panel").unwrap(),
+            PathBuf::from("/run/user/1000/bluecosm-panel.sock")
+        );
+    }
 }

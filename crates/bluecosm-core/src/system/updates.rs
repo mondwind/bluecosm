@@ -1,17 +1,26 @@
 //! The versions of the system: which one runs, which one starts next, and getting a newer one. What
 //! needs the administrator goes through `bluecosm-helper`.
 
-use std::process::Output;
+use std::{process::Output, time::Duration};
 
 use bluecosm_helpers::action::{HELPER_PATH, HelperAction};
+use futures::StreamExt as _;
 use serde::Deserialize;
 use tokio::process::Command;
+use zbus::{Connection, OwnedObjectPath, Proxy, fdo::PropertiesProxy};
 
 use crate::locale::region::Formats;
 
 /// Starting this one needs no password; uupd's own polkit rule allows it.
 const UPDATE_SERVICE: &str = "uupd-manual.service";
 const AUTOMATIC_SERVICE: &str = "uupd.service";
+const SYSTEMD: &str = "org.freedesktop.systemd1";
+const SYSTEMD_PATH: &str = "/org/freedesktop/systemd1";
+const SYSTEMD_MANAGER: &str = "org.freedesktop.systemd1.Manager";
+const SYSTEMD_UNIT: &str = "org.freedesktop.systemd1.Unit";
+const SYSTEMD_SERVICE: &str = "org.freedesktop.systemd1.Service";
+const STATUS_RETRIES: usize = 4;
+const STATUS_FIRST_BACKOFF: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Version {
@@ -131,16 +140,17 @@ pub fn parse_status(json: &str) -> Result<Status, Error> {
         .map(Version::from);
     let booted = version(booted);
     let staged = version(host.status.staged);
-    // bootc keeps the last update it saw, even once that one is running or downloaded
+    let previous = version(host.status.rollback);
+    // bootc keeps the last update it saw, even once that one is running, staged, or rolled back
     let known = |update: &Version| {
-        [&booted, &staged]
+        [&booted, &staged, &previous]
             .into_iter()
             .flatten()
             .any(|version| version.digest == update.digest)
     };
     Ok(Status {
         available: available.filter(|update| !known(update)),
-        previous: version(host.status.rollback),
+        previous,
         rollback_queued: host.status.rollback_queued,
         booted,
         staged,
@@ -173,8 +183,38 @@ fn last_line(output: &[u8]) -> String {
         .to_owned()
 }
 
+fn is_lock_contention(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    [
+        "acquire lock",
+        "waiting for lock",
+        "sysroot lock",
+        "lock held",
+        "resource temporarily unavailable",
+        "another bootc",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
 pub async fn status() -> Result<Status, Error> {
-    parse_status(&helper(HelperAction::Status).await?)
+    let mut backoff = STATUS_FIRST_BACKOFF;
+    for attempt in 0..=STATUS_RETRIES {
+        match helper(HelperAction::Status).await {
+            Ok(json) => return parse_status(&json),
+            Err(Error::Failed(msg)) if is_lock_contention(&msg) => {
+                if attempt == STATUS_RETRIES {
+                    return Err(Error::Failed(
+                        "System updates are currently busy. Try again in a moment.".to_owned(),
+                    ));
+                }
+                tokio::time::sleep(backoff).await;
+                backoff *= 2;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    unreachable!("status retry loop always returns")
 }
 
 /// Looks for an update online without downloading it
@@ -189,19 +229,36 @@ pub async fn rollback() -> Result<Status, Error> {
     status().await
 }
 
-/// Downloads updates for the system and Flatpaks. Starting a service that is already
-/// running waits for it, so this also picks up an update that was started earlier.
+/// Queues the previous version for the next start and pauses automatic updates (`uupd.timer`).
+pub async fn rollback_and_pause() -> Result<(Status, bool), Error> {
+    helper(HelperAction::RollbackAndPause).await?;
+    Ok((status().await?, automatic_updates().await))
+}
+
+/// Follows an update that is already running without starting a new one or touching `uupd.service`.
+pub async fn follow_update() -> Result<Status, Error> {
+    if is_running(AUTOMATIC_SERVICE).await {
+        wait_for_unit(AUTOMATIC_SERVICE).await?;
+    } else if is_running(UPDATE_SERVICE).await {
+        wait_for_unit(UPDATE_SERVICE).await?;
+    }
+    status().await
+}
+
+/// Downloads updates for the system and Flatpaks. Observes an already-running `uupd` service over
+/// systemd D-Bus instead of invoking `systemctl start uupd.service` (avoids Polkit mismatch and races).
 pub async fn update() -> Result<Status, Error> {
-    let service = if is_running(AUTOMATIC_SERVICE).await {
-        AUTOMATIC_SERVICE
+    if is_running(AUTOMATIC_SERVICE).await {
+        wait_for_unit(AUTOMATIC_SERVICE).await?;
+    } else if is_running(UPDATE_SERVICE).await {
+        wait_for_unit(UPDATE_SERVICE).await?;
     } else {
-        UPDATE_SERVICE
-    };
-    let output = systemctl(&["start", service]).await?;
-    if !output.status.success() {
-        return Err(Error::Failed(format!(
-            "The update didn’t finish. Details: journalctl -eu {service}"
-        )));
+        let output = systemctl(&["start", UPDATE_SERVICE]).await?;
+        if !output.status.success() {
+            return Err(Error::Failed(format!(
+                "The update didn’t finish. Details: journalctl -eu {UPDATE_SERVICE}"
+            )));
+        }
     }
     status().await
 }
@@ -210,11 +267,86 @@ pub async fn is_updating() -> bool {
     is_running(UPDATE_SERVICE).await || is_running(AUTOMATIC_SERVICE).await
 }
 
+async fn unit_active_state(bus: &Connection, unit: &str) -> zbus::Result<String> {
+    let manager = Proxy::new(bus, SYSTEMD, SYSTEMD_PATH, SYSTEMD_MANAGER).await?;
+    let path: OwnedObjectPath = manager.call("LoadUnit", &(unit,)).await?;
+    let unit_proxy = Proxy::new(bus, SYSTEMD, path, SYSTEMD_UNIT).await?;
+    unit_proxy.get_property("ActiveState").await
+}
+
 async fn is_running(service: &str) -> bool {
-    // These services are "activating" for as long as they run
+    let state = match Connection::system().await {
+        Ok(bus) => unit_active_state(&bus, service).await.ok(),
+        Err(_) => None,
+    };
+    if let Some(state) = state {
+        return matches!(state.as_str(), "activating" | "reloading");
+    }
+    // Fallback if systemd D-Bus is unavailable
     systemctl(&["show", "--property=ActiveState", "--value", service])
         .await
-        .is_ok_and(|output| output.stdout.trim_ascii() == b"activating")
+        .is_ok_and(|output| matches!(output.stdout.trim_ascii(), b"activating" | b"reloading"))
+}
+
+async fn wait_for_unit(unit: &str) -> Result<(), Error> {
+    let bus = Connection::system()
+        .await
+        .map_err(|err| Error::Failed(format!("Could not connect to systemd: {err}")))?;
+    let manager = Proxy::new(&bus, SYSTEMD, SYSTEMD_PATH, SYSTEMD_MANAGER)
+        .await
+        .map_err(|err| Error::Failed(format!("Could not reach systemd manager: {err}")))?;
+    // Subscribe so systemd emits unit PropertiesChanged signals.
+    let _: () = manager
+        .call("Subscribe", &())
+        .await
+        .map_err(|err| Error::Failed(format!("Could not subscribe to systemd updates: {err}")))?;
+    let path: OwnedObjectPath = manager
+        .call("LoadUnit", &(unit,))
+        .await
+        .map_err(|err| Error::Failed(format!("Could not inspect {unit}: {err}")))?;
+    let props = PropertiesProxy::new(&bus, SYSTEMD, path.clone())
+        .await
+        .map_err(|err| Error::Failed(format!("Could not watch {unit}: {err}")))?;
+    // Subscribe before reading initial ActiveState to avoid missing the transition.
+    let mut changes = props
+        .receive_properties_changed()
+        .await
+        .map_err(|err| Error::Failed(format!("Could not watch {unit} state: {err}")))?;
+    let unit_proxy = Proxy::new(&bus, SYSTEMD, path.clone(), SYSTEMD_UNIT)
+        .await
+        .map_err(|err| Error::Failed(format!("Could not read {unit}: {err}")))?;
+
+    loop {
+        let state: String = unit_proxy
+            .get_property("ActiveState")
+            .await
+            .map_err(|err| Error::Failed(format!("Could not read {unit} state: {err}")))?;
+        if !matches!(state.as_str(), "activating" | "reloading") {
+            let failed = if state == "failed" {
+                true
+            } else {
+                let svc_proxy = Proxy::new(&bus, SYSTEMD, path.clone(), SYSTEMD_SERVICE).await;
+                match svc_proxy {
+                    Ok(svc) => svc
+                        .get_property::<String>("Result")
+                        .await
+                        .is_ok_and(|res| res != "success"),
+                    Err(_) => false,
+                }
+            };
+            if failed {
+                return Err(Error::Failed(format!(
+                    "The update didn’t finish. Details: journalctl -eu {unit}"
+                )));
+            }
+            return Ok(());
+        }
+        if changes.next().await.is_none() {
+            return Err(Error::Failed(format!(
+                "Lost connection while watching {unit}."
+            )));
+        }
+    }
 }
 
 pub async fn automatic_updates() -> bool {
@@ -312,6 +444,27 @@ mod tests {
         let status = parse_status(&host(&staged, &booted, "null")).unwrap();
         assert_eq!(status.available, None);
         assert_eq!(status.staged.unwrap().name, "2");
+    }
+
+    #[test]
+    fn ignores_an_update_that_is_the_previous_version() {
+        let booted = entry(&image("2", "bb"), &image("1", "aa"));
+        let rollback = entry(&image("1", "aa"), "null");
+        let status = parse_status(&host("null", &booted, &rollback)).unwrap();
+        assert_eq!(status.available, None);
+        assert_eq!(status.previous.unwrap().name, "1");
+    }
+
+    #[test]
+    fn detects_bootc_lock_contention() {
+        assert!(is_lock_contention(
+            "error: Failed to acquire lock on /sysroot"
+        ));
+        assert!(is_lock_contention(
+            "Waiting for lock: another bootc process"
+        ));
+        assert!(is_lock_contention("Resource temporarily unavailable"));
+        assert!(!is_lock_contention("network unreachable"));
     }
 
     #[test]

@@ -476,6 +476,7 @@ impl Bar {
                 .map(|update| Message::Tray(tray::Message::Update(update))),
             Subscription::run(notify::follow).map(|news| match news {
                 notify::News::Serves(service) => Message::Pops(pops::Message::Serves(service)),
+                notify::News::Lost => Message::Pops(pops::Message::Lost),
                 notify::News::Update(update) => Message::Inbox(inbox::Message::Update(update)),
             }),
             levels,

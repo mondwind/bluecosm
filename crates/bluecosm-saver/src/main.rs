@@ -7,18 +7,18 @@
 //! has no window, and runs as long as the session.
 //!
 //! `bluecosm-saver --undress` takes that look away again, for when the desktop goes back to COSMIC's.
-//! `bluecosm-saver --coming` says when something in the calendars starts, for the lock screen.
 
 use std::{
     env,
     fmt::Display,
+    future::Future,
     process::ExitCode,
     time::{Duration, Instant},
 };
 
 use bluecosm_core::{
     hardware::power,
-    locale::{calendars, place, quiet},
+    locale::{place, quiet},
     theme::gnome,
 };
 use tokio::time::sleep;
@@ -36,18 +36,15 @@ async fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
-    if env::args().any(|word| word == calendars::COMING) {
-        for start in calendars::what_comes().await {
-            println!("{start}");
-        }
-        return ExitCode::SUCCESS;
-    }
-    // One goes on without the others
+    // Every subsystem is supervised independently so an error or panic never silences the others.
     tokio::join!(
         keep_up("The battery isn't watched", power::keep_looking_after),
         keep_up("Do Not Disturb isn't timed", quiet::keep),
-        place::follow(),
-        keep_up("GNOME's apps aren't looked after", async || {
+        keep_up("The time zone isn't followed", || async {
+            place::follow().await;
+            Ok::<_, std::convert::Infallible>(())
+        }),
+        keep_up("GNOME's apps aren't looked after", || async {
             gnome::keep().await;
             Ok::<_, std::convert::Infallible>(())
         }),
@@ -55,14 +52,19 @@ async fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Starts something again whenever it ends, less and less often if that is soon.
-async fn keep_up<E: Display>(trouble: &str, work: impl AsyncFn() -> Result<(), E>) {
+/// Starts something again whenever it ends or panics, less and less often if that is soon.
+async fn keep_up<F, E>(trouble: &str, work: impl Fn() -> F)
+where
+    F: Future<Output = Result<(), E>> + Send + 'static,
+    E: Display + Send + 'static,
+{
     let mut pause = FIRST_PAUSE;
     loop {
         let start = Instant::now();
-        let why = match work().await {
-            Ok(()) => "it ended".to_owned(),
-            Err(why) => why.to_string(),
+        let why = match tokio::spawn(work()).await {
+            Ok(Ok(())) => "it ended".to_owned(),
+            Ok(Err(why)) => why.to_string(),
+            Err(join_err) => format!("it crashed ({join_err})"),
         };
         // It worked for long, so this is a new trouble
         if start.elapsed() > LONGEST_PAUSE {
