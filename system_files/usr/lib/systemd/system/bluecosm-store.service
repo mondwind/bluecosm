@@ -1,0 +1,13 @@
+[Unit]
+Description=Install the app store
+Wants=network-online.target
+After=network-online.target
+# Once is enough: whoever removes it doesn't want it back
+ConditionPathExists=!/var/lib/bluecosm/store
+
+[Service]
+Type=oneshot
+StateDirectory=bluecosm
+ExecStart=/usr/bin/flatpak preinstall --system --noninteractive --assumeyes
+ExecStartPost=/usr/bin/touch /var/lib/bluecosm/store
+ExecStartPost=/usr/bin/systemctl stop --no-block bluecosm-store.timer

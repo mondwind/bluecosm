@@ -50,6 +50,8 @@ uninstall-bluecosm-desktop:
     own="${XDG_DATA_HOME:-${HOME}/.local/share}/applications/${entry}"
     systemctl --user disable --now --quiet bluecosm-panel.service bluecosm-saver.service
     /usr/libexec/bluecosm/cosmic-panel show
+    # Icons, font and stylesheet, also of GNOME's apps
+    bluecosm-saver --undress || true
     if [[ "$(readlink "${own}")" == "/usr/share/bluecosm/desktop/${entry}" ]]; then
         rm "${own}"
     fi

@@ -23,6 +23,12 @@ for key in "${keys[@]}"; do
     esac
 done
 rm -rf "${flatpak_dir}"
+# The app store
+systemctl is-enabled bluecosm-store.timer
+grep -Fx '[Flatpak Preinstall io.github.kolunmi.Bazaar]' /usr/share/flatpak/preinstall.d/bluecosm.preinstall
+systemd-tmpfiles --create --dry-run /usr/lib/tmpfiles.d/bluecosm-bazaar.conf
+test -s /usr/share/bluecosm/bazaar/override
+test -s /etc/bazaar/bazaar.yaml
 policy=/etc/containers/policy.json
 [[ -f "${policy}" ]] || policy=/usr/share/containers/policy.json
 jq -e '.transports.docker["ghcr.io/mondwind/bluecosm"][0].type == "sigstoreSigned"' "${policy}"
@@ -72,6 +78,14 @@ done
 entry=com.system76.CosmicSettings.desktop
 test -s "/usr/share/applications/${entry}"
 test -s "/usr/share/bluecosm/desktop/${entry}"
+# What it gives to GNOME's apps
+test -s /usr/share/icons/Bluecosm/index.theme
+test -s /usr/share/icons/Bluecosm/symbolic/window-close-symbolic.svg
+for theme in adw-gtk3 adw-gtk3-dark; do
+    test -s "/usr/share/themes/${theme}/gtk-3.0/gtk.css"
+done
+command -v gsettings
+fc-list | grep -F 'Adwaita Sans'
 ujust --summary | grep -w install-bluecosm-desktop
 ujust --summary | grep -w uninstall-bluecosm-desktop
 # COSMIC's panel goes and comes back, and the dock stays

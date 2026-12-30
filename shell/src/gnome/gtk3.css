@@ -35,3 +35,13 @@ switch:checked {
 switch:checked slider {
   background-color: ACCENT;
 }
+
+entry:not(.flat) {
+  background-color: transparent;
+  border-radius: RADIUS;
+  box-shadow: inset 0 0 0 1px LINE;
+}
+
+entry:not(.flat):focus {
+  box-shadow: inset 0 0 0 1px ACCENT;
+}
