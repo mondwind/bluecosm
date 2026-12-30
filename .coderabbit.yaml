@@ -1,0 +1,158 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+---
+language: "en-US"
+early_access: false
+
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  changed_files_summary: true
+  sequence_diagrams: true
+  assess_linked_issues: true
+  related_issues: true
+  related_prs: true
+  suggested_labels: false
+  suggested_reviewers: false
+
+  path_filters:
+    - "!Cargo.lock"
+    - "!crates/bluecosm-ui/icons/**"
+    - "!system_files/usr/share/icons/Bluecosm/**"
+    - "!shell/screenshots/**"
+    - "!cosign.pub"
+
+  path_instructions:
+    - path: "crates/bluecosm-helpers/**"
+      instructions: |
+        Privileged helper binaries (`bluecosm-helper`, `bluecosm-auto-login`)
+        invoked via Polkit. Review strictly for security:
+        - Validate all CLI arguments, paths, and usernames; prevent command
+          injection, path traversal, and symlink attacks.
+        - Write system configuration files atomically with safe permissions
+          and handle errors without panicking on untrusted input.
+        - Keep dependencies minimal with zero GUI crates.
+
+    - path: "crates/bluecosm-{panel,dock,lock,saver,quick-settings,shell,ui,core}/**/*.rs"
+      instructions: |
+        Bluecosm desktop shell (Rust 2024, iced, Wayland, zbus).
+        - Enforce `shell/PERFORMANCE.md`: avoid polling (`iced::time::every`
+          and `iced::time::repeat` are forbidden by `clippy.toml` unless
+          justified with `#[expect]`), perform no file I/O or process spawning
+          inside `view()`, ensure closed menus do not poll or subscribe, use
+          `window::frames` / `motion::Spring` for animations that stop at rest,
+          and back off on repeated failures.
+        - In `bluecosm-lock`, keep PAM password buffers zeroized (`zeroize`),
+          never open network connections or calendars directly (delegate to
+          `bluecosm-saver --coming`), and never expose notification body text
+          on the lock screen.
+        - Format dates, times, weekdays, months, and numbers with
+          `bluecosm_core::locale::region::Formats` (ICU4X), not Fluent
+          catalogs. Keep `stderr` logs in English.
+
+    - path: "crates/bluecosm-settings/**/*.rs"
+      instructions: |
+        Bluecosm Settings application (Rust 2024, iced).
+        - Keep layouts usable down to 400x300, avoid file I/O or blocking
+          calls inside `view()`, avoid hardcoded user-facing strings (use
+          Fluent i18n keys), and never persist VPN passwords outside
+          NetworkManager.
+
+    - path: "**/*.{ftl,desktop,policy}"
+      instructions: |
+        Localization and desktop/Polkit metadata. Follow `i18n/GLOSSARY.md`:
+        - In `.ftl` files, use lowercase kebab-case keys prefixed by area
+          (`common-*`, `panel-*`, `dock-*`, `lock-*`, `settings-*`), keep `en`
+          and `de` catalogs in sync with matching placeholders, and never put
+          dates, times, or numbers in Fluent catalogs.
+        - German (`de`) strings must use neutral, impersonal phrasing or
+          informal "du" where direct address is needed, never formal
+          "Sie" / "Ihr" / "Ihnen", and follow canonical German terms from
+          `i18n/GLOSSARY.md`.
+
+    - path: "compositor/**"
+      instructions: |
+        Patched `cosmic-comp` window manager (`bluecosm.patch`,
+        `title_bars.rs`, `pop_ups.rs`, `steady.rs`, `cosmic-comp.sh`).
+        - Keep `bluecosm.patch` minimal against upstream `cosmic-comp` so
+          rebasing across COSMIC releases stays clean.
+        - Preserve the crash-fallback safety net (`steady.rs` and
+          `cosmic-comp.sh`) so failures cleanly fall back to COSMIC's own
+          window manager.
+
+    - path: "**/*.sh"
+      instructions: |
+        Shell scripts for image builds, checks, and test VMs.
+        - Ensure ShellCheck compliance, `set -euo pipefail`, safe quoting,
+          safe temp-file cleanup, and idempotent behavior in bootc/ostree
+          builds.
+
+    - path: "{Containerfile,**/Containerfile}"
+      instructions: |
+        Containerfiles for the bootc OS image, shell, compositor, and tools.
+        - Check for clean multi-stage builds, `bootc container lint`
+          compatibility, no leaked secrets or leftover caches in final layers,
+          and preserved signature/digest verification.
+
+    - path: ".github/workflows/*.{yml,yaml}"
+      instructions: |
+        GitHub Actions workflows.
+        - Keep third-party actions pinned to full commit SHAs, enforce
+          least-privilege `permissions`, and ensure pull requests can never
+          push or sign images to GHCR.
+
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    auto_pause_after_reviewed_commits: 5
+    drafts: false
+    base_branches:
+      - "main"
+    ignore_usernames:
+      - "renovate[bot]"
+      - "dependabot[bot]"
+    ignore_title_keywords:
+      - "WIP"
+      - "DO NOT MERGE"
+
+  tools:
+    actionlint:
+      enabled: true
+    clippy:
+      # CI runs `cargo clippy --all-targets --locked -- --deny warnings` inside
+      # Fedora 45 with the native Wayland/Flatpak/PAM development headers.
+      enabled: false
+    gitleaks:
+      enabled: true
+    hadolint:
+      enabled: true
+    languagetool:
+      enabled: false
+    markdownlint:
+      enabled: false
+    ruff:
+      enabled: true
+    shellcheck:
+      enabled: true
+    yamllint:
+      enabled: true
+
+chat:
+  auto_reply: true
+
+knowledge_base:
+  opt_out: false
+  web_search:
+    enabled: true
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "CLAUDE.md"
+      - "shell/PERFORMANCE.md"
+      - "i18n/GLOSSARY.md"
+      - "compositor/README.md"
+  learnings:
+    scope: "local"
