@@ -9,9 +9,9 @@ ARG VERSION=1.12.0
 RUN git clone --depth 1 --branch "epoch-${VERSION}" https://github.com/pop-os/cosmic-comp /src
 WORKDIR /src
 COPY . /bluecosm
-RUN git apply /bluecosm/title_bars.patch && cp /bluecosm/*.rs src/
-RUN rustfmt --edition 2024 --check src/title_bars.rs src/steady.rs
-RUN cargo test --release --locked --lib title_bars
+RUN git apply /bluecosm/bluecosm.patch && cp /bluecosm/*.rs src/
+RUN rustfmt --edition 2024 --check src/title_bars.rs src/pop_ups.rs src/steady.rs
+RUN cargo test --release --locked --lib -- title_bars pop_ups
 RUN cargo build --release --locked
 RUN install -Dm755 target/release/cosmic-comp /out/usr/libexec/bluecosm/cosmic-comp && \
     install -m755 /bluecosm/cosmic-comp.sh /out/usr/libexec/bluecosm/start-compositor && \

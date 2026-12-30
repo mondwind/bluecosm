@@ -2,7 +2,7 @@
 
 //! The title bars that Bluecosm draws for apps that leave them to the system. How they look is in the
 //! files of `io.github.mondwind.Bluecosm.TitleBars`, which Bluecosm's settings write. The build adds
-//! this file to COSMIC's compositor, and `title_bars.patch` connects it.
+//! this file to COSMIC's compositor, and `bluecosm.patch` connects it.
 
 use std::sync::{
     LazyLock, RwLock,
