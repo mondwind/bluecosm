@@ -48,7 +48,7 @@ jobs:
       - name: Check that the panel rests
         working-directory: shell
         run: |
-          cargo build --locked --bin bluecosm-panel --bin bluecosm-dock --bin bluecosm-lock
+          cargo build --locked --bin bluecosm-panel --bin bluecosm-dock --bin bluecosm-lock --bin bluecosm-saver
           checks/at-rest.sh
 
   # Only main publishes. The system image takes the programs from here.

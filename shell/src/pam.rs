@@ -48,6 +48,11 @@ impl Secret {
     pub fn take(&mut self) -> Self {
         std::mem::take(self)
     }
+
+    /// The letters themselves, for a question whose answer may be seen
+    pub fn letters(&self) -> &str {
+        &self.0
+    }
 }
 
 impl fmt::Debug for Secret {
@@ -60,9 +65,27 @@ impl fmt::Debug for Secret {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Says {
     /// It waits for an answer
-    Asks,
+    Asks(Prompt),
     /// Something to read, such as "Place your finger on the reader"
     Tells(String),
+}
+
+/// A question that PAM has
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prompt {
+    /// Such as "Password:" or "Verification code:"
+    pub words: String,
+    /// Whether nobody may see the answer
+    pub is_hidden: bool,
+}
+
+impl Prompt {
+    /// Whether it wants the password. These programs never choose a language for C libraries, so PAM
+    /// always asks in English.
+    pub fn is_password(&self) -> bool {
+        let words = self.words.trim_end_matches(':');
+        self.is_hidden && (words.is_empty() || words.eq_ignore_ascii_case("password"))
+    }
 }
 
 /// Why nobody got in
@@ -201,14 +224,20 @@ extern "C" fn converse(
         }
         for index in 0..count {
             let question = &**questions.add(index);
+            let words = if question.words.is_null() {
+                String::new()
+            } else {
+                let words = CStr::from_ptr(question.words).to_string_lossy();
+                words.trim().to_owned()
+            };
             if question.kind != HIDDEN && question.kind != SHOWN {
-                if !question.words.is_null() {
-                    let words = CStr::from_ptr(question.words).to_string_lossy();
-                    (talk.says)(Says::Tells(words.trim().to_owned()));
-                }
+                (talk.says)(Says::Tells(words));
                 continue;
             }
-            (talk.says)(Says::Asks);
+            (talk.says)(Says::Asks(Prompt {
+                words,
+                is_hidden: question.kind == HIDDEN,
+            }));
             let words = talk.answers.recv().ok();
             let words = words.map_or(ptr::null_mut(), |answer| copy(&answer));
             if words.is_null() {
@@ -311,11 +340,26 @@ mod tests {
             wipe(all, 2);
         }
         let told = Says::Tells("Look here".to_owned());
-        assert_eq!(*heard.borrow(), [told, Says::Asks]);
+        let asked = Says::Asks(Prompt {
+            words: "Password:".to_owned(),
+            is_hidden: true,
+        });
+        assert_eq!(*heard.borrow(), [told, asked]);
         // Nobody answers any more
         drop(send);
         let answer = converse(1, &raw const questions[1], &raw mut all, data);
         assert_eq!(answer, FAILED_TO_TALK);
+    }
+
+    #[test]
+    fn knows_which_question_wants_the_password() {
+        let prompt = |words: &str, is_hidden| Prompt {
+            words: words.to_owned(),
+            is_hidden,
+        };
+        assert!(prompt("Password:", true).is_password());
+        assert!(!prompt("Password:", false).is_password());
+        assert!(!prompt("Verification code:", true).is_password());
     }
 
     #[test]

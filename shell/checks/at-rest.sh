@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Measures what bluecosm-panel, bluecosm-dock and bluecosm-lock do while nobody uses the computer: how often they wake
+# Measures what bluecosm-panel, bluecosm-dock, bluecosm-lock and bluecosm-saver do while nobody uses the computer: how often they wake
 # up, and how often they draw. Fails if that is more than PERFORMANCE.md allows.
 #
 #   checks/at-rest.sh [folder with them]
@@ -44,9 +44,9 @@ if [[ -z "${socket}" ]]; then
     exit 1
 fi
 
-names=(bluecosm-panel bluecosm-dock bluecosm-lock)
-# These show nothing until somebody needs them
-hidden=(bluecosm-lock)
+names=(bluecosm-panel bluecosm-dock bluecosm-lock bluecosm-saver)
+# These show nothing until somebody needs them, or never
+hidden=(bluecosm-lock bluecosm-saver)
 declare -A ids wakeups pictures
 for name in "${names[@]}"; do
     WAYLAND_DISPLAY="${socket}" WAYLAND_DEBUG=client ICED_BACKEND=tiny-skia \

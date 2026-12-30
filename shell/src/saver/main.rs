@@ -4,10 +4,21 @@
 //! has no window, and runs as long as the session.
 //!
 //! `bluecosm-saver --undress` takes that look away again, for when the desktop goes back to COSMIC's.
+//! `bluecosm-saver --coming` says when something in the calendars starts, for the lock screen.
 
-use std::{env, process::ExitCode};
+use std::{
+    env,
+    fmt::Display,
+    process::ExitCode,
+    time::{Duration, Instant},
+};
 
-use bluecosm_shell::{gnome, place, power, quiet};
+use bluecosm_shell::{calendars, gnome, place, power, quiet};
+use tokio::time::sleep;
+
+/// How long something that ended waits before it starts again. That doubles each time.
+const FIRST_PAUSE: Duration = Duration::from_secs(5);
+const LONGEST_PAUSE: Duration = Duration::from_mins(30);
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -18,20 +29,40 @@ async fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
+    if env::args().any(|word| word == calendars::COMING) {
+        for start in calendars::what_comes().await {
+            println!("{start}");
+        }
+        return ExitCode::SUCCESS;
+    }
     // One goes on without the others
     tokio::join!(
-        async {
-            if let Err(why) = power::keep_looking_after().await {
-                eprintln!("The battery can't be watched: {why}");
-            }
-        },
-        async {
-            if let Err(why) = quiet::keep().await {
-                eprintln!("Do Not Disturb can't be timed: {why}");
-            }
-        },
+        keep_up("The battery isn't watched", power::keep_looking_after),
+        keep_up("Do Not Disturb isn't timed", quiet::keep),
         place::follow(),
-        gnome::keep(),
+        keep_up("GNOME's apps aren't looked after", async || {
+            gnome::keep().await;
+            Ok::<_, std::convert::Infallible>(())
+        }),
     );
     ExitCode::SUCCESS
+}
+
+/// Starts something again whenever it ends, less and less often if that is soon.
+async fn keep_up<E: Display>(trouble: &str, work: impl AsyncFn() -> Result<(), E>) {
+    let mut pause = FIRST_PAUSE;
+    loop {
+        let start = Instant::now();
+        let why = match work().await {
+            Ok(()) => "it ended".to_owned(),
+            Err(why) => why.to_string(),
+        };
+        // It worked for long, so this is a new trouble
+        if start.elapsed() > LONGEST_PAUSE {
+            pause = FIRST_PAUSE;
+        }
+        eprintln!("{trouble}: {why}. Next try in {} s", pause.as_secs());
+        sleep(pause).await;
+        pause = LONGEST_PAUSE.min(pause * 2);
+    }
 }

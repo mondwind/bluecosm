@@ -24,8 +24,7 @@ use std::{
 
 use bluecosm_shell::{
     apps::{self, Picture},
-    calendars::{self, Happening},
-    clock,
+    calendars, clock,
     config::DARK_MODE,
     day::Day,
     field::{Dots, Field, PLACES},
@@ -33,7 +32,7 @@ use bluecosm_shell::{
     keyboard::Typing,
     kit::{self, Colors, Icon},
     motion::{Motion, part},
-    pam::{self, Refusal, Says, Secret},
+    pam::{self, Prompt, Refusal, Says, Secret},
     panel::{Edge, Panel},
     players::{self, Song},
     power::{self, Batteries},
@@ -137,8 +136,8 @@ enum Look {
 struct Talk {
     number: u32,
     answers: mpsc::Sender<Secret>,
-    /// Whether it waits for a password now
-    asks: bool,
+    /// What it waits for now
+    asks: Option<Prompt>,
     /// Whether anybody had to do anything
     was_needed: bool,
 }
@@ -175,7 +174,7 @@ struct Program {
     look: Look,
     talk: Option<Talk>,
     talks: u32,
-    /// Typed before PAM asked
+    /// A password that was typed before PAM asked for it
     early: Option<Secret>,
     /// PAM lets everybody in, so any key press will do
     is_free: bool,
@@ -190,7 +189,8 @@ struct Program {
     batteries: Batteries,
     layouts: Vec<String>,
     layout: usize,
-    happenings: Vec<Happening>,
+    /// When something in the calendars starts
+    coming: Vec<jiff::civil::DateTime>,
     asked_calendars: Option<Instant>,
 }
 
@@ -224,7 +224,7 @@ enum Message {
     System(Box<System>),
     Batteries(Batteries),
     Layout(usize),
-    Happenings(Vec<Happening>),
+    Coming(Vec<jiff::civil::DateTime>),
     Sleep,
     Nothing,
 }
@@ -321,7 +321,7 @@ impl Program {
             batteries: Batteries::default(),
             layouts: Vec::new(),
             layout: 0,
-            happenings: Vec::new(),
+            coming: Vec::new(),
             asked_calendars: None,
         };
         program.read();
@@ -498,9 +498,8 @@ impl Program {
             Message::System(system) => self.system = *system,
             Message::Batteries(batteries) => self.batteries = batteries,
             Message::Layout(layout) => self.layout = layout,
-            Message::Happenings(happenings) => {
-                self.happenings.extend(happenings);
-                self.happenings.sort_by_key(|it| it.start);
+            Message::Coming(coming) => {
+                self.coming = coming;
             }
             Message::Sleep => return Task::perform(sitting::sleep(), |()| Message::Nothing),
             _ => {}
@@ -771,7 +770,7 @@ impl Program {
         self.talk = Some(Talk {
             number,
             answers,
-            asks: false,
+            asks: None,
             was_needed: false,
         });
         let (send, heard) = told::unbounded();
@@ -798,19 +797,41 @@ impl Program {
     }
 
     fn hear(&mut self, number: u32, says: Says) {
-        let early = self.early.take();
+        if self.talk(number).is_none() {
+            return;
+        }
+        // Only the password can have been typed before. Anything else is a new question.
+        let early = match &says {
+            Says::Asks(prompt) if prompt.is_password() => self.early.take(),
+            _ => None,
+        };
         let Some(talk) = self.talk(number) else {
             return;
         };
-        match (says, early) {
-            (Says::Asks, Some(secret)) => talk.answer(secret),
-            (Says::Asks, None) => talk.asks = true,
-            (Says::Tells(words), early) => {
+        match says {
+            Says::Asks(prompt) => {
+                if let Some(secret) = early {
+                    talk.answer(secret);
+                    return;
+                }
+                talk.asks = Some(prompt);
+                // One answer wasn't enough, so somebody has to type again
+                if matches!(self.look, Look::Checking(_)) {
+                    self.look = Look::Typing;
+                    self.count.jump(0.0);
+                }
+            }
+            Says::Tells(words) => {
                 talk.was_needed = true;
-                self.early = early;
                 self.tells = Some(words).filter(|words| !words.is_empty());
             }
         }
+    }
+
+    /// What PAM wants to know now, if it isn't the password
+    fn question(&self) -> Option<&Prompt> {
+        let prompt = self.talk.as_ref()?.asks.as_ref()?;
+        (!prompt.is_password()).then_some(prompt)
     }
 
     fn take_key(
@@ -858,14 +879,17 @@ impl Program {
         if self.is_free {
             return self.open();
         }
-        if self.typed.is_empty() {
+        // Some questions only want Enter, such as one for a key to plug in
+        if self.typed.is_empty() && self.question().is_none() {
             return Task::none();
         }
         self.look = Look::Checking(self.now);
         let secret = self.typed.take();
         match &mut self.talk {
-            Some(talk) if talk.asks => {
+            Some(talk) if talk.asks.is_some() => {
                 talk.answer(secret);
+                // It was about the question before
+                self.tells = None;
                 Task::none()
             }
             // It is still busy, for example with a finger
@@ -995,23 +1019,21 @@ impl Program {
             return Task::none();
         }
         self.asked_calendars = Some(self.now);
-        self.happenings.clear();
-        let calendars = calendars::read().into_iter();
-        Task::batch(calendars.map(|calendar| {
-            Task::perform(calendars::look(calendar.address), |found| {
-                Message::Happenings(found.map(|(_, all)| all).unwrap_or_default())
-            })
-        }))
+        self.coming.clear();
+        Task::perform(calendars::ask_what_comes(), |found| {
+            Message::Coming(found.unwrap_or_else(|why| {
+                eprintln!("The calendars don't show: {why}");
+                Vec::new()
+            }))
+        })
     }
 
     /// What comes next today, as parts of the day, and the time of the first
     fn next(&self) -> (Vec<f32>, Option<String>) {
         let now = jiff::ZonedDateTime::now().datetime();
-        let later = self
-            .happenings
-            .iter()
-            .filter(|it| !it.is_all_day && it.start > now && it.start.date() == now.date());
-        let starts: Vec<_> = later.map(|it| it.start).collect();
+        let later = self.coming.iter();
+        let later = later.filter(|start| **start > now && start.date() == now.date());
+        let starts: Vec<_> = later.copied().collect();
         let first = starts.first().map(|start| self.formats.time(*start, false));
         let part = |start: &jiff::civil::DateTime| {
             (f32::from(start.hour()) * 60.0 + f32::from(start.minute())) / 1440.0
@@ -1098,8 +1120,14 @@ impl Program {
         match self.look {
             Look::Checking(_) => "One moment".to_owned(),
             Look::Closed(_) => "Too many wrong passwords".to_owned(),
+            Look::Wrong(_) if self.tells.is_none() => "That password isn’t right".to_owned(),
+            // What it says can be about the question, such as why it asks again
+            Look::Typing if let Some(prompt) = self.question() => {
+                let words = self.tells.as_deref().into_iter().chain([&*prompt.words]);
+                words.collect::<Vec<_>>().join("  ·  ")
+            }
             _ if self.tells.is_some() => self.tells.clone().unwrap_or_default(),
-            Look::Wrong(_) => "That password isn’t right".to_owned(),
+            Look::Wrong(_) => String::new(),
             Look::Typing if self.caps => "Caps Lock is on".to_owned(),
             Look::Typing if self.is_free => "Press Enter to unlock".to_owned(),
             Look::Typing if self.typed.is_empty() => "Type your password".to_owned(),
@@ -1167,7 +1195,9 @@ impl Program {
             dots,
             shown,
         };
-        let is_ready = self.look == Look::Typing && (!self.typed.is_empty() || self.is_free);
+        let question = self.question();
+        let is_ready = self.look == Look::Typing
+            && (!self.typed.is_empty() || self.is_free || question.is_some());
         let content: Element<'_, Message> = match self.look {
             Look::Closed(until) => {
                 let left = until.saturating_duration_since(now).as_secs_f32();
@@ -1185,6 +1215,13 @@ impl Program {
                 field(accent, Dots::Line(0.94 * part)).into()
             }
             Look::Wrong(_) => field(kit.danger_color(), Dots::Letters(count)).into(),
+            Look::Typing if question.is_some_and(|prompt| !prompt.is_hidden) => {
+                let ink = kit.text().scale_alpha(shown);
+                container(kit.words(self.typed.letters(), 14.0, ink))
+                    .width(Length::Fill)
+                    .clip(true)
+                    .into()
+            }
             Look::Typing => field(kit.text(), Dots::Letters(count)).into(),
         };
         let mut line = Row::new().spacing(14).align_y(Alignment::Center);
@@ -1372,7 +1409,7 @@ impl Program {
 
 impl Talk {
     fn answer(&mut self, secret: Secret) {
-        self.asks = false;
+        self.asks = None;
         self.was_needed = true;
         // If it is gone, it says so itself
         let _ = self.answers.send(secret);
@@ -1427,6 +1464,50 @@ fn asked() -> impl Stream<Item = Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_question_gets_its_own_answer() {
+        let (_, receiver) = shell::channel();
+        let (mut lock, _) = Program::new(receiver, None);
+        let (answers, get) = mpsc::channel();
+        lock.talk = Some(Talk {
+            number: 1,
+            answers,
+            asks: None,
+            was_needed: false,
+        });
+        let ask = |words: &str, is_hidden| {
+            Says::Asks(Prompt {
+                words: words.to_owned(),
+                is_hidden,
+            })
+        };
+        // Typed before the question, but it is for the password alone
+        lock.typed.push("open");
+        let _ = lock.submit();
+        lock.hear(1, ask("Verification code:", true));
+        assert!(get.try_recv().is_err());
+        assert_eq!(
+            (lock.look, lock.hint()),
+            (Look::Typing, "Verification code:".to_owned())
+        );
+        lock.typed.push("123");
+        let _ = lock.submit();
+        assert_eq!(get.try_recv().unwrap().letters(), "123");
+        assert!(matches!(lock.look, Look::Checking(_)));
+        lock.hear(1, ask("Password:", true));
+        assert_eq!(get.try_recv().unwrap().letters(), "open");
+        // Enter alone is an answer too, but not as a password
+        lock.hear(1, Says::Tells("Plug your key in".to_owned()));
+        lock.hear(1, ask("Press Enter", false));
+        assert_eq!(lock.hint(), "Plug your key in  ·  Press Enter");
+        let _ = lock.submit();
+        assert!(get.try_recv().unwrap().is_empty());
+        lock.hear(1, ask("Password:", true));
+        assert_eq!(lock.look, Look::Typing);
+        let _ = lock.submit();
+        assert!(get.try_recv().is_err());
+    }
 
     #[test]
     fn a_shake_starts_and_ends_in_the_middle() {
