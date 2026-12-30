@@ -12,6 +12,7 @@ use bluecosm_shell::{
     kit::Colors,
     motion::Motion,
     notices::{self, Banner, Notices},
+    notify,
     page::Group,
     quiet::{self, Cause, Length, Quiet},
 };
@@ -48,6 +49,8 @@ pub enum Message {
     Time(Kind, u32),
     Most(u32),
     MostPerApp(u32),
+    /// Whether they show in the clock of Bluecosm's panel
+    InClock(bool),
     Test,
     /// A test banner is there, with this number
     Sent(Option<u32>),
@@ -108,6 +111,7 @@ pub struct State {
     most: u32,
     most_per_app: u32,
     place: Place,
+    in_clock: bool,
 
     quiet_shown: Motion,
     hours_shown: Motion,
@@ -143,6 +147,7 @@ impl State {
             most: 0,
             most_per_app: 0,
             place: Place::read(),
+            in_clock: false,
             quiet_shown: Motion::new(0.0, 260),
             hours_shown: Motion::new(0.0, 260),
             lengths_shown: Motion::new(0.0, 260),
@@ -162,7 +167,16 @@ impl State {
         self.times = KINDS.map(|(_, _, time)| time.read());
         self.most = banners::MOST.read();
         self.most_per_app = banners::MOST_PER_APP.read();
-        self.place = Place::read();
+        self.place = if self.in_clock {
+            Place::of_clock()
+        } else {
+            Place::read()
+        };
+    }
+
+    /// Finds out who shows them.
+    fn ask() -> Task<Message> {
+        Task::perform(notify::is_own(), Message::InClock)
     }
 
     pub fn go(&mut self, page: Page, now: Instant) -> Task<Message> {
@@ -184,7 +198,7 @@ impl State {
         self.quiet_shown.jump(is_on);
         self.hours_shown.jump(hours);
         self.lengths_shown.jump(lengths);
-        Task::none()
+        Self::ask()
     }
 
     pub fn reset(&mut self, now: Instant) {
@@ -198,7 +212,7 @@ impl State {
         self.read();
         self.settle(now);
         // The service for this may not run, but on this page it always works
-        self.take(report(quiet::look()), now)
+        Task::batch([self.take(report(quiet::look()), now), Self::ask()])
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -309,6 +323,10 @@ impl State {
                 self.most_per_app = most;
                 report(banners::MOST_PER_APP.write(most));
             }
+            Message::InClock(in_clock) => {
+                self.in_clock = in_clock;
+                self.read();
+            }
             Message::Test => {
                 let sent = async {
                     let sent = banners::send_test().await;
@@ -361,6 +379,7 @@ impl State {
             (true, None) => "Do Not Disturb: banners are held back".to_owned(),
             (true, Some(Cause::Hours)) => "Quiet hours: banners are held back".to_owned(),
             (true, Some(Cause::Sharing)) => "Screen shared: banners are held back".to_owned(),
+            (false, _) if self.in_clock => "Notifications show in the clock".to_owned(),
             (false, _) => {
                 let place = self.place.words();
                 let bell = if self.place.by_bell {
@@ -374,7 +393,7 @@ impl State {
         let notices = Notices {
             place: self.place,
             banners: &banners,
-            most: self.most,
+            most: if self.in_clock { 1 } else { self.most },
             quiet: self.quiet_shown.at(now),
             held: match self.shown_quiet.held {
                 0 => "Quiet".to_owned(),
@@ -455,15 +474,19 @@ impl State {
             title: Some(title.into()),
             rows,
         };
-        kit.groups([
+        let mut groups = vec![
             Group {
                 title: None,
                 rows: quiet,
             },
             group("Go quiet by itself", by_itself),
             group("Longest a banner stays", times.into()),
-            group("At most", counts),
-        ])
+        ];
+        // The clock shows one at a time
+        if !self.in_clock {
+            groups.push(group("At most", counts));
+        }
+        kit.groups(groups)
     }
 
     pub fn offer_view(&self, kit: Colors, now: Instant) -> Option<Element<'_, crate::Message>> {

@@ -14,7 +14,7 @@ use tokio::{
     time::{Instant, timeout_at},
 };
 
-use crate::{clock, config, dock, keyboard, panel, quiet, themes, wallpapers};
+use crate::{clock, config, dock, keyboard, panel, pointing, quiet, themes, wallpapers};
 
 /// A theme is many files. This is how long none of them may change until it counts as whole, and
 /// how long that may take at most.
@@ -33,6 +33,8 @@ pub enum Part {
     Clock,
     /// The keyboard layouts
     Typing,
+    /// Whether its key turned the touchpad off
+    Touchpad,
     ScreenKeyboard,
     /// The dock, and the apps that are pinned to it
     Dock,
@@ -45,12 +47,13 @@ type Place = (PathBuf, Option<&'static str>);
 
 impl Part {
     /// All that the panel is about
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Panel,
         Self::Look,
         Self::Quiet,
         Self::Clock,
         Self::Typing,
+        Self::Touchpad,
         Self::ScreenKeyboard,
     ];
 
@@ -70,6 +73,7 @@ impl Part {
             Self::Dock => whole(dock::folders()).collect(),
             Self::Wallpaper => whole(wallpapers::folders()).collect(),
             Self::Typing => vec![keyboard::place()],
+            Self::Touchpad => vec![pointing::key_place()],
             Self::ScreenKeyboard => whole(vec![config::SCREEN_KEYBOARD_ALWAYS.folder()]).collect(),
         }
     }

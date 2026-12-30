@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Hides COSMIC's own panel while Bluecosm's is in use, or shows it again: `cosmic-panel hide`.
-# COSMIC's dock stays. It goes to /usr/libexec/bluecosm/cosmic-panel.
+# COSMIC's dock stays. Its notifications come and go with the panel. It goes to /usr/libexec/bluecosm/cosmic-panel.
 set -euo pipefail
 
 file="cosmic/com.system76.CosmicPanel/v1/entries"
@@ -23,8 +23,28 @@ write() {
     mv "${own}.new" "${own}"
 }
 
+# Bluecosm's panel receives notifications, if the image has what lets COSMIC's step back for that
+notifications=/usr/libexec/bluecosm/cosmic-notifications
+stand_in="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bluecosm-no-notifications"
+
+hide_notifications() {
+    [[ -x "${notifications}" ]] || return 0
+    # The session starts it again, which then waits. A name has no more than 15 letters here.
+    pkill -u "$(id -u)" -x cosmic-notifica || true
+}
+
+show_notifications() {
+    local id
+    id=$(cat "${stand_in}" 2>/dev/null) || return 0
+    # The number may belong to something else by now
+    if [[ "${id}" =~ ^[0-9]+$ ]] && grep -qa cosmic-notifications "/proc/${id}/cmdline" 2>/dev/null; then
+        kill -USR1 "${id}"
+    fi
+}
+
 case "${1:-}" in
     hide)
+        hide_notifications
         now=$(names)
         grep -qx '"Panel"' <<< "${now}" || exit 0
         mkdir -p "${hidden%/*}"
@@ -32,6 +52,7 @@ case "${1:-}" in
         { grep -vx '"Panel"' <<< "${now}" || true; } | write
         ;;
     show)
+        show_notifications
         [[ -e "${hidden}" ]] || exit 0
         now=$(names)
         if ! grep -qx '"Panel"' <<< "${now}"; then

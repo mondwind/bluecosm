@@ -3,8 +3,8 @@
 use bluecosm_shell::{
     applets::{Sign, Space, with_wheel},
     hub::{Spot, Tab},
-    islands::{Island, Item, Open},
-    kit::Icon,
+    islands::{HEIGHT, Island, Item, Open},
+    kit::{Colors, Icon},
     panel::{Applet, Place},
     power::Battery,
     sound::Direction,
@@ -29,7 +29,12 @@ impl Bar {
             let menu = screen.menu_at(place, self.now);
             let open = menu.map_or(Open::default(), |(_, open)| open);
             let menu = menu.map(|(menu, _)| menu);
-            let mut items = self.items(screen, place, place);
+            // Above a window in full screen, there is only what is new
+            let mut items = if screen.is_raised && place != Place::Middle {
+                Vec::new()
+            } else {
+                self.items(screen, place, place)
+            };
             for (index, item) in items.iter_mut().enumerate() {
                 item.is_apart = match item.applet {
                     Applet::QuickMenu => index > 0,
@@ -58,17 +63,21 @@ impl Bar {
                 items,
                 extras,
                 menu: menu.and_then(|menu| {
-                    let (content, width) = match menu.applet {
-                        Applet::Centre => self.hub(open.wide),
-                        applet => self.menu(applet)?,
+                    let note = self.pops.opened.as_ref();
+                    let (content, width) = match (menu.applet, note) {
+                        (Applet::Centre, Some(note)) => self.note_menu(note),
+                        (Applet::Centre, None) => self.hub(open.wide),
+                        (applet, _) => self.menu(applet)?,
                     };
                     let several = match menu.applet {
+                        Applet::Centre => usize::from(note.is_some()),
                         Applet::StatusArea => self.tray.menus,
                         _ => 0,
                     };
                     Some((content, (menu.applet, several), width))
                 }),
-                shared: (place == Place::Middle).then(|| self.panel.hub.row_width()),
+                shared: (place == Place::Middle && self.pops.opened.is_none())
+                    .then(|| self.panel.hub.row_width()),
                 open,
                 follows: self.quick.is_moving()
                     || self.tray.is_moving(self.now)
@@ -130,7 +139,7 @@ impl Bar {
         let system = &self.quick.system;
         match applet {
             Applet::Workspaces => Some(self.spaces(screen)),
-            Applet::Centre => Some(self.clock(screen)),
+            Applet::Centre => Some(self.middle(screen)),
             Applet::QuickMenu => {
                 let mut signs = Vec::new();
                 if let Some(icon) = system.network_icon() {
@@ -317,52 +326,44 @@ impl Bar {
         })
     }
 
-    /// What the closed hub shows. While it opens, all but the date and the time goes. The volume shows
-    /// here for a moment when it changes.
-    fn clock(&self, screen: &Screen) -> Element<'_, Message> {
-        let kit = self.kit;
+    /// What the closed hub shows. While it opens, all but the date and the time goes.
+    pub fn clock(&self, kit: Colors, screen: &Screen) -> Element<'_, Message> {
         let hub = &self.hub;
         let setup = &self.panel.hub;
         let menu = screen.menu_at(Place::Middle, self.now);
+        let menu = menu.filter(|_| self.pops.opened.is_none());
         let open = menu.map_or(0.0, |(_, open)| open.wide);
-        let content = match (self.volume_until, self.volume) {
-            (Some(_), Some((volume, _))) if open == 0.0 => {
-                kit.amount_in_hub(self.volume_icon().unwrap_or(Icon::Volume), volume)
-            }
-            _ => {
-                let playing = hub.song.as_ref().filter(|song| song.is_playing);
-                let song = playing.filter(|_| setup.song && setup.has(Tab::Music));
-                let shows = (1.0 - 2.0 * open).max(0.0);
-                let song = song.map(|song| kit.hub_song(&song.title, shows));
-                let shows_timer = setup.timer && setup.has(Tab::Timer);
-                let left = hub.glance().filter(|_| shows_timer);
-                let has_other = setup.date || song.is_some() || left.is_some();
-                let left = left.map(|left| kit.hub_left(&left, shows));
+        let playing = hub.song.as_ref().filter(|song| song.is_playing);
+        let song = playing.filter(|_| setup.song && setup.has(Tab::Music));
+        let shows = (1.0 - 2.0 * open).max(0.0);
+        let song = song.map(|song| kit.hub_song(&song.title, shows));
+        let shows_timer = setup.timer && setup.has(Tab::Timer);
+        let left = hub.glance().filter(|_| shows_timer);
+        let has_other = setup.date || song.is_some() || left.is_some();
+        let left = left.map(|left| kit.hub_left(&left, shows));
 
-                let time = self.time.datetime();
-                let mut date = self.formats.short_day(time);
-                if self.extras.weekday {
-                    date = format!("{}  {date}", self.formats.short_weekday(time));
-                }
-                // The clock itself opens the calendar, and has no need to say so
-                let spot = hub.spot.filter(|spot| *spot != Spot::Tab(Tab::Calendar));
-                let name = spot.filter(|_| open > 0.0).map(Spot::name);
-                let chosen = open * hub.shows(Tab::Calendar, self.now);
-                let date = kit.hub_date(date, name, (setup.date, open, chosen));
-                let shows_time = setup.time || !has_other || open > 0.0;
-                let time = self.formats.time(time, self.extras.seconds);
-                let time = shows_time.then(|| kit.hub_time(time, chosen));
-                row![]
-                    .push(song)
-                    .push(date)
-                    .push(time)
-                    .push(left)
-                    .align_y(iced::Alignment::Center)
-                    .into()
-            }
-        };
-        let press = Message::Open(screen.window, Place::Middle, Applet::Centre);
-        kit.hub_clock(content, press)
+        let time = self.time.datetime();
+        let mut date = self.formats.short_day(time);
+        if self.extras.weekday {
+            date = format!("{}  {date}", self.formats.short_weekday(time));
+        }
+        // The clock itself opens the calendar, and has no need to say so
+        let spot = hub.spot.filter(|spot| *spot != Spot::Tab(Tab::Calendar));
+        let name = spot.filter(|_| open > 0.0).map(Spot::name);
+        let chosen = open * hub.shows(Tab::Calendar, self.now);
+        let date = kit.hub_date(date, name, (setup.date, open, chosen));
+        let shows_time = setup.time || !has_other || open > 0.0;
+        let time = self.formats.time(time, self.extras.seconds);
+        let time = shows_time.then(|| kit.hub_time(time, chosen));
+        row![]
+            .push(song)
+            .push(date)
+            .push(time)
+            .push(left)
+            .align_y(iced::Alignment::Center)
+            .height(HEIGHT)
+            .padding([0, 12])
+            .into()
     }
 
     fn date_and_time(&self) -> String {

@@ -11,7 +11,7 @@
 //! are drawn does the lock go, so nothing flickers, and they turn into the desktop.
 
 mod drawn;
-mod field;
+
 mod scene;
 mod sitting;
 
@@ -28,6 +28,7 @@ use bluecosm_shell::{
     clock,
     config::DARK_MODE,
     day::Day,
+    field::{Dots, Field, PLACES},
     inbox::{self, Update as News},
     keyboard::Typing,
     kit::{self, Colors, Icon},
@@ -62,7 +63,7 @@ use iced_exwlshell::{
 use iced_wayland_subscriber::shell::{self, ShellEvent, ShellReceiver, ShellType};
 
 use drawn::{Clock, Paper};
-use field::{Dots, Field, PLACES};
+
 use scene::Scene;
 use sitting::Wish;
 
@@ -978,11 +979,10 @@ impl Program {
             News::Arrived(note) => {
                 self.notes.retain(|(id, _)| *id != note.id);
                 self.notes.insert(0, (note.id, None));
+                let id = note.id;
                 let name = note.desktop.unwrap_or(note.app);
                 let find = tokio::task::spawn_blocking(move || apps::icon(&[name]));
-                return Task::perform(find, move |icon| {
-                    Message::Icon(note.id, icon.ok().flatten())
-                });
+                return Task::perform(find, move |icon| Message::Icon(id, icon.ok().flatten()));
             }
             News::Gone(id) => self.notes.retain(|(known, _)| *known != id),
         }

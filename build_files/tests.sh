@@ -96,6 +96,11 @@ if [[ -x /usr/bin/bluecosm-lock ]]; then
     # What it asks who may unlock
     test -s /usr/lib/pam.d/cosmic-greeter || test -s /etc/pam.d/cosmic-greeter
 fi
+# So do the notifications of everybody else
+if [[ -x /usr/libexec/bluecosm/notifications ]]; then
+    [[ "$(realpath /usr/bin/cosmic-notifications)" == /usr/libexec/bluecosm/notifications ]]
+    [[ -x /usr/libexec/bluecosm/cosmic-notifications && ! -L /usr/libexec/bluecosm/cosmic-notifications ]]
+fi
 
 ### Homebrew
 systemctl is-enabled brew-setup.service

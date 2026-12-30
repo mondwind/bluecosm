@@ -10,6 +10,7 @@ mod hub;
 mod inbox;
 mod menus;
 mod pointing;
+mod pops;
 mod status;
 mod tray;
 
@@ -28,9 +29,11 @@ use bluecosm_shell::{
     islands::{self, Islands, Open, Setting, Unfold},
     keyboard::{self, Layout, Source, Typing},
     kit::{self, Colors},
+    levels,
     motion::Motion,
+    notify,
     panel::{Appearance, Applet, Edge, Panel, Place, Shape},
-    power::{self, Batteries},
+    power::{self, Batteries, Battery},
     quick_menu::{self, Menu},
     quiet::{self, Quiet},
     region::{Formats, Languages},
@@ -64,9 +67,8 @@ const NAME: &str = "bluecosm-panel";
 const HUB: &str = "hub";
 /// Between two turns of the wheel that go to another workspace
 const TURN: Duration = Duration::from_millis(220);
-/// How long the panel waits before it hides, and how long the volume shows
+/// How long the panel waits before it hides
 const LEAVES: Duration = Duration::from_millis(600);
-const VOLUME: Duration = Duration::from_millis(1800);
 /// How often it measures how busy the computer is, if that is in the panel
 const MEASURE: Duration = Duration::from_secs(3);
 
@@ -85,6 +87,8 @@ struct Screen {
     strip: Motion,
     hidden: Motion,
     is_pointed: bool,
+    /// Whether it is above a window in full screen, for a moment
+    is_raised: bool,
     /// When the pointer left
     left: Instant,
     /// Whether the surface covers the screen, for a menu
@@ -163,9 +167,8 @@ struct Bar {
     /// The size of islands, and how square they are at the edge
     gap: Motion,
     square: Motion,
-    /// The volume as it was, and until when a change shows
-    volume: Option<(u32, bool)>,
-    volume_until: Option<Instant>,
+    /// What takes the place of the clock for a moment
+    pops: pops::Pops,
     /// When it looks again whether something has to go, if that is planned
     looks_at: Option<Instant>,
     /// Whether what is on screen has to be drawn again
@@ -210,6 +213,7 @@ enum Message {
     ScreenKeyboard,
     Tray(tray::Message),
     Inbox(inbox::Message),
+    Pops(pops::Message),
     Clips(clips::Message),
     Hub(hub::Message),
     Pointing(pointing::Message),
@@ -309,6 +313,7 @@ fn is_quiet(message: &Message) -> bool {
         | Message::Point(..)
         | Message::Pointing(_)
         | Message::Inbox(inbox::Message::Update(_))
+        | Message::Pops(_)
         | Message::Clips(clips::Message::Update(_))
         | Message::Done(_)
         | Message::Nothing => true,
@@ -356,8 +361,7 @@ impl Bar {
             copied: clips::Copied::default(),
             gap: Motion::new(gap(&panel), 320),
             square: Motion::new(square(&panel), 320),
-            volume: None,
-            volume_until: None,
+            pops: pops::Pops::new(),
             looks_at: None,
             draws: false,
             arranges: false,
@@ -436,6 +440,12 @@ impl Bar {
         } else {
             Subscription::none()
         };
+        let levels = if self.panel.shows_volume {
+            Subscription::run(levels::follow)
+                .map(|level| Message::Pops(pops::Message::Level(level)))
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
             frames,
             clips,
@@ -453,8 +463,11 @@ impl Bar {
             Subscription::run(asked),
             Subscription::run(bluecosm_shell::tray::follow)
                 .map(|update| Message::Tray(tray::Message::Update(update))),
-            Subscription::run(bluecosm_shell::inbox::follow)
-                .map(|update| Message::Inbox(inbox::Message::Update(update))),
+            Subscription::run(notify::follow).map(|news| match news {
+                notify::News::Serves(service) => Message::Pops(pops::Message::Serves(service)),
+                notify::News::Update(update) => Message::Inbox(inbox::Message::Update(update)),
+            }),
+            levels,
             Subscription::run(desk::follow).map(Message::Desk),
             Subscription::run(seat::layout).map(Message::Source),
         ])
@@ -473,9 +486,16 @@ impl Bar {
             (
                 Part::Bluetooth,
                 self.panel.place_of(Applet::Bluetooth).is_some()
+                    // It may be airplane mode
+                    || self.quick.system.wifi.as_ref().is_some_and(|wifi| !wifi.on)
                     || self.hub.at.is_some() && self.hub.tab == Tab::Bluetooth,
             ),
-            (Part::PowerMode, self.shows(Applet::Battery)),
+            // A battery that is low offers to save power
+            (
+                Part::PowerMode,
+                self.shows(Applet::Battery)
+                    || self.batteries.own.as_ref().is_some_and(Battery::is_low),
+            ),
         ];
         for (part, is_needed) in others {
             if is_needed && !needs.contains(&part) {
@@ -503,6 +523,7 @@ impl Bar {
             || self.hub.is_moving(now)
             || self.tray.is_moving(now)
             || self.notes.is_moving(now)
+            || self.pops.is_moving(now)
             || self.square.is_moving(now)
             || self.screens.iter().any(|screen| screen.is_moving(now))
     }
@@ -553,7 +574,7 @@ impl Bar {
             .iter()
             .filter(|screen| self.panel.hides && !screen.is_pointed && now - screen.left < LEAVES);
         let leaves = leaves.map(|screen| screen.left + LEAVES);
-        let Some(next) = leaves.chain(self.volume_until).min() else {
+        let Some(next) = leaves.chain(self.pops.until()).min() else {
             return Task::none();
         };
         if self.looks_at.is_some_and(|planned| planned <= next) {
@@ -604,7 +625,8 @@ impl Bar {
                     self.draws |= self.hub.busy.take().is_some();
                 }
                 let task = self.quick.update(message).map(Message::Quick);
-                self.look_at_volume();
+                self.look_at_sound();
+                self.look_at_radios();
                 let in_menu = self.has_open_menu() && (is_sound || before != self.quick.system);
                 self.draws |= in_menu || glance != self.quick.glance();
                 return task;
@@ -649,13 +671,18 @@ impl Bar {
                     glance(&batteries) != glance(&self.batteries)
                 };
                 self.batteries = batteries;
+                self.look_at_charge();
             }
             Message::Pictures(pictures) => self.pictures.extend(pictures),
             Message::Source(source) => {
                 self.draws = self.source != source;
                 self.source = source;
+                return self.look_at_layout(source);
             }
-            Message::Layouts(layouts) => self.layouts = layouts,
+            Message::Layouts(layouts) => {
+                self.layouts = layouts;
+                self.name_layout();
+            }
             Message::ChooseSource(source) => {
                 let choose = tokio::task::spawn_blocking(move || {
                     seat::choose(source).map_err(|why| why.to_string())
@@ -669,6 +696,7 @@ impl Bar {
                 Ok(quiet) => {
                     self.quiet = quiet;
                     self.quick.do_not_disturb = quiet.is_on;
+                    self.look_at_quiet();
                 }
                 Err(why) => return Task::done(text_of(Err(why))),
             },
@@ -698,6 +726,7 @@ impl Bar {
                 self.draws = self.panel.place_of(Applet::Notifications).is_some();
                 return self.update_inbox(message);
             }
+            Message::Pops(message) => return self.update_pops(message),
             Message::Clips(message) => {
                 self.draws = self.shows(Applet::Clipboard);
                 self.update_clips(message);
@@ -782,6 +811,7 @@ impl Bar {
                 self.draws = sources != self.sources;
                 self.sources = sources;
             }
+            Setup::Touchpad => self.look_at_touchpad(),
             Setup::ScreenKeyboard => {
                 // It has a button of its own to hide it
                 let shows = SCREEN_KEYBOARD_ALWAYS.read();
@@ -808,22 +838,9 @@ impl Bar {
                 self.draws |= quiet != self.quiet;
                 self.quiet = quiet;
                 self.quick.do_not_disturb = quiet.is_on;
+                self.look_at_quiet();
             }
             Err(why) => eprintln!("Do Not Disturb can't be read: {why}"),
-        }
-    }
-
-    /// Shows the volume for a moment if it isn't as it was.
-    fn look_at_volume(&mut self) {
-        let muted = self.quick.sound.muted(Direction::Output) == Some(true);
-        let volume = self.quick.sound.volume().map(|volume| (volume, muted));
-        // The first time isn't a change
-        let is_change = self.volume.is_some() && volume != self.volume;
-        if is_change && self.panel.shows_volume && !self.shows(Applet::QuickMenu) {
-            self.volume_until = Some(self.now + VOLUME);
-        }
-        if volume.is_some() {
-            self.volume = volume;
         }
     }
 
@@ -888,12 +905,18 @@ impl Bar {
             self.quick.tidy();
         }
         match opened.applet {
-            Applet::InputSource if self.layouts.is_empty() => {
-                let find = tokio::task::spawn_blocking(keyboard::layouts);
-                Task::perform(find, |found| Message::Layouts(found.unwrap_or_default()))
-            }
+            Applet::InputSource => self.find_layouts(),
             _ => Task::none(),
         }
+    }
+
+    /// Reads the full names of all layouts, unless that happened already.
+    fn find_layouts(&self) -> Task<Message> {
+        if !self.layouts.is_empty() {
+            return Task::none();
+        }
+        let find = tokio::task::spawn_blocking(keyboard::layouts);
+        Task::perform(find, |found| Message::Layouts(found.unwrap_or_default()))
     }
 
     /// Lets an island grow for its menu.
@@ -986,6 +1009,7 @@ impl Bar {
                 strip: Motion::new(0.0, 320),
                 hidden: Motion::new(0.0, 300),
                 is_pointed: false,
+                is_raised: false,
                 left: self.now,
                 is_grown: false,
                 takes_all: false,
@@ -1026,21 +1050,24 @@ impl Bar {
         let now = self.now;
         self.gap.go(gap(&self.panel), now);
         self.square.go(square(&self.panel), now);
-        if self.volume_until.is_some_and(|until| until <= now) {
-            self.volume_until = None;
-            self.draws = true;
-        }
-        let mut tasks = Vec::new();
+        let mut tasks = vec![self.tidy_pops()];
         let is_held = self.pointing.is_held || self.arranges;
         for index in 0..self.screens.len() {
             let screen = &self.screens[index];
             let strip = f32::from(u8::from(self.is_one_line(screen)));
+            // A window in full screen covers the panel, so it comes in above that when there is news
+            let is_covered = self.is_covered(screen);
+            let comes = is_covered && (self.pops.shows_news() || screen.menu.is_some());
             let stays = screen.is_pointed
                 || screen.menu.is_some()
                 || self.arranges
-                || self.volume_until.is_some()
+                || self.pops.shows()
                 || now - screen.left < LEAVES;
-            let hides = self.panel.hides && !stays;
+            let hides = if is_covered {
+                !comes
+            } else {
+                self.panel.hides && !stays
+            };
             let (zone, height, window) = (self.zone(strip), self.height(), screen.window);
             let anchor = self.anchor();
             // COSMIC gives windows the new space only when the size of a panel changes with it
@@ -1049,6 +1076,17 @@ impl Bar {
             let screen = &mut self.screens[index];
             screen.strip.go(strip, now);
             screen.hidden.go(f32::from(u8::from(hides)), now);
+            let is_raised = comes || is_covered && screen.is_raised && screen.hidden.is_moving(now);
+            if screen.is_raised != is_raised {
+                screen.is_raised = is_raised;
+                let layer = if is_raised {
+                    Layer::Overlay
+                } else {
+                    Layer::Top
+                };
+                tasks.push(Task::done(Message::LayerChange { id: window, layer }));
+                self.draws = true;
+            }
             if !screen.open.opens() && !screen.open.is_moving(now) {
                 screen.menu = None;
             }
@@ -1092,7 +1130,20 @@ impl Bar {
                 }));
             }
         }
+        self.turn_pops();
         Task::batch(tasks)
+    }
+
+    /// Whether a window in full screen is in front of the panel
+    fn is_covered(&self, screen: &Screen) -> bool {
+        self.desk.active_on(&screen.display).is_some_and(|space| {
+            let mut windows = self.desk.windows_on(&space.id);
+            windows.any(|window| {
+                window.is_full_screen
+                    && !window.is_minimized
+                    && window.areas.contains_key(&screen.display)
+            })
+        })
     }
 
     fn is_one_line(&self, screen: &Screen) -> bool {
@@ -1111,7 +1162,11 @@ impl Bar {
         let Some(screen) = self.screens.iter().find(|it| it.window == window) else {
             return space().into();
         };
-        let strip = screen.strip.at(self.now);
+        let strip = if screen.is_raised {
+            0.0
+        } else {
+            screen.strip.at(self.now)
+        };
         let setting = Setting {
             edge: self.panel.edge,
             menus: self.panel.menus,

@@ -6,7 +6,10 @@ use std::collections::HashMap;
 use futures::{Stream, StreamExt};
 use zbus::{Connection, Variant};
 
-use crate::config::{self, Setting};
+use crate::{
+    config::{self, Setting},
+    panel::{self, Panel},
+};
 
 const COSMIC: &str = "com.system76.CosmicNotifications";
 /// How many are on screen at once, and how many of them can be from one app
@@ -102,6 +105,18 @@ impl Place {
             across,
             down,
             by_bell: true,
+        }
+    }
+
+    /// The clock of Bluecosm's panel
+    pub fn of_clock() -> Self {
+        let edge = match Panel::read().edge {
+            panel::Edge::Top => Edge::Top,
+            panel::Edge::Bottom => Edge::Bottom,
+        };
+        Self {
+            by_bell: false,
+            ..Self::on(edge, 1)
         }
     }
 

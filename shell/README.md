@@ -48,8 +48,13 @@ as the session. Run it a second time to close it.
 
 - On the left are the workspaces. The one in use shows a line for each of its windows, as wide as the
   window and at its height. Click a line to go to its window, or turn the wheel to change workspaces.
-- In the middle is the hub, with date and time, the song that plays and a timer that runs. A change of
-  the volume shows there too.
+- In the middle is the hub, with date and time, the song that plays and a timer that runs.
+- Its place also belongs to news for a moment: the volume, the brightness of screen and keyboard, a microphone
+  or touchpad that goes off, another keyboard layout, power that is plugged in, a battery that is low, airplane
+  mode and Do Not Disturb. The settings of the panel turn that off. Above a window in full screen, only this
+  shows.
+- Notifications show there too. Point at one to read all of it and to use its buttons, or click it to go to what
+  it is about. "+1" says how many others came with it. They are all in the list of the bell.
 - On the right are applets and the quick menu. A menu opens from its island, and other applets slide
   in next to its symbols. "Menus" in the settings of the panel is about how the two meet: as one box,
   with the name of the menu beside the symbols, or as two pieces with a gap between them. The hub follows it
@@ -96,9 +101,12 @@ it can hide. All of this is in `~/.config/bluecosm/panel.ron`.
 The status area has the icons of programs that run in the background. A click does what the program
 wants, and a right click opens its menu inside the island.
 
-The bell lists the notifications since the panel started. A click on one shows its app, but not what the
-notification is about, since only the panel that the session starts may tell an app that. Cleared ones can
-come back until the menu closes.
+The bell lists the notifications since the panel started. A click on one shows what it is about. Cleared ones
+can come back until the menu closes.
+
+The panel receives notifications itself (`src/notify.rs`). COSMIC's own service steps back for that in the
+image, as `system/cosmic-notifications.sh` says. Where it doesn't, the bell still lists all of them, COSMIC
+shows them, and a click only brings their app to the front, since COSMIC tells apps only what its own panel says.
 
 The clipboard has the last 30 things that you copied, also pictures and files. A click puts one back into
 the clipboard. It is kept while the clipboard is in the panel or the shelf in the hub. The things stay in memory only, and passwords from password managers are left out.
@@ -256,6 +264,8 @@ All programs share these files:
 - `src/banners.rs`: COSMIC's settings for banners, and a real one to try them
 - `src/clips.rs`: what was copied lately, for the panel
 - `src/inbox.rs`: the notifications that arrived, for the panel
+- `src/notify.rs`: the service that apps send notifications to
+- `src/levels.rs`: how bright the screen and the keyboard are, as soon as that changes
 - `src/notices.rs`: the controls of the Notifications page
 - `src/mixer.rs`: the controls of the Sound page
 - `src/lanes.rs`: the controls of the Panel & dock page, with applets that can be dragged
@@ -293,6 +303,8 @@ And each has its own:
 - `src/panel.rs`: what is in the panel and where
 - `src/islands.rs`: the islands, how they grow for a menu, the shape of the two, and dragging applets
 - `src/applets.rs`, `src/window_lines.rs` and `src/dotted.rs`: what applets are made of
+- `src/pops.rs`: what takes the place of the clock for a moment, and `src/stretch.rs` for how wide that gets.
+  `src/bar/pops.rs` has what shows when.
 - `src/tray.rs`: the icons and menus of the status area
 - `src/desk.rs`: workspaces and windows, as the compositor tells
 - `src/lock_screen/` and `src/pam.rs`: the lock screen, and how it checks a password

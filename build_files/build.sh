@@ -29,6 +29,13 @@ if [[ -x /usr/libexec/bluecosm/lock-screen ]]; then
     ln -s ../libexec/bluecosm/lock-screen /usr/bin/cosmic-greeter
 fi
 
+### Notifications
+# In the same way, COSMIC's own step back while Bluecosm's panel receives them
+if [[ -x /usr/libexec/bluecosm/notifications ]]; then
+    mv /usr/bin/cosmic-notifications /usr/libexec/bluecosm/cosmic-notifications
+    ln -s ../libexec/bluecosm/notifications /usr/bin/cosmic-notifications
+fi
+
 ### Homebrew
 # Unpacks itself at the first start. uupd does the updates, so Homebrew's own timers
 # stay off. The preset would switch them on at the first start of a new installation.
