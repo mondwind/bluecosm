@@ -2,7 +2,7 @@
 //! changes to them. COSMIC's programs watch the same files, so a change shows everywhere at once.
 
 use std::{
-    env, fs,
+    env, fs, io,
     path::{Path, PathBuf},
     sync::Mutex,
     time::SystemTime,
@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     config::Setting,
+    gnome,
     kit::Colors,
     look::{self, color},
 };
@@ -26,6 +27,7 @@ const TOOLKIT: &str = "com.system76.CosmicTk";
 const DENSITY: Setting<Density> = Setting::new(TOOLKIT, "interface_density", Density::Standard);
 /// COSMIC's programs take the height of their title bar from here
 const TITLE_BAR: Setting<Density> = Setting::new(TOOLKIT, "header_size", Density::Standard);
+/// Whether COSMIC gives GNOME's apps its own colours. Bluecosm does that instead, in `gnome`.
 const GNOME_APPS: Setting<bool> = Setting::new(TOOLKIT, "apply_theme_global", false);
 const CORNERS: Setting<Corners> = Setting::new(
     "com.system76.CosmicComp",
@@ -183,7 +185,7 @@ impl Looks {
             dark_theme: ThemeInUse::read(Mode::Dark)?,
             light_theme: ThemeInUse::read(Mode::Light)?,
             density: DENSITY.read(),
-            gnome_apps: GNOME_APPS.read(),
+            gnome_apps: gnome::is_on(),
             corners: CORNERS.read(),
         })
     }
@@ -233,14 +235,38 @@ impl Looks {
             TITLE_BAR.write(self.density)?;
             space_panels(self.density);
         }
-        if GNOME_APPS.read() != self.gnome_apps {
-            GNOME_APPS.write(self.gnome_apps)?;
+        if gnome::is_on() != self.gnome_apps {
+            gnome::turn(self.gnome_apps)?;
         }
         if CORNERS.read() != self.corners {
             CORNERS.write(self.corners)?;
         }
         Ok(())
     }
+}
+
+/// Stops COSMIC from writing a stylesheet for GNOME's apps, since Bluecosm's goes to the same place.
+pub(crate) fn stop_cosmic_css() -> io::Result<()> {
+    if GNOME_APPS.read() {
+        GNOME_APPS.write(false)?;
+    }
+    Ok(())
+}
+
+/// Changes the icons and the font of both themes from the first name to the second. Others stay.
+/// The list of themes doesn't hear of it, since it would make a theme of its own out of that.
+pub(crate) fn swap_stock(icons: [&str; 2], fonts: [&str; 2]) -> Result<(), String> {
+    for mode in Mode::ALL {
+        let mut parts = ThemeInUse::read(mode).map_err(|why| why.to_string())?.parts;
+        if parts.icon_theme == icons[0] {
+            parts.icon_theme = icons[1].to_owned();
+        }
+        if parts.font.family == fonts[0] {
+            parts.font.family = fonts[1].to_owned();
+        }
+        write_theme(mode, &parts).map_err(|why| why.to_string())?;
+    }
+    Ok(())
 }
 
 fn mode() -> Result<ThemeMode, cosmic_config::Error> {
@@ -487,7 +513,16 @@ impl Cards {
 
 /// Puts a theme to use, with its wallpaper.
 pub fn choose(id: &str) -> Result<(), String> {
-    say(store()?.activate(id)).map(drop)
+    say(store()?.activate(id))?;
+    keep_dressed()
+}
+
+/// Another theme comes with the icons and the font that it was made with, mostly COSMIC's.
+fn keep_dressed() -> Result<(), String> {
+    if gnome::is_on() {
+        gnome::dress().map_err(|why| why.to_string())?;
+    }
+    Ok(())
 }
 
 /// Goes back to a theme by its name. It may have got an id only when another one replaced it.
@@ -516,6 +551,11 @@ pub fn save_as(mode: Mode, name: &str) -> Result<(), String> {
 /// The theme goes back to how it was saved or installed, with its wallpaper. One that comes from
 /// settings of older versions doesn't know that, and goes back to COSMIC's own.
 pub fn reset(mode: Mode) -> Result<(), String> {
+    reset_all(mode)?;
+    keep_dressed()
+}
+
+fn reset_all(mode: Mode) -> Result<(), String> {
     let store = store()?;
     let name = ThemeInUse::read(mode).map_err(|why| why.to_string())?.name;
     let known = |bundles: Vec<cosmic_theme_bundle_config::Bundle>| {

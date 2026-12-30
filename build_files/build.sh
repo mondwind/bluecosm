@@ -10,7 +10,8 @@ cp -av /ctx/brew/. /
 # just: runs the ujust commands
 # jq: edits the signature policy below
 # git: Homebrew needs it
-dnf5 install -y just jq git
+# adw-gtk3-theme: gives older GNOME apps the shapes of the newer ones, for Bluecosm's desktop to colour
+dnf5 install -y just jq git adw-gtk3-theme
 
 # uupd: updates the system and Flatpaks in the background. It is not in Fedora,
 # so its repository is enabled for this one package only.
@@ -77,6 +78,8 @@ if [[ -f /usr/lib/systemd/system/flatpak-add-fedora-repos.service ]]; then
     systemctl disable flatpak-add-fedora-repos.service
     systemctl mask flatpak-add-fedora-repos.service
 fi
+# Bazaar and Blueshell come from there too, soon after the first start. The image can't hold Flatpaks.
+systemctl enable bluecosm-store.timer
 
 ### Automatic updates: uupd replaces rpm-ostree's own timer
 if [[ -f /usr/lib/systemd/system/rpm-ostreed-automatic.timer ]]; then

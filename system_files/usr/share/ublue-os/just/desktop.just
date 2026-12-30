@@ -52,6 +52,8 @@ uninstall-bluecosm-desktop:
     systemctl --user stop --quiet bluecosm-dock.service
     /usr/libexec/bluecosm/cosmic-panel show
     bluecosm-dock give-back
+    # Icons, font and stylesheet, also of GNOME's apps
+    bluecosm-saver --undress || true
     if [[ "$(readlink "${own}")" == "/usr/share/bluecosm/desktop/${entry}" ]]; then
         rm "${own}"
     fi

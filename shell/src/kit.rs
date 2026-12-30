@@ -284,6 +284,7 @@ icons! {
     Tray = "inbox",
     Undo = "undo-2",
     Unplugged = "unplug",
+    Updates = "refresh-cw",
     User = "user",
     Volume = "volume-2",
     VolumeLow = "volume-1",

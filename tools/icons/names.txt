@@ -1,0 +1,163 @@
+# Lucide's name for an icon, and the names that apps ask for it by, without "-symbolic"
+
+# Windows
+x: window-close cross-small cross-large
+minus: window-minimize list-remove value-decrease
+square: window-maximize
+copy: edit-copy copy
+
+# Moving around
+arrow-left: go-previous
+arrow-up: go-up
+arrow-down: go-down
+chevron-right: go-next pan-end right-large
+chevron-left: pan-start left-large
+chevron-down: pan-down
+chevron-up: pan-up
+house: go-home user-home
+menu: open-menu
+ellipsis: view-more-horizontal
+ellipsis-vertical: view-more
+panel-left: sidebar-show
+panel-right: sidebar-show-right
+external-link: external-link adw-external-link
+search: system-search edit-find
+layout-grid: view-grid view-app-grid
+list: view-list view-list-bullet
+arrow-down-wide-narrow: view-sort-descending
+arrow-up-narrow-wide: view-sort-ascending
+maximize-2: view-fullscreen
+minimize-2: view-restore
+zoom-in: zoom-in zoom-plus
+zoom-out: zoom-out zoom-minus
+scan: zoom-fit-best zoom-original
+refresh-cw: view-refresh software-update-available
+compass: explore
+library: library
+
+# Changing something
+plus: list-add value-increase tab-new
+check: object-select check-plain emblem-ok
+pencil: document-edit edit adw-entry-edit
+trash-2: user-trash edit-delete
+eraser: edit-clear-all
+delete: edit-clear
+scissors: edit-cut
+clipboard: edit-paste
+undo-2: edit-undo
+redo-2: edit-redo
+rotate-ccw: object-rotate-left adw-rotate-acw
+rotate-cw: object-rotate-right adw-rotate-cw
+settings: preferences-system emblem-system applications-system
+sliders-horizontal: preferences-other sliders-horizontal
+save: document-save
+download: folder-download document-import
+share-2: share emblem-shared
+send: document-send mail-send send-to
+printer: printer document-print
+paperclip: mail-attachment
+link: insert-link
+bookmark: user-bookmarks bookmark-new bookmark-outline
+star: non-starred star-outline-rounded
+heart: heart-outline-thick
+pin: view-pin
+
+# Files
+file: text-x-generic
+file-text: x-office-document
+file-plus: document-new
+folder: folder inode-directory
+folder-open: folder-open document-open
+folder-plus: folder-new
+clock: document-open-recent preferences-system-time
+file-image: image-x-generic
+image: folder-pictures
+music: folder-music audio-x-generic
+video: folder-videos
+file-stack: folder-documents
+hard-drive: drive-harddisk
+usb: drive-removable-media media-removable
+server: network-server folder-remote
+app-window: application-x-executable
+package: package-x-generic
+
+# What an app says
+info: dialog-information info-outline help-about social-info
+circle-question-mark: help-browser dialog-question help-faq
+triangle-alert: dialog-warning permissions-warning
+circle-alert: dialog-error
+lock: system-lock-screen changes-prevent channel-secure
+lock-open: changes-allow channel-insecure
+key-round: dialog-password
+shield-check: security-high app-safety-ok
+shield: security-medium app-safety-unknown
+shield-alert: security-low app-safety-unsafe
+eye: view-reveal
+eye-off: view-conceal
+bell: preferences-system-notifications
+bell-off: notifications-disabled
+circle-check: app-installed device-supported
+
+# Sound and pictures
+play: media-playback-start
+pause: media-playback-pause
+square-stop: media-playback-stop
+skip-forward: media-skip-forward
+skip-back: media-skip-backward
+shuffle: media-playlist-shuffle
+repeat: media-playlist-repeat
+volume-2: audio-volume-high audio-speakers
+volume-1: audio-volume-medium audio-volume-low
+volume-x: audio-volume-muted
+mic: audio-input-microphone permissions-microphone
+mic-off: microphone-disabled microphone-sensitivity-muted
+headphones: audio-headphones
+camera: camera-photo
+camera-off: camera-disabled
+webcam: camera-web
+
+# The computer
+monitor: video-display user-desktop computer device-support-desktop
+laptop: computer-laptop
+smartphone: phone smartphone2
+keyboard: input-keyboard
+mouse: input-mouse
+gamepad-2: input-gaming applications-games gamepad we-love-games
+wifi: network-wireless network-wireless-signal-excellent
+wifi-off: network-wireless-disabled network-wireless-offline
+ethernet-port: network-wired
+bluetooth: bluetooth bluetooth-active
+bluetooth-off: bluetooth-disabled
+gauge: power-profile-performance
+leaf: power-profile-power-saver
+scale: power-profile-balanced
+power: system-shutdown
+sun: display-brightness weather-clear
+moon: weather-clear-night
+globe: globe earth web-browser network-workgroup
+map-pin: location-services-active mark-location find-location
+map-pin-off: location-services-disabled
+
+# Kinds of apps
+terminal: utilities-terminal
+code: code
+puzzle: application-x-addon puzzle-piece
+wrench: applications-utilities
+flask-conical: applications-science
+graduation-cap: school
+palette: applications-graphics
+paintbrush: paintbrush
+calculator: accessories-calculator
+calendar: x-office-calendar
+newspaper: newspaper
+book-open: open-book
+bug: bug
+languages: translations
+accessibility: preferences-desktop-accessibility
+
+# People
+user: avatar-default adw-avatar-default person contacts
+users: system-users people community
+log-out: system-log-out application-exit adw-application-exit
+message-circle: user-available messaging
+mail: mail-unread

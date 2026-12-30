@@ -1,0 +1,5 @@
+# Settings of the app store, Bazaar. All of them:
+# https://gitlab.gnome.org/World/bazaar/-/blob/main/docs/overview.md
+
+# uupd updates the apps, together with the system
+hide-auto-update-options: true

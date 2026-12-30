@@ -631,6 +631,7 @@ impl State {
                         shown.to_string(),
                         crate::Message::Go(Page::AllApps),
                     ),
+                    kit.inner_page(Page::Extras.title(), "", crate::Message::Go(Page::Extras)),
                     kit.inner_page(Page::X11.title(), "", crate::Message::Go(Page::X11)),
                 ],
             },

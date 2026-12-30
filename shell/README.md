@@ -203,6 +203,9 @@ One window with every page in a quiet sidebar. So far it has these pages:
   and removing people. It needs AccountsService. Logging in automatically is a setting of the login screen,
   `/etc/greetd/cosmic-greeter.toml`, which `bluecosm-auto-login` writes. That program belongs in
   `/usr/libexec`, and `system/org.bluecosm.auto-login.policy` in `/usr/share/polkit-1/actions`.
+- Updates & storage: updates, the previous version, and unused files that can go. Optional apps are on a page of
+  their own, which opens from Apps, with the switch for virtual machines. What needs an administrator goes
+  through `/usr/libexec/bluecosm/bluecosm-helper`, which comes with the app in [app/](../app/README.md).
 - About: the name of the computer, its hardware and what runs on it. The names of graphics cards come from
   `hwdata` and `libdrm`. Changing the name needs systemd's `hostnamed`.
 - Accessibility: pointer size, shake to find, mono audio, magnifier options and the on-screen keyboard
@@ -212,6 +215,16 @@ try again, and its arrow says why.
 
 Both programs take their colours from COSMIC's themes. A theme that keeps COSMIC's own colours gets
 Bluecosm's instead.
+
+Apps made for GNOME get the same look while "GNOME apps look like Bluecosm" is on, on the Appearance page.
+`bluecosm-saver` writes a stylesheet from the theme in use to `~/.config/gtk-4.0/bluecosm` and
+`~/.config/gtk-3.0/bluecosm`, and links `gtk.css` to it. A `gtk.css` of your own steps aside, and comes back
+when you turn it off. Flatpaks may read both folders. The first time, the "Bluecosm" icons and Adwaita Sans take
+the place of COSMIC's own icons and font, for COSMIC's apps too. Older apps need `adw-gtk3-theme`. The icons are in
+`system_files/usr/share/icons/Bluecosm`, and `tools/icons/make.py` makes them.
+
+The terminal Blueshell gets the colours as its themes "Bluecosm Light" and "Bluecosm Dark". It uses them unless it
+has settings of its own.
 
 A password for a VPN is asked for each time, unless it is saved with the VPN, and isn't kept.
 
@@ -224,7 +237,8 @@ of a connection open `nm-connection-editor`, which is in the image.
 
 Run `bluecosm-settings` to open it, or add `wifi`, `bluetooth`, `network`, `appearance`, `wallpaper`,
 `sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`, `notifications`,
-`apps`, `time`, `language`, `users`, `about`, `panel`, `dock`,
+`apps`, `time`, `language`, `users`, `updates`, `previous-version`, `storage`, `optional-apps`, `about`,
+`panel`, `dock`,
 `workspaces`, `windows`, `displays` or `accessibility` for a page. Quick settings opens it
 too, if both programs are in the same folder or on the `PATH`.
 
@@ -249,6 +263,9 @@ All programs share these files:
 - `src/single.rs`: keeps one copy of a program open
 - `src/config.rs`: COSMIC's settings files
 - `src/themes.rs`: COSMIC's themes, and `src/look.rs` for the colours that follow from one
+- `src/gnome.rs`: the look of GNOME's apps, with the stylesheets in `src/gnome/`
+- `src/updates.rs`, `src/leftovers.rs`, `src/extras.rs`: updates, unused files and optional apps
+- `src/versions.rs`: the controls for those
 - `src/day.rs`: when the sun rises and sets
 - `src/files.rs`: the system's window for choosing a file
 - `src/sound.rs`: COSMIC's sound service

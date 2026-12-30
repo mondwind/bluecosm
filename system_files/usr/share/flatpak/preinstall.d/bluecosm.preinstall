@@ -1,0 +1,16 @@
+# The app store
+[Flatpak Preinstall io.github.kolunmi.Bazaar]
+Branch=stable
+
+# The terminal, from FlatPark. It opens containers, and shows pictures.
+[Flatpak Preinstall org.tunaos.blueshell]
+Branch=stable
+
+# Older GNOME apps from Flathub find their theme here. Bluecosm's desktop colours it.
+[Flatpak Preinstall org.gtk.Gtk3theme.adw-gtk3]
+Branch=3.22
+IsRuntime=true
+
+[Flatpak Preinstall org.gtk.Gtk3theme.adw-gtk3-dark]
+Branch=3.22
+IsRuntime=true

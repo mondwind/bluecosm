@@ -1,0 +1,13 @@
+[Icon Theme]
+Name=Bluecosm
+Comment=The line icons of Bluecosm's desktop, from Lucide
+Inherits=Cosmic,Adwaita,hicolor
+Example=folder
+Directories=symbolic
+
+[symbolic]
+Context=Actions
+Size=16
+MinSize=8
+MaxSize=512
+Type=Scalable
