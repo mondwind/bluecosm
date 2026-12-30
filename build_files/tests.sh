@@ -63,8 +63,8 @@ if "${helper}" something-else; then
 fi
 test -s /usr/share/polkit-1/actions/io.github.mondwind.Bluecosm.policy
 
-### Bluecosm's desktop, turned on per user by `ujust install-bluecosm-desktop`
-for name in panel quick-settings settings saver; do
+### Bluecosm's native desktop session (stock COSMIC stays untouched)
+for name in panel dock lock quick-settings settings display-numbers saver; do
     test -x "/usr/bin/bluecosm-${name}"
 done
 desktop=(/usr/bin/bluecosm-* /usr/libexec/bluecosm-auto-login)
@@ -80,20 +80,28 @@ done
 test -s /usr/share/polkit-1/actions/org.bluecosm.auto-login.policy
 test -s /usr/share/polkit-1/rules.d/bluecosm-time-zone.rules
 test -s /etc/geoclue/conf.d/90-bluecosm.conf
-# Off for everybody until they turn it on
-for name in panel saver; do
-    [[ "$(systemctl --global is-enabled "bluecosm-${name}.service" || true)" == disabled ]]
+# Session entrypoints live under /usr/libexec/bluecosm and leave /usr/bin/cosmic-* untouched
+session_scripts=(
+    /usr/libexec/bluecosm/bluecosm-session
+    /usr/libexec/bluecosm/session-bin/cosmic-panel
+    /usr/libexec/bluecosm/session-bin/cosmic-notifications
+    /usr/libexec/bluecosm/session-bin/cosmic-greeter
+    /usr/libexec/bluecosm/session-bin/cosmic-launcher
+)
+for script in "${session_scripts[@]}"; do
+    [[ "$(stat -c '%a %U' "${script}")" == "755 root" ]]
+    bash -n "${script}"
 done
-# COSMIC's panel and dock come back when a session ends, so that an older version of the system has them
-steps=(hide show)
-if [[ -e /usr/lib/systemd/user/bluecosm-hand-back.service ]]; then
-    grep -x 'Wants=bluecosm-hand-back.service' /usr/lib/systemd/user/bluecosm-panel.service
-    steps+=(hide leave)
-fi
-# Its settings take the place of COSMIC's by the name of this file, so COSMIC has to keep it
+for unit in bluecosm-session.target bluecosm-dock.service bluecosm-saver.service; do
+    test -s "/usr/lib/systemd/user/${unit}"
+done
+for removed in bluecosm-panel.service bluecosm-hand-back.service; do
+    test ! -e "/usr/lib/systemd/user/${removed}"
+done
+# Its settings take the place of COSMIC's via XDG_DATA_DIRS inside the Bluecosm session
 entry=com.system76.CosmicSettings.desktop
 test -s "/usr/share/applications/${entry}"
-test -s "/usr/share/bluecosm/desktop/${entry}"
+test -s "/usr/share/bluecosm/session/applications/${entry}"
 # What it gives to GNOME's apps
 test -s /usr/share/icons/Bluecosm/index.theme
 test -s /usr/share/icons/Bluecosm/symbolic/window-close-symbolic.svg
@@ -102,52 +110,32 @@ for theme in adw-gtk3 adw-gtk3-dark; do
 done
 command -v gsettings
 fc-list | grep -F 'Adwaita Sans'
-ujust --summary | grep -w install-bluecosm-desktop
-ujust --summary | grep -w uninstall-bluecosm-desktop
-# COSMIC's panel goes and comes back, and the dock stays
-home=$(mktemp -d)
-entries="${home}/.config/cosmic/com.system76.CosmicPanel/v1/entries"
-for step in "${steps[@]}"; do
-    HOME="${home}" /usr/libexec/bluecosm/cosmic-panel "${step}"
-    cat "${entries}"
-    grep '"Dock"' "${entries}"
-    if [[ "${step}" == hide ]]; then
-        ! grep '"Panel"' "${entries}" || exit 1
-    else
-        grep '"Panel"' "${entries}"
-    fi
-done
-rm -r "${home}"
-# The login screen and the lock screen of everybody else stay COSMIC's
-if [[ -x /usr/bin/bluecosm-lock ]]; then
-    [[ "$(realpath /usr/bin/cosmic-greeter)" == /usr/libexec/bluecosm/lock-screen ]]
-    [[ "$(stat -c '%a %U' /usr/libexec/bluecosm/lock-screen)" == "755 root" ]]
-    [[ -x /usr/libexec/bluecosm/cosmic-greeter && ! -L /usr/libexec/bluecosm/cosmic-greeter ]]
-    # What it asks who may unlock
-    test -s /usr/lib/pam.d/cosmic-greeter || test -s /etc/pam.d/cosmic-greeter
+if ujust --summary | grep -wE 'install-bluecosm-desktop|uninstall-bluecosm-desktop'; then
+    echo "Legacy bluecosm desktop ujust recipes are still present"
+    exit 1
 fi
-# So do the notifications of everybody else
-if [[ -x /usr/libexec/bluecosm/notifications ]]; then
-    [[ "$(realpath /usr/bin/cosmic-notifications)" == /usr/libexec/bluecosm/notifications ]]
-    [[ -x /usr/libexec/bluecosm/cosmic-notifications && ! -L /usr/libexec/bluecosm/cosmic-notifications ]]
-fi
+# What Bluecosm's lock screen asks who may unlock
+test -s /usr/lib/pam.d/cosmic-greeter || test -s /etc/pam.d/cosmic-greeter
+# Upstream COSMIC binaries must not be shadowed or wrapped
+rpm -V --nomtime cosmic-comp cosmic-greeter cosmic-notifications
 
 ### Window manager
 if [[ -e /usr/libexec/bluecosm/cosmic-comp ]]; then
-    for file in /usr/bin/cosmic-comp /usr/libexec/bluecosm/{,original/}cosmic-comp; do
+    for file in /usr/libexec/bluecosm/cosmic-comp /usr/libexec/bluecosm/session-bin/cosmic-comp; do
         [[ "$(stat -c '%a %U' "${file}")" == "755 root" ]]
     done
-    bash -n /usr/bin/cosmic-comp
+    bash -n /usr/libexec/bluecosm/session-bin/cosmic-comp
     libraries=$(ldd /usr/libexec/bluecosm/cosmic-comp)
     [[ "${libraries}" != *"not found"* ]] || { echo "${libraries}"; exit 1; }
-else
-    # COSMIC has another version, and its own window manager stays
-    rpm -V --nomtime cosmic-comp
 fi
-# The login screen crashes for someone whose last session is gone, so this one stays in any case
-test -s /usr/share/wayland-sessions/cosmic-original.desktop
-# The login screen takes the first name, unless someone chose another
-grep -h '^Name=' /usr/share/wayland-sessions/*.desktop | sort | head -n1 | grep -x 'Name=COSMIC'
+
+### Wayland sessions
+test -s /usr/share/wayland-sessions/bluecosm.desktop
+test -s /usr/share/wayland-sessions/cosmic.desktop
+test ! -e /usr/share/wayland-sessions/cosmic-original.desktop
+# The login screen selects the first name alphabetically (Bluecosm), keeping stock COSMIC as fallback
+grep -h '^Name=' /usr/share/wayland-sessions/*.desktop | sort | head -n1 | grep -x 'Name=Bluecosm'
+grep -h '^Name=' /usr/share/wayland-sessions/*.desktop | grep -x 'Name=COSMIC'
 
 ### Updates
 [[ "$(readlink /etc/systemd/system/boot.automount)" == /dev/null ]]

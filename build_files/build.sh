@@ -20,39 +20,19 @@ dnf5 install -y --enablerepo=copr:copr.fedorainfracloud.org:ublue-os:packages uu
 
 /ctx/virtual-machines.sh
 
-### Lock screen
-# COSMIC's session starts its lock screen by name. This one starts Bluecosm's for those who turned on
-# its desktop, and COSMIC's own for everybody else and for the login screen.
-# A shell that was built before it had a lock screen leaves COSMIC's as it is.
-if [[ -x /usr/libexec/bluecosm/lock-screen ]]; then
-    mv /usr/bin/cosmic-greeter /usr/libexec/bluecosm/cosmic-greeter
-    ln -s ../libexec/bluecosm/lock-screen /usr/bin/cosmic-greeter
-fi
-
-### Notifications
-# In the same way, COSMIC's own step back while Bluecosm's panel receives them
-if [[ -x /usr/libexec/bluecosm/notifications ]]; then
-    mv /usr/bin/cosmic-notifications /usr/libexec/bluecosm/cosmic-notifications
-    ln -s ../libexec/bluecosm/notifications /usr/bin/cosmic-notifications
-fi
-
 ### Window manager
-# Bluecosm's draws the title bars. It goes beside COSMIC's own, and a script starts one of them. It has to
-# be made from the version that COSMIC has here, or the two may not understand each other.
+# Bluecosm's draws the title bars and lives under /usr/libexec/bluecosm, only placed on PATH inside
+# the native Bluecosm session. /usr/bin/cosmic-comp stays untouched for the login screen and stock
+# COSMIC. It has to be made from the version that COSMIC has here, or the two may not understand each other.
 ours=$(< /ctx/comp/usr/libexec/bluecosm/cosmic-comp.version)
 theirs=$(rpm -q --qf '%{VERSION}' cosmic-comp)
 if [[ "${ours}" == "${theirs}" ]]; then
     cp -av /ctx/comp/. /
-    install -d /usr/libexec/bluecosm/original
-    mv /usr/bin/cosmic-comp /usr/libexec/bluecosm/original/cosmic-comp
-    mv /usr/libexec/bluecosm/start-compositor /usr/bin/cosmic-comp
 else
     echo "Bluecosm's window manager is for COSMIC ${ours}, and this is ${theirs}. See compositor/README.md"
     # Everybody would get this image by themselves, without the title bars and with the volume shown twice
     [[ "${ALLOW_COSMIC_COMPOSITOR:-}" == true ]] || exit 1
     echo "WARNING: This image has COSMIC's own window manager, as asked"
-    # The login screen crashes for someone whose last session is gone
-    cp -av /ctx/comp/usr/share/wayland-sessions/. /usr/share/wayland-sessions/
 fi
 
 ### Homebrew

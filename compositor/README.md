@@ -15,10 +15,14 @@ bar keep it. The settings are on the "Title bars" tab of Bluecosm's settings.
 
 ## COSMIC's own stays
 
-`cosmic-comp.sh` takes the place of `/usr/bin/cosmic-comp`, and starts COSMIC's own window manager if
+`cosmic-comp.sh` is installed to `/usr/libexec/bluecosm/session-bin/cosmic-comp`, which is only on `PATH`
+inside the native `Bluecosm` Wayland session. `/usr/bin/cosmic-comp` stays untouched for the login screen
+and for the stock `COSMIC` session.
 
-- Bluecosm's desktop is off for the account, so also on the login screen
-- "COSMIC with its own title bars" was chosen on the login screen, in the menu for sessions
+Inside the `Bluecosm` session, `cosmic-comp.sh` starts COSMIC's own window manager if
+
+- `BLUECOSM_COMPOSITOR=original` is set
+- Bluecosm's window manager binary is missing
 - Bluecosm's stopped within ten seconds of its last start. The start after that tries it again.
 
 ## New versions of COSMIC

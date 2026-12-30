@@ -309,7 +309,6 @@ dependencies = [
  "chrono",
  "cosmic-bg-config",
  "cosmic-config",
- "cosmic-settings-config",
  "cosmic-theme",
  "cosmic-theme-bundle-config",
  "futures",

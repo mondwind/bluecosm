@@ -3,20 +3,15 @@
 Bluecosm's own desktop interface, in Rust on standard [iced](https://iced.rs). It replaces what you
 see of COSMIC, and keeps COSMIC's window manager and background services underneath.
 
-It is a prototype. The system image includes it, switched off:
-
-- `ujust install-bluecosm-desktop` turns all of it on for your account: the panel with its quick menu,
-  the dock and the launcher, `bluecosm-saver` in the background, and the settings, which "Settings" in the
-  app library and the dock then opens. COSMIC's own panel, dock and launcher go.
-- `ujust uninstall-bluecosm-desktop` turns all of it off again and brings COSMIC's own back.
+Bluecosm is the default Wayland session (`Name=Bluecosm`). It scopes its wrappers and desktop entry
+overrides to that session's `PATH` (`/usr/libexec/bluecosm/session-bin`) and `XDG_DATA_DIRS`
+(`/usr/share/bluecosm/session`), leaving `/usr/bin/cosmic-*` and the stock `COSMIC` session
+untouched in the login screen as a fallback.
 
 [PERFORMANCE.md](PERFORMANCE.md) has the rules that keep the shell light, and how they are checked.
 
-If the panel or the dock keeps crashing, COSMIC's own comes back by itself until you log in again.
-
-COSMIC's own also come back whenever you log out or restart, and go when you log in. So a system version without
-these programs has a panel and a dock too. After a power cut they stay away: log in and out once, or run
-`ujust uninstall-bluecosm-desktop`, before you go back to such a version.
+If the panel or the lock screen keeps crashing, COSMIC's own takes over until you log in again.
+If Bluecosm's window manager stops within ten seconds of starting, the next start uses COSMIC's own once.
 
 ## Quick settings
 
@@ -105,9 +100,10 @@ wants, and a right click opens its menu inside the island.
 The bell lists the notifications since the panel started. A click on one shows what it is about. Cleared ones
 can come back until the menu closes.
 
-The panel receives notifications itself (`src/notify.rs`). COSMIC's own service steps back for that in the
-image, as `system/cosmic-notifications.sh` says. Where it doesn't, the bell still lists all of them, COSMIC
-shows them, and a click only brings their app to the front, since COSMIC tells apps only what its own panel says.
+The panel receives notifications itself (`crates/bluecosm-ui/src/services/notify.rs`). Inside the
+`Bluecosm` session, `session-bin/cosmic-notifications` exits cleanly so `cosmic-notifications` does
+not compete for `org.freedesktop.Notifications`. Where another server holds the bus name, the bell
+still lists notifications via monitoring.
 
 The clipboard has the last 30 things that you copied, also pictures and files. A click puts one back into
 the clipboard. It is kept while the clipboard is in the panel or the shelf in the hub. The things stay in memory only, and passwords from password managers are left out.
@@ -130,7 +126,6 @@ COSMIC's own panel should not run at the same edge. "Show keys while Super is he
 - The Super key opens the launcher, or `bluecosm-dock launcher` does. It finds apps, open windows, files in your
   home folder, settings and switches such as Wi-Fi and dark mode, and works out sums. What you open often
   comes first. The last line searches the web with DuckDuckGo. Nothing goes out before you choose it.
-- `bluecosm-dock give-back` brings COSMIC's dock and launcher back.
 
 ## Lock screen
 
@@ -149,8 +144,8 @@ shortcut, when nobody was there for a while, or before the computer sleeps. `blu
   back and locked at once. If it keeps crashing, COSMIC's lock screen takes over.
 - On the way out, the clock moves to its place in the panel.
 
-COSMIC's session starts it, as `system/cosmic-greeter.sh` says, but only for those who turned on Bluecosm's
-desktop. A change of that counts from the next time you log in. The login screen is still COSMIC's.
+Inside the `Bluecosm` session, `cosmic-session` starts it via `session-bin/cosmic-greeter`. The login
+screen and the stock `COSMIC` session still use upstream `/usr/bin/cosmic-greeter`.
 
 ## Settings
 
@@ -193,8 +188,7 @@ One window with every page in a quiet sidebar. So far it has these pages:
 - Panel & dock: the shape of `bluecosm-panel`, its applets and where they are, and how it looks. Drag an applet to
   another place, or move it with the arrow keys. A click shows what else it can do. The Dock
   tab sets up where the dock is, how it looks and which apps are pinned, and shows it on all displays as it
-  will look. The dock can take over how the panel looks, which `~/.config/bluecosm/dock.ron` keeps. With
-  COSMIC's own dock, its applets are there too.
+  will look. The dock can take over how the panel looks, which `~/.config/bluecosm/dock.ron` keeps.
 - Windows & workspaces: how workspaces lie next to each other on one or more displays, what Super does by itself,
   and how windows get the focus. The pictures above can be tried. The Title bars tab is about the buttons of
   windows, their side, and how title bars look. The window manager from [compositor/](../compositor/README.md)

@@ -3,14 +3,12 @@
 
 use std::{io, path::PathBuf};
 
-use cosmic_settings_config::shortcuts::{SystemActions, action::System as Does};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::config::{self, user_folder};
 use crate::desktop::panel::{Appearance, Panel, Shape};
 
-/// The list of COSMIC's panels, and the one that is the dock
-const PANELS: &str = "com.system76.CosmicPanel";
+/// The one that is the dock
 const DOCK: &str = "com.system76.CosmicPanel.Dock";
 const NAME: &str = "Dock";
 /// The applet with the apps, and where it keeps those that are pinned
@@ -318,40 +316,16 @@ impl Dock {
     }
 }
 
-fn panels() -> Vec<String> {
-    let panels = config::read(PANELS, "entries");
-    panels.unwrap_or_else(|| vec!["Panel".to_owned(), NAME.to_owned()])
-}
-
 pub fn is_on() -> bool {
-    let own = own();
-    own.replaces && !own.is_off || !own.replaces && cosmic_is_on()
-}
-
-/// Whether Bluecosm's dock is there in place of COSMIC's
-pub fn is_own() -> bool {
-    own().replaces
-}
-
-fn cosmic_is_on() -> bool {
-    panels().iter().any(|name| name == NAME)
+    !own().is_off
 }
 
 pub fn turn(on: bool) -> io::Result<()> {
-    let own = own();
-    if own.replaces {
-        return Own { is_off: !on, ..own }.write();
+    Own {
+        is_off: !on,
+        ..own()
     }
-    turn_cosmic(on)
-}
-
-fn turn_cosmic(on: bool) -> io::Result<()> {
-    let mut panels = panels();
-    panels.retain(|name| name != NAME);
-    if on {
-        panels.push(NAME.to_owned());
-    }
-    config::write(PANELS, "entries", &panels)
+    .write()
 }
 
 /// Sets the dock up as it was at first, also if its settings are gone.
@@ -365,8 +339,6 @@ pub fn restore() -> io::Result<()> {
 #[serde(default)]
 struct Own {
     looks_like_panel: bool,
-    /// Whether Bluecosm's dock took the place of COSMIC's, and is turned off itself
-    replaces: bool,
     is_off: bool,
 }
 
@@ -393,60 +365,6 @@ pub(crate) fn folders() -> Vec<PathBuf> {
         .into_iter()
         .chain([user_folder().join("bluecosm")])
         .collect()
-}
-
-/// What COSMIC runs for the key that opens the launcher
-const SHORTCUTS: &str = "com.system76.CosmicSettings.Shortcuts";
-const ACTIONS: &str = "system_actions";
-const LAUNCHER: &str = "bluecosm-dock launcher";
-
-/// Puts Bluecosm's dock and launcher in the place of COSMIC's. A dock that was off stays off.
-pub fn take_over() -> io::Result<()> {
-    let own = own();
-    let was_on = cosmic_is_on();
-    if was_on {
-        turn_cosmic(false)?;
-    }
-    if was_on || !own.replaces {
-        let own = Own {
-            replaces: true,
-            is_off: !was_on,
-            ..own
-        };
-        own.write()?;
-    }
-    // The rest stays what the system says
-    let mut actions: SystemActions = config::read_own(SHORTCUTS, ACTIONS)?.unwrap_or_default();
-    // Someone who chose another launcher keeps it
-    let is_usual = |launcher: &String| launcher == "cosmic-launcher";
-    if actions.get(&Does::Launcher).is_none_or(is_usual) {
-        actions.insert(Does::Launcher, LAUNCHER.to_owned());
-        config::write(SHORTCUTS, ACTIONS, &actions)?;
-    }
-    Ok(())
-}
-
-/// Brings COSMIC's own back.
-pub fn give_back() -> io::Result<()> {
-    let own = own();
-    if own.replaces {
-        turn_cosmic(!own.is_off)?;
-        let own = Own {
-            replaces: false,
-            is_off: false,
-            ..own
-        };
-        own.write()?;
-    }
-    let mut actions: SystemActions = config::read_own(SHORTCUTS, ACTIONS)?.unwrap_or_default();
-    if actions
-        .get(&Does::Launcher)
-        .is_some_and(|it| it == LAUNCHER)
-    {
-        actions.remove(&Does::Launcher);
-        config::write(SHORTCUTS, ACTIONS, &actions)?;
-    }
-    Ok(())
 }
 
 fn own_file() -> PathBuf {

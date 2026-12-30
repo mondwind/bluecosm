@@ -1,6 +1,0 @@
-[Unit]
-Description=Bring back COSMIC's own dock and launcher
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/bluecosm-dock give-back

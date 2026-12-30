@@ -1,19 +1,18 @@
 #!/usr/bin/env bash
-# Starts the window manager. Bluecosm's desktop gets COSMIC's with Bluecosm's title bars, and everything
-# else COSMIC's own: the login screen, and accounts without Bluecosm's desktop.
-# It goes to /usr/bin/cosmic-comp. COSMIC's session starts that, and passes on a socket, which only
-# "exec" keeps open.
+# Starts the window manager inside Bluecosm's session. It goes to
+# /usr/libexec/bluecosm/session-bin/cosmic-comp, leaving /usr/bin/cosmic-comp untouched for the
+# login screen and stock COSMIC. `cosmic-session` passes on a socket, which only `exec` keeps open.
 set -uo pipefail
 
-folder="${BLUECOSM_COMPOSITORS:-/usr/libexec/bluecosm}"
+ours="${BLUECOSM_COMP_BIN:-/usr/libexec/bluecosm/cosmic-comp}"
+original="${BLUECOSM_ORIGINAL_COMP_BIN:-/usr/bin/cosmic-comp}"
 # Here from the start until it has run for a few seconds, see steady.rs
 starts="${XDG_STATE_HOME:-${HOME:-}/.local/state}/bluecosm/compositor-starts"
 
-# "COSMIC with its own title bars" on the login screen sets this
 if [[ "${BLUECOSM_COMPOSITOR:-}" == original ]]; then
     why="it was chosen"
-elif ! timeout 3 systemctl --user is-enabled --quiet bluecosm-panel.service 2> /dev/null; then
-    why="Bluecosm's desktop is off"
+elif [[ ! -x "${ours}" ]]; then
+    why="Bluecosm's window manager is not installed"
 elif [[ -e "${starts}" ]]; then
     # Only this time, so that a new version gets another try
     rm -f "${starts}"
@@ -22,7 +21,7 @@ elif ! { mkdir -p "${starts%/*}" && : > "${starts}"; } 2> /dev/null; then
     why="${starts} can't be written"
 else
     export BLUECOSM_COMPOSITOR_STARTS="${starts}"
-    exec "${folder}/cosmic-comp" "$@"
+    exec "${ours}" "$@"
 fi
 echo "Using COSMIC's own window manager, because ${why}" >&2
-exec "${folder}/original/cosmic-comp" "$@"
+exec "${original}" "$@"
