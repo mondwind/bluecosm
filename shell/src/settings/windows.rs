@@ -708,7 +708,7 @@ impl State {
                     ),
                     kit.toggle(MINIMIZE, None, bar.minimize, Message::Minimize.into()),
                     kit.toggle(MAXIMIZE, None, bar.maximize, Message::Maximize.into()),
-                    kit.remark("COSMIC's own apps only follow which buttons there are."),
+                    kit.remark("COSMIC's own apps only follow which buttons there are. Apps made for GNOME change their look when they open again."),
                 ],
             ),
             group(

@@ -10,6 +10,8 @@ COPY cosign.pub /cosign.pub
 COPY --from=ghcr.io/mondwind/bluecosm-app:latest / /app
 # Bluecosm's desktop, built from shell/ by its own workflow
 COPY --from=ghcr.io/mondwind/bluecosm-shell:latest / /shell
+# COSMIC's window manager with Bluecosm's title bars, built from compositor/ by its own workflow
+COPY --from=ghcr.io/mondwind/bluecosm-comp:latest / /comp
 # Homebrew, packed by Universal Blue: https://github.com/ublue-os/brew
 # The digest only fixes the version it starts with. Homebrew updates itself after that.
 COPY --from=ghcr.io/ublue-os/brew:latest@sha256:f125ff47eccf26582d808605a6ec432e9c26fd1a98f1f45658fcd29e683abd4b /system_files /brew

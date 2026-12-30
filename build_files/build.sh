@@ -30,6 +30,20 @@ if [[ -x /usr/libexec/bluecosm/lock-screen ]]; then
     ln -s ../libexec/bluecosm/lock-screen /usr/bin/cosmic-greeter
 fi
 
+### Window manager
+# Bluecosm's draws the title bars. It goes beside COSMIC's own, and a script starts one of them. It has to
+# be made from the version that COSMIC has here, or the two may not understand each other.
+ours=$(< /ctx/comp/usr/libexec/bluecosm/cosmic-comp.version)
+theirs=$(rpm -q --qf '%{VERSION}' cosmic-comp)
+if [[ "${ours}" == "${theirs}" ]]; then
+    cp -av /ctx/comp/. /
+    install -d /usr/libexec/bluecosm/original
+    mv /usr/bin/cosmic-comp /usr/libexec/bluecosm/original/cosmic-comp
+    mv /usr/libexec/bluecosm/start-compositor /usr/bin/cosmic-comp
+else
+    echo "WARNING: No title bars from Bluecosm: they are for COSMIC ${ours}, and this is ${theirs}. See compositor/README.md"
+fi
+
 ### Homebrew
 # Unpacks itself at the first start. uupd does the updates, so Homebrew's own timers
 # stay off. The preset would switch them on at the first start of a new installation.

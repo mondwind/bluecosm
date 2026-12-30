@@ -186,7 +186,8 @@ One window with every page in a quiet sidebar. So far it has these pages:
 - Windows & workspaces: how workspaces lie next to each other on one or more displays, what Super does by itself,
   and how windows get the focus. The pictures above can be tried. The Title bars tab is about the buttons of
   windows, their side, and how title bars look. The window manager from [compositor/](../compositor/README.md)
-  draws them. With COSMIC's own, only which buttons there are has an effect on other windows.
+  draws them. With COSMIC's own, only which buttons there are has an effect on other windows. Apps made for
+  GNOME follow through their stylesheet, once they open again.
 - Displays: where the displays are next to each other, and the resolution, refresh rate, scale and orientation
   of each, through `cosmic-randr`. Anything that could leave a screen dark goes back after ten seconds unless
   you keep it. `bluecosm-display-numbers` shows which display is which. COSMIC has one brightness for all

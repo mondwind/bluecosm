@@ -14,7 +14,13 @@ use tokio::{
     time::{Instant, timeout_at},
 };
 
-use crate::{clock, config, dock, keyboard, panel, quiet, themes, wallpapers};
+use crate::{
+    clock,
+    config::{self, MINIMIZE_BUTTON},
+    dock, keyboard, panel, quiet, themes,
+    title_bar::STYLE,
+    wallpapers,
+};
 
 /// A theme is many files. This is how long none of them may change until it counts as whole, and
 /// how long that may take at most.
@@ -38,6 +44,8 @@ pub enum Part {
     Dock,
     /// What the displays show behind everything
     Wallpaper,
+    /// The title bars of windows, and the buttons in them
+    TitleBars,
 }
 
 /// Where the settings are, and the name of the file if the others there are about something else
@@ -71,6 +79,7 @@ impl Part {
             Self::Wallpaper => whole(wallpapers::folders()).collect(),
             Self::Typing => vec![keyboard::place()],
             Self::ScreenKeyboard => whole(vec![config::SCREEN_KEYBOARD_ALWAYS.folder()]).collect(),
+            Self::TitleBars => whole(vec![STYLE.folder(), MINIMIZE_BUTTON.folder()]).collect(),
         }
     }
 }

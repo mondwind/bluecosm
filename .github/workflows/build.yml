@@ -33,7 +33,7 @@ on:
       - '.github/workflows/build-shell.yml'
   # A new version of the app or the desktop was published, and the image takes them from there
   workflow_run:
-    workflows: [Build app, Build shell]
+    workflows: [Build app, Build shell, Build compositor]
     types: [completed]
     branches:
       - main
