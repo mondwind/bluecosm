@@ -48,6 +48,7 @@ use bluecosm_shell::{
     symbol::Symbol,
     system::{self, Change, Details, System},
     themes::Mode,
+    title_bar::{Button, Buttons},
 };
 use iced::{
     Color, Element, Length, Size, Subscription, Task, Theme,
@@ -72,6 +73,8 @@ const ROOMY: f32 = 660.0;
 const TIGHT: f32 = 450.0;
 /// So much room there has to be for the long names of tabs next to the title
 const ROOM_FOR_TABS: f32 = 540.0;
+/// And for three of them after a long title
+const ROOM_FOR_MORE_TABS: f32 = 640.0;
 /// The same for the whole names of two displays
 const ROOM_FOR_NAMES: f32 = 580.0;
 /// From this height a picture stays above its page when that scrolls
@@ -409,6 +412,7 @@ pub enum Message {
     Ignore,
     Move,
     Resize(Direction),
+    Minimize,
     Maximize,
     Maximized(bool),
     Resized(Size),
@@ -571,6 +575,7 @@ impl Window {
             Some("hub") => Page::Panel(panel::Tab::Hub),
             Some("workspaces") => Page::Windows(windows::Tab::Workspaces),
             Some("windows") => Page::Windows(windows::Tab::Windows),
+            Some("title-bars") => Page::Windows(windows::Tab::TitleBars),
             Some("dock") => Page::Panel(panel::Tab::Dock),
             Some("displays") => Page::Displays,
             Some("accessibility") => Page::Accessibility,
@@ -1016,6 +1021,9 @@ impl Window {
             Message::Resize(direction) => {
                 return window::latest().and_then(move |id| window::drag_resize(id, direction));
             }
+            Message::Minimize => {
+                return window::latest().and_then(|id| window::minimize(id, true));
+            }
             Message::Maximize => return window::latest().and_then(window::toggle_maximize),
             Message::Opened(id) => {
                 let blur =
@@ -1192,6 +1200,15 @@ impl Window {
             mix(NARROW, WIDE, self.names.at(self.now))
         };
         let room = self.size.width - sidebar - 1.0;
+        let bar = self.windows.title_bar();
+        let buttons = Buttons::new(bar, kit, |button| match button {
+            Button::Minimize => Message::Minimize,
+            Button::Maximize | Button::Restore => Message::Maximize,
+            Button::Close => Message::Close,
+        });
+        let buttons = buttons.maximized(self.maximized);
+        // What is next to the title has this much
+        let beside = room - buttons.width();
         let title = kit.title(if searching {
             "Results"
         } else {
@@ -1207,7 +1224,7 @@ impl Window {
             Page::Mouse(_) if room >= TIGHT => Some(self.mouse.tabs(kit)),
             Page::Time(_) if room >= ROOM_FOR_TABS => Some(self.time.tabs(kit)),
             Page::Panel(tab) if room >= TIGHT => Some(panel::tabs(kit, tab)),
-            Page::Windows(_) if room >= ROOM_FOR_TABS => Some(self.windows.tabs(kit)),
+            Page::Windows(_) if beside >= ROOM_FOR_MORE_TABS => Some(self.windows.tabs(kit)),
             Page::Displays if room >= TIGHT => self.displays.tabs(kit, room >= ROOM_FOR_NAMES),
             _ => None,
         };
@@ -1217,7 +1234,7 @@ impl Window {
             .align_y(iced::Center);
         let kit = kit.narrow(room < TIGHT);
         let width = page_width(room, searching || self.page.is_list());
-        let top = kit.page_top(room, width, title, Message::Close);
+        let top = kit.page_top(room, width, title, (buttons, bar.side));
         let top = mouse_area(top)
             .on_press(Message::Move)
             .on_double_click(Message::Maximize);
@@ -1300,7 +1317,7 @@ impl Window {
             Page::Mouse(_) if room < TIGHT => Some(self.mouse.tabs(kit)),
             Page::Time(_) if room < ROOM_FOR_TABS => Some(self.time.tabs(kit)),
             Page::Panel(tab) if room < TIGHT => Some(panel::tabs(kit, tab)),
-            Page::Windows(_) if room < ROOM_FOR_TABS => Some(self.windows.tabs(kit)),
+            Page::Windows(_) if beside < ROOM_FOR_MORE_TABS => Some(self.windows.tabs(kit)),
             Page::Displays if room < TIGHT => self.displays.tabs(kit, false),
             _ => None,
         };

@@ -80,6 +80,7 @@ pub mod system;
 pub mod themes;
 mod tile;
 pub mod timer;
+pub mod title_bar;
 pub mod todo;
 pub mod tray;
 pub mod wallpapers;

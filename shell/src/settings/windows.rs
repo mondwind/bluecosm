@@ -1,5 +1,5 @@
-//! The Windows & workspaces page: a tab for how workspaces work, and one for windows. The pictures
-//! above act out what is set.
+//! The Windows & workspaces page: a tab for how workspaces work, one for windows and one for their
+//! title bars. The pictures above act out what is set.
 
 use std::{
     io,
@@ -22,6 +22,7 @@ use bluecosm_shell::{
     page::Group,
     shortcuts::{self, Action, All, System as SystemAction, only_super},
     stage::Pointer,
+    title_bar::{self, Buttons, Side, Style, Title, TitleBar},
     wallpapers::{self, Display},
 };
 use iced::{Element, Point, Task, Vector};
@@ -34,10 +35,13 @@ const SEPARATE: &str = "Displays have separate workspaces";
 const WRAP: &str = "Go from the last workspace to the first";
 const SUPER: &str = "Super key action";
 const PULL: &str = "Floating windows gravitate to nearby edges";
-const SYSTEM_HEADERS: &str = "Use system window headers when possible";
+const SYSTEM_HEADERS: &str = "Use system title bars when possible";
 const HINT: &str = "Show active window hint";
 const MAXIMIZE: &str = "Show maximize button";
 const MINIMIZE: &str = "Show minimize button";
+const HEIGHT: &str = "Height";
+const TINT: &str = "Tint the active window";
+const APP_ICON: &str = "Show app icon";
 const FOLLOWS: &str = "Focus follows cursor";
 const DELAY: &str = "Delay";
 const GOES_ALONG: &str = "Cursor follows focus";
@@ -47,6 +51,8 @@ const EDGE: u32 = 10;
 /// One step of the delay, in milliseconds, and the most it can be
 const DELAY_STEP: u32 = 25;
 const MOST_DELAY: u32 = 1000;
+/// One step of the height of title bars, in pixels
+const HEIGHT_STEP: u32 = 2;
 /// How long the pictures show things that come and go
 const TYPES: Duration = Duration::from_millis(900);
 const OPENS: Duration = Duration::from_millis(1900);
@@ -54,6 +60,7 @@ const BUMPS: Duration = Duration::from_millis(140);
 
 const SPACES: Page = Page::Windows(Tab::Workspaces);
 const WINDOWS: Page = Page::Windows(Tab::Windows);
+const TITLE_BARS: Page = Page::Windows(Tab::TitleBars);
 pub const SETTINGS: &[Found] = &[
     Found(SPACES, "Action on typing in the workspaces overview"),
     Found(SPACES, SPAN),
@@ -62,12 +69,18 @@ pub const SETTINGS: &[Found] = &[
     Found(SPACES, WRAP),
     Found(WINDOWS, SUPER),
     Found(WINDOWS, PULL),
-    Found(WINDOWS, SYSTEM_HEADERS),
     Found(WINDOWS, HINT),
-    Found(WINDOWS, MAXIMIZE),
-    Found(WINDOWS, MINIMIZE),
     Found(WINDOWS, FOLLOWS),
     Found(WINDOWS, GOES_ALONG),
+    Found(TITLE_BARS, "Buttons of windows"),
+    Found(TITLE_BARS, "Side of the window buttons"),
+    Found(TITLE_BARS, MINIMIZE),
+    Found(TITLE_BARS, MAXIMIZE),
+    Found(TITLE_BARS, "Height of title bars"),
+    Found(TITLE_BARS, TINT),
+    Found(TITLE_BARS, "Title in title bars"),
+    Found(TITLE_BARS, APP_ICON),
+    Found(TITLE_BARS, SYSTEM_HEADERS),
 ];
 
 const ON_TYPING: [(OnTyping, &str); 3] = [
@@ -82,11 +95,19 @@ const ON_SUPER: [(Option<SystemAction>, &str); 4] = [
     (None, "None"),
 ];
 
-/// The two halves of the page
+const STYLES: [(Style, &str); 4] = [
+    (Style::Plain, "Plain"),
+    (Style::Round, "Round"),
+    (Style::Lines, "Lines"),
+    (Style::Leaf, "Leaf"),
+];
+
+/// The parts of the page
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Tab {
     Workspaces,
     Windows,
+    TitleBars,
 }
 
 #[derive(Debug, Clone)]
@@ -103,6 +124,12 @@ pub enum Message {
     Hint,
     Maximize,
     Minimize,
+    Style(Style),
+    Side(Side),
+    Title(Title),
+    AppIcon,
+    Tint,
+    Height(u32),
     Follows,
     Delay(u32),
     GoesAlong,
@@ -142,8 +169,6 @@ struct Values {
     pull: u32,
     headers: Headers,
     hint: bool,
-    maximize: bool,
-    minimize: bool,
     follows: bool,
     delay: u32,
     goes_along: bool,
@@ -157,8 +182,6 @@ impl Values {
             pull: EDGE_PULL.read(),
             headers: HEADERS.read(),
             hint: ACTIVE_HINT.read(),
-            maximize: MAXIMIZE_BUTTON.read(),
-            minimize: MINIMIZE_BUTTON.read(),
             follows: FOCUS_FOLLOWS_CURSOR.read(),
             delay: FOCUS_DELAY.read().try_into().unwrap_or(MOST_DELAY),
             goes_along: CURSOR_FOLLOWS_FOCUS.read(),
@@ -191,6 +214,8 @@ struct Scene {
 pub struct State {
     tab: Option<Tab>,
     values: Values,
+    /// Also while another page is open, since this window has a title bar too
+    bar: TitleBar,
     open: Shown<Fold>,
     scene: Scene,
 }
@@ -200,6 +225,7 @@ impl State {
         Self {
             tab: None,
             values: Values::read(),
+            bar: TitleBar::read(),
             open: Shown::new(240),
             scene: Scene {
                 screens: Vec::new(),
@@ -239,9 +265,14 @@ impl State {
 
     /// Follows the files, since COSMIC can change them too.
     pub fn refresh(&mut self) {
+        self.bar = TitleBar::read();
         if self.tab.is_some() {
             self.values = Values::read();
         }
+    }
+
+    pub fn title_bar(&self) -> TitleBar {
+        self.bar
     }
 
     pub fn is_moving(&self, now: Instant) -> bool {
@@ -333,8 +364,26 @@ impl State {
                 self.values.headers = headers;
             }
             Message::Hint => flip(ACTIVE_HINT, &mut self.values.hint),
-            Message::Maximize => flip(MAXIMIZE_BUTTON, &mut self.values.maximize),
-            Message::Minimize => flip(MINIMIZE_BUTTON, &mut self.values.minimize),
+            Message::Maximize => flip(MAXIMIZE_BUTTON, &mut self.bar.maximize),
+            Message::Minimize => flip(MINIMIZE_BUTTON, &mut self.bar.minimize),
+            Message::Style(style) => {
+                save(title_bar::STYLE, style);
+                self.bar.style = style;
+            }
+            Message::Side(side) => {
+                save(title_bar::SIDE, side);
+                self.bar.side = side;
+            }
+            Message::Title(title) => {
+                save(title_bar::TITLE, title);
+                self.bar.title = title;
+            }
+            Message::AppIcon => flip(title_bar::ICON, &mut self.bar.icon),
+            Message::Tint => flip(title_bar::TINT, &mut self.bar.tint),
+            Message::Height(steps) => {
+                self.bar.height = title_bar::LOWEST + steps * HEIGHT_STEP;
+                save(title_bar::HEIGHT, self.bar.height);
+            }
             Message::Follows => {
                 flip(FOCUS_FOLLOWS_CURSOR, &mut self.values.follows);
                 self.scene.clear();
@@ -473,7 +522,11 @@ impl State {
     // What shows
 
     pub fn tabs(&self, kit: Colors) -> Element<'_, crate::Message> {
-        let tabs = [(Tab::Workspaces, "Workspaces"), (Tab::Windows, "Windows")];
+        let tabs = [
+            (Tab::Workspaces, "Workspaces"),
+            (Tab::Windows, "Windows"),
+            (Tab::TitleBars, "Title bars"),
+        ];
         kit.tabs(tabs.map(|(tab, name)| {
             let go = crate::Message::Go(Page::Windows(tab));
             (name, self.tab == Some(tab), go)
@@ -508,7 +561,9 @@ impl State {
             let on_step = |screen, on| Message::Step(screen, on).into();
             return Some(picture.view(kit, width, on_step));
         }
-        let usual = if values.follows {
+        let usual = if self.tab == Some(Tab::TitleBars) {
+            "Windows change right away, also this one"
+        } else if values.follows {
             "Point at a window to focus it"
         } else {
             "Click a window to focus it"
@@ -521,14 +576,13 @@ impl State {
             looks: Looks {
                 system_headers: values.headers == Headers::ServerSide,
                 hint: values.hint,
-                maximize: values.maximize,
-                minimize: values.minimize,
+                bar: self.bar,
             },
             at: scene.at,
             is_held: scene.grip.is_some(),
             focus: scene.focus,
             waits,
-            pointer: (!scene.is_over).then_some(scene.pointer),
+            pointer: (!scene.is_over && self.tab == Some(Tab::Windows)).then_some(scene.pointer),
             over: scene.over,
             caption: scene.said.unwrap_or(usual),
         };
@@ -539,6 +593,7 @@ impl State {
     pub fn view(&self, kit: Colors, now: Instant) -> Element<'_, crate::Message> {
         let groups = match self.tab {
             Some(Tab::Windows) => self.view_windows(kit, now),
+            Some(Tab::TitleBars) => self.view_title_bars(kit),
             _ => self.view_workspaces(kit, now),
         };
         kit.groups(groups)
@@ -601,28 +656,15 @@ impl State {
         let other = values.on_super.as_ref().filter(|_| !known);
         let other = other.map(shortcuts::name);
         let mut first = self.super_key(kit, now, &mut on_super, other);
-        first.extend([
-            kit.toggle(PULL, None, values.pull > 0, Message::Pull.into()),
-            kit.toggle(
-                SYSTEM_HEADERS,
-                Some("Applications may use their own window headers in some cases"),
-                values.headers == Headers::ServerSide,
-                Message::Headers.into(),
-            ),
-        ]);
-
-        let mut controls = vec![kit.toggle(HINT, None, values.hint, Message::Hint.into())];
+        first.push(kit.toggle(PULL, None, values.pull > 0, Message::Pull.into()));
+        first.push(kit.toggle(HINT, None, values.hint, Message::Hint.into()));
         if values.hint {
-            controls.push(kit.inner_page(
+            first.push(kit.inner_page(
                 "Size and color of the hint",
                 "Appearance",
                 crate::Message::Go(Page::Appearance),
             ));
         }
-        controls.extend([
-            kit.toggle(MAXIMIZE, None, values.maximize, Message::Maximize.into()),
-            kit.toggle(MINIMIZE, None, values.minimize, Message::Minimize.into()),
-        ]);
 
         let follows = Message::Follows.into();
         let mut focus = vec![kit.toggle(FOLLOWS, None, values.follows, follows)];
@@ -642,10 +684,77 @@ impl State {
             values.goes_along,
             Message::GoesAlong.into(),
         ));
+        vec![group(None, first), group(Some("Focus navigation"), focus)]
+    }
+
+    fn view_title_bars(&self, kit: Colors) -> Vec<Group<'_, crate::Message>> {
+        let bar = self.bar;
+        let styles = STYLES.map(|(style, name)| {
+            let set = Message::Style(style).into();
+            kit.button_sample(Buttons::sample(style, kit), name, style == bar.style, set)
+        });
+        let side = |name, side| (name, side == bar.side, Message::Side(side).into());
+        let title = |name, title| (name, title == bar.title, Message::Title(title).into());
+        let steps = |height: u32| (height - title_bar::LOWEST) / HEIGHT_STEP;
         vec![
-            group(None, first),
-            group(Some("Window controls"), controls),
-            group(Some("Focus navigation"), focus),
+            group(
+                Some("Buttons"),
+                vec![
+                    kit.button_samples(styles.into()),
+                    kit.either(
+                        "Side",
+                        None,
+                        [side("Left", Side::Left), side("Right", Side::Right)],
+                    ),
+                    kit.toggle(MINIMIZE, None, bar.minimize, Message::Minimize.into()),
+                    kit.toggle(MAXIMIZE, None, bar.maximize, Message::Maximize.into()),
+                    kit.remark("COSMIC's own apps only follow which buttons there are."),
+                ],
+            ),
+            group(
+                Some("Title bar"),
+                vec![
+                    kit.amount_for(
+                        (HEIGHT, 132.0),
+                        (format!("{} px", bar.height), "48 px"),
+                        [steps(bar.height), steps(title_bar::HIGHEST)],
+                        Some(steps(title_bar::HEIGHT.usual())),
+                        |steps| Message::Height(steps).into(),
+                    ),
+                    kit.toggle(
+                        TINT,
+                        Some("Its title bar takes a little of the accent color"),
+                        bar.tint,
+                        Message::Tint.into(),
+                    ),
+                    kit.inner_page(
+                        "Round corners",
+                        "Appearance",
+                        crate::Message::Go(Page::Appearance),
+                    ),
+                ],
+            ),
+            group(
+                Some("Only for apps without a title bar of their own"),
+                vec![
+                    kit.either(
+                        "Title",
+                        None,
+                        [
+                            title("At the side", Title::Side),
+                            title("Centered", Title::Center),
+                            title("Hidden", Title::Hidden),
+                        ],
+                    ),
+                    kit.toggle(APP_ICON, None, bar.icon, Message::AppIcon.into()),
+                    kit.toggle(
+                        SYSTEM_HEADERS,
+                        Some("Some apps always draw their own"),
+                        self.values.headers == Headers::ServerSide,
+                        Message::Headers.into(),
+                    ),
+                ],
+            ),
         ]
     }
 

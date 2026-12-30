@@ -22,6 +22,7 @@ use crate::{
     motion::Slide,
     reveal::{OPENING, PAGE},
     switch::{Switch, between},
+    title_bar::{Buttons, Side},
 };
 
 pub(crate) const TEXT: f32 = 13.5;
@@ -381,26 +382,35 @@ impl Colors {
         crate::short::Short::new(words, 19.0, self.strong(), self.text).into()
     }
 
-    /// The top of a page: its title in line with what is below, and the button that closes the
-    /// window in the corner. `room` is the width there is for the page, which is `width` wide.
+    /// The top of a page: its title in line with what is below, and the buttons of the window in the
+    /// corner that they belong to. `room` is the width there is for the page, which is `width` wide.
     pub fn page_top<'a, M: Clone + 'a>(
         self,
         room: f32,
         width: f32,
         title: impl Into<Element<'a, M>>,
-        close: M,
+        (buttons, corner): (Buttons<M>, Side),
     ) -> Element<'a, M> {
-        const CLOSE: f32 = 36.0;
+        const HEIGHT: f32 = 36.0;
         let side = ((room - width) / 2.0).max(MARGIN);
-        let right = side.max(EDGE + CLOSE + 8.0);
+        let beside = side.max(EDGE + buttons.width() + 8.0);
+        let (left, right) = match corner {
+            Side::Left => (beside, side),
+            Side::Right => (side, beside),
+        };
         let title = container(title)
-            .center_y(CLOSE)
+            .center_y(HEIGHT)
             .width(Length::Fill)
-            .padding(iced::padding::left(side).right(right));
-        let close = container(self.round_button(Icon::Close, CLOSE, Tint::Quiet, close))
-            .align_right(Length::Fill)
-            .padding(iced::padding::right(EDGE));
-        container(stack![title, close])
+            .padding(iced::padding::left(left).right(right));
+        let buttons = container(buttons)
+            .center_y(HEIGHT)
+            .width(Length::Fill)
+            .padding([0.0, EDGE]);
+        let buttons = match corner {
+            Side::Left => buttons,
+            Side::Right => buttons.align_x(Alignment::End),
+        };
+        container(stack![title, buttons])
             .padding(iced::padding::top(10).bottom(6))
             .into()
     }
@@ -472,20 +482,66 @@ impl Colors {
             .into()
     }
 
-    /// A setting with two values, both of which show
-    pub fn either<'a, M: Clone + 'a>(
+    /// Cards next to each other, two by two if there is little room
+    pub fn button_samples<'a, M: 'a>(self, cards: Vec<Element<'a, M>>) -> Element<'a, M> {
+        let beside = if self.is_narrow { 2 } else { cards.len() };
+        let mut cards = cards.into_iter();
+        let mut rows = column![].spacing(8);
+        while cards.len() > 0 {
+            rows = rows.push(row(cards.by_ref().take(beside)).spacing(8));
+        }
+        container(rows)
+            .padding(iced::padding::vertical(4).left(START).right(EDGE).bottom(8))
+            .into()
+    }
+
+    /// A card with the buttons of a window, to choose how they look
+    pub fn button_sample<'a, M: Clone + 'a>(
+        self,
+        buttons: Buttons<M>,
+        name: &'a str,
+        on: bool,
+        message: M,
+    ) -> Element<'a, M> {
+        let content = column![buttons, self.words(name, MEDIUM, self.text)]
+            .spacing(9)
+            .align_x(Alignment::Center);
+        button(container(content).center(Length::Fill))
+            .on_press(message)
+            .padding(0)
+            .height(84)
+            .style(move |_: &Theme, status| {
+                let (line, width) = if on {
+                    (self.accent, 2.0)
+                } else {
+                    (self.line, 1.0)
+                };
+                let is_pointed = status == button::Status::Hovered;
+                button::Style {
+                    background: is_pointed.then_some(self.hover.into()),
+                    border: border::rounded(self.radius * 1.5).color(line).width(width),
+                    ..button::Style::default()
+                }
+            })
+            .into()
+    }
+
+    /// A setting with a few values, all of which show
+    pub fn either<'a, M: Clone + 'a, const N: usize>(
         self,
         name: &'a str,
         note: Option<&'a str>,
-        choices: [(&'a str, bool, M); 2],
+        choices: [(&'a str, bool, M); N],
     ) -> Element<'a, M> {
+        let long = choices.iter().map(|(name, ..)| self.width(name, MEDIUM));
+        let width = long.fold(62.0, |most, long| (long + 20.0).max(most));
         let choices = choices.map(|(name, on, message)| {
             let ink = if on { self.text } else { self.quiet };
             let name = container(self.words(name, MEDIUM, ink)).center(Length::Fill);
             button(name)
                 .on_press(message)
                 .padding(0)
-                .width(62)
+                .width(width)
                 .height(26)
                 .style(move |_: &Theme, _| button::Style {
                     background: on.then_some(self.track.into()),
