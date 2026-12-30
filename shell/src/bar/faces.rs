@@ -138,10 +138,8 @@ impl Bar {
             Applet::Centre => Some(self.clock(screen)),
             Applet::QuickMenu => {
                 let mut signs = Vec::new();
-                if let Some(wifi) = &system.wifi {
-                    signs.push(Sign::Icon(wifi_icon(wifi.on)));
-                } else if system.connections.is_some() {
-                    signs.push(Sign::Icon(Icon::Ethernet));
+                if let Some(icon) = system.network_icon() {
+                    signs.push(Sign::Icon(icon));
                 }
                 if let Some(icon) = self.volume_icon() {
                     signs.push(Sign::Icon(icon));
@@ -200,7 +198,7 @@ impl Bar {
             Applet::Network => {
                 let wifi = system.wifi.as_ref();
                 let name = wifi.and_then(|wifi| wifi.connected.clone().filter(|_| wifi.on));
-                let icon = wifi.map_or(Icon::Ethernet, |wifi| wifi_icon(wifi.on));
+                let icon = system.network_icon().unwrap_or(Icon::Ethernet);
                 plain(with_text(icon, name.unwrap_or_default()))
             }
             Applet::Bluetooth => {
@@ -405,10 +403,6 @@ impl Bar {
             _ => Icon::Volume,
         })
     }
-}
-
-fn wifi_icon(is_on: bool) -> Icon {
-    if is_on { Icon::Wifi } else { Icon::WifiOff }
 }
 
 fn battery_icon(percent: f64, is_plugged_in: bool) -> Icon {

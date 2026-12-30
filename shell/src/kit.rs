@@ -261,6 +261,7 @@ icons! {
     Volume = "volume-2",
     VolumeLow = "volume-1",
     Wifi = "wifi",
+    WifiNone = "wifi-none",
     WifiOff = "wifi-off",
     Window = "app-window",
     Zap = "zap",

@@ -22,7 +22,8 @@ desktop off first.
 One menu in the top right corner, with a tile for each setting: Wi-Fi, Bluetooth, keyboard light,
 microphone, Do Not Disturb and dark mode. Beside them are power off, lock, the menu symbol and the
 settings, and below them the lines for volume, screen brightness and power mode. The Wi-Fi tile shows
-the name of the network you are connected to. A VPN that is on has a row under the tiles, with a button
+the name of the network you are connected to. While Wi-Fi is on without a network, its symbol is faint with a
+cross, there and in the panel. The panel shows a cable instead if you are connected with one. A VPN that is on has a row under the tiles, with a button
 that disconnects it.
 
 A tile has two halves. Click the icon to switch the setting. Click the name, or right-click the tile,

@@ -163,6 +163,7 @@ impl Menu {
         let connected = bluetooth.and_then(|it| it.paired().find(|device| device.connected));
         (
             wifi.map(|wifi| (wifi.on, wifi.connected.clone())),
+            self.system.wired,
             bluetooth.is_some_and(|bluetooth| !bluetooth.adapters.is_empty()),
             connected.map(|device| device.name.clone()),
             (self.sound.volume(), self.sound.muted(Direction::Output)),
@@ -566,7 +567,12 @@ impl Menu {
                 } else {
                     "Off"
                 };
-                let icons = [Icon::Wifi, Icon::WifiOff];
+                let icon = wifi.map_or(Icon::WifiOff, Wifi::icon);
+                let icons = if on {
+                    [icon, Icon::WifiOff]
+                } else {
+                    [Icon::Wifi, icon]
+                };
                 let switch = Message::Change(Change::Wifi(!on));
                 state(on, icons, status, ["Go offline", "Turn on"], switch)
             }
