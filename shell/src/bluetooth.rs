@@ -17,7 +17,7 @@ use futures::{
 use tokio::{process::Command, time::sleep};
 use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Proxy};
 
-use crate::{attempt::Failure, kit::Icon};
+use crate::{attempt::Failure, kit::Icon, updates};
 
 pub(crate) const BLUEZ: &str = "org.bluez";
 const ADAPTER: &str = "org.bluez.Adapter1";
@@ -365,19 +365,12 @@ pub async fn trouble() -> Trouble {
 
 /// Starts `BlueZ`, and from now on with the computer if it was disabled. Asks for a password.
 pub async fn start(trouble: Trouble) {
-    let verb: &[_] = match trouble {
-        Trouble::Disabled => &["systemctl", "enable", "--now"],
-        Trouble::Inactive => &["systemctl", "start"],
-        Trouble::Missing => return,
-    };
-    let command = Command::new("pkexec")
-        .args(verb)
-        .arg("bluetooth.service")
-        .status();
-    match command.await {
-        Ok(status) if status.success() => {}
-        Ok(status) => eprintln!("Bluetooth didn't start: {status}"),
-        Err(why) => eprintln!("Bluetooth didn't start: {why}"),
+    if matches!(trouble, Trouble::Missing) {
+        return;
+    }
+    match updates::helper("bluetooth-on").await {
+        Ok(_) | Err(updates::Error::Cancelled) => {}
+        Err(updates::Error::Failed(why)) => eprintln!("Bluetooth didn't start: {why}"),
     }
 }
 

@@ -86,7 +86,14 @@ impl Numbers {
         };
         let mut tasks = vec![
             Task::perform(tokio::time::sleep(STAYS), |()| Message::Fade),
-            Task::perform(single::asked_to_close(NAME), |_| Message::Close),
+            Task::future(async {
+                if let Err(why) = single::asked_to_close(NAME).await {
+                    eprintln!("Starting this again won't close the numbers: {why}");
+                    // They go by themselves
+                    std::future::pending::<()>().await;
+                }
+                Message::Close
+            }),
         ];
         for argument in env::args().skip(1) {
             let Some((display, number)) = argument.split_once('=') else {

@@ -1,12 +1,11 @@
 //! The accounts of people on this computer, through `AccountsService`.
 
 use std::{
-    ffi::{CStr, CString, c_char, c_int, c_ulong},
+    ffi::{CStr, CString, c_char, c_int, c_ulong, c_void},
     fs, io,
     os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
     ptr::null,
-    sync::Mutex,
     time::SystemTime,
 };
 
@@ -14,6 +13,7 @@ use iced::{Color, Size, color, widget::image::Handle};
 use image::RgbImage;
 use resvg::{tiny_skia, usvg};
 use zbus::{Connection, OwnedObjectPath, Proxy, fdo};
+use zeroize::Zeroizing;
 
 use crate::pictures;
 
@@ -267,27 +267,40 @@ pub fn strength(password: &str) -> u8 {
 fn hash(password: &str) -> io::Result<String> {
     #[link(name = "crypt")]
     unsafe extern "C" {
-        fn crypt_gensalt(
+        fn crypt_gensalt_rn(
             prefix: *const c_char,
             count: c_ulong,
             random: *const c_char,
             length: c_int,
+            output: *mut c_char,
+            size: c_int,
         ) -> *mut c_char;
-        fn crypt(password: *const c_char, setting: *const c_char) -> *mut c_char;
+        fn crypt_rn(
+            password: *const c_char,
+            setting: *const c_char,
+            data: *mut c_void,
+            size: c_int,
+        ) -> *mut c_char;
     }
-    /// Both functions answer in the same place each time
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    /// `CRYPT_GENSALT_OUTPUT_SIZE` and the size of `struct crypt_data`
+    const SETTING: usize = 192;
+    const DATA: usize = 32768;
 
-    let password = CString::new(password)?;
-    let _turn = ONE_AT_A_TIME.lock();
+    let password = Zeroizing::new(CString::new(password)?);
+    let mut setting = [0; SETTING];
+    // It works with the password in here
+    let mut data = Zeroizing::new(vec![0_u8; DATA]);
     // SAFETY: Without a method and random signs, it uses the best method and gets its own random
-    // signs. Both answers are null or end with a zero, and nothing else changes them meanwhile.
+    // signs. Both write no further than the size they get, and their answers are null or end with a
+    // zero.
     let hashed = unsafe {
-        let setting = crypt_gensalt(null(), 0, null(), 0);
+        let (place, size) = (setting.as_mut_ptr(), SETTING as c_int);
+        let setting = crypt_gensalt_rn(null(), 0, null(), 0, place, size);
         if setting.is_null() {
             return Err(io::Error::last_os_error());
         }
-        let hashed = crypt(password.as_ptr(), setting);
+        let place = data.as_mut_ptr().cast();
+        let hashed = crypt_rn(password.as_ptr(), setting, place, DATA as c_int);
         if hashed.is_null() {
             return Err(io::Error::last_os_error());
         }
@@ -352,6 +365,7 @@ pub async fn set_password(account: Account, password: String) -> zbus::Result<()
 }
 
 async fn give_password(account: &OwnedObjectPath, password: String) -> zbus::Result<()> {
+    let password = Zeroizing::new(password);
     let hashed = tokio::task::spawn_blocking(move || hash(&password));
     let hashed = hashed.await.map_err(failed)?.map_err(failed)?;
     change(account, "SetPassword", &(hashed, "")).await
