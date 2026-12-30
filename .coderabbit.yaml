@@ -36,7 +36,8 @@ reviews:
           and handle errors without panicking on untrusted input.
         - Keep dependencies minimal with zero GUI crates.
 
-    - path: "crates/bluecosm-{panel,dock,lock,saver,quick-settings,shell,ui,core}/**/*.rs"
+    - path: >-
+        crates/bluecosm-{panel,dock,lock,saver,quick-settings,shell,ui,core}/**/*.rs
       instructions: |
         Bluecosm desktop shell (Rust 2024, iced, Wayland, zbus).
         - Enforce `shell/PERFORMANCE.md`: avoid polling (`iced::time::every`
@@ -137,7 +138,11 @@ reviews:
       enabled: true
     shellcheck:
       enabled: true
+    trivy:
+      enabled: true
     yamllint:
+      enabled: true
+    zizmor:
       enabled: true
 
 chat:

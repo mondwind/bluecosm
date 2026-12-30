@@ -34,3 +34,6 @@ xkb-data.workspace = true
 xkbcommon.workspace = true
 zbus.workspace = true
 zeroize.workspace = true
+
+[lints]
+workspace = true
