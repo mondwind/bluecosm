@@ -202,7 +202,7 @@ impl Look {
         }
         let mut pixels = drawn.take();
         // Red, green, blue and alpha become a number with alpha first, whose lowest byte is first
-        for pixel in pixels.chunks_exact_mut(4) {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
         }
         Some(pixels)
