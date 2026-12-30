@@ -393,7 +393,7 @@ impl Colors {
     ) -> Element<'a, M> {
         const HEIGHT: f32 = 36.0;
         let side = ((room - width) / 2.0).max(MARGIN);
-        let beside = side.max(EDGE + buttons.width() + 8.0);
+        let beside = side.max(EDGE + buttons.whole_width() + 8.0);
         let (left, right) = match corner {
             Side::Left => (beside, side),
             Side::Right => (side, beside),

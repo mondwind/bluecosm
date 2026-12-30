@@ -120,6 +120,8 @@ pub struct Buttons<M> {
     buttons: Vec<(Button, Option<M>)>,
     style: Style,
     height: f32,
+    /// How wide those are that aren't round
+    width: f32,
     kit: Colors,
 }
 
@@ -131,6 +133,7 @@ impl<M> Buttons<M> {
             buttons: buttons.map(|button| (button, Some(does(button)))).collect(),
             style: bar.style,
             height: (bar.height as f32 - 6.0).min(28.0),
+            width: 28.0,
             kit,
         }
     }
@@ -141,7 +144,8 @@ impl<M> Buttons<M> {
         Self {
             buttons: all.map(|button| (button, None)).into(),
             style,
-            height: 28.0,
+            height: 24.0,
+            width: 24.0,
             kit,
         }
     }
@@ -160,14 +164,14 @@ impl<M> Buttons<M> {
     fn sizes(&self) -> (Size, f32) {
         let height = self.height;
         match self.style {
-            Style::Plain => (Size::new(28.0, height), 2.0),
+            Style::Plain => (Size::new(self.width, height), 2.0),
             Style::Round => (Size::new(height, height), 6.0),
-            Style::Lines => (Size::new(26.0, height), 0.0),
-            Style::Leaf => (Size::new(28.0, height), 3.0),
+            Style::Lines => (Size::new(self.width - 2.0, height), 0.0),
+            Style::Leaf => (Size::new(self.width, height), 3.0),
         }
     }
 
-    pub fn width(&self) -> f32 {
+    pub fn whole_width(&self) -> f32 {
         let (size, gap) = self.sizes();
         self.buttons.len() as f32 * (size.width + gap) - gap
     }
@@ -207,7 +211,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Buttons<M> {
     }
 
     fn layout(&mut self, _: &mut Tree, _: &Renderer, _: &layout::Limits) -> layout::Node {
-        layout::Node::new(Size::new(self.width(), self.height))
+        layout::Node::new(Size::new(self.whole_width(), self.height))
     }
 
     fn update(

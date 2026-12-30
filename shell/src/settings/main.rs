@@ -1208,7 +1208,7 @@ impl Window {
         });
         let buttons = buttons.maximized(self.maximized);
         // What is next to the title has this much
-        let beside = room - buttons.width();
+        let beside = room - buttons.whole_width();
         let title = kit.title(if searching {
             "Results"
         } else {
