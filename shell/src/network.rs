@@ -139,11 +139,14 @@ async fn read_active(bus: &Connection) -> zbus::Result<Vec<Active>> {
     Ok(join_all(read).await.into_iter().flatten().collect())
 }
 
-/// The VPNs that are on
-pub async fn read_vpns(bus: &Connection) -> zbus::Result<Vec<ActiveVpn>> {
-    let active = read_active(bus).await?.into_iter();
+/// The VPNs that are on, and whether there is a connection over cable
+pub async fn read_running(bus: &Connection) -> zbus::Result<(Vec<ActiveVpn>, bool)> {
+    let mut active = read_active(bus).await?;
+    active.retain(|active| active.connected);
+    let wired = active.iter().any(|active| active.kind == WIRED);
     let vpns = active
-        .filter(|active| active.connected && [VPN, WIREGUARD].contains(&active.kind.as_str()));
+        .into_iter()
+        .filter(|active| [VPN, WIREGUARD].contains(&active.kind.as_str()));
     let mut vpns: Vec<_> = vpns
         .map(|active| ActiveVpn {
             name: active.name,
@@ -151,7 +154,7 @@ pub async fn read_vpns(bus: &Connection) -> zbus::Result<Vec<ActiveVpn>> {
         })
         .collect();
     vpns.sort_by_cached_key(|vpn| vpn.name.to_lowercase());
-    Ok(vpns)
+    Ok((vpns, wired))
 }
 
 pub async fn read(bus: &Connection) -> zbus::Result<Connections> {

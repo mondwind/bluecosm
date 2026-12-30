@@ -8,6 +8,7 @@ use crate::{
     attempt::{self, News},
     bluetooth::{self, BLUEZ, Bluetooth},
     bus::{self, Signals},
+    kit::Icon,
     manager::{NETWORK, NETWORK_PATH},
     network::{self, ActiveVpn, Connections},
     power::{self, Mode, Power, UPOWER},
@@ -21,6 +22,8 @@ pub struct System {
     pub connections: Option<Connections>,
     /// The VPNs that are on
     pub vpns: Vec<ActiveVpn>,
+    /// Whether there is a connection over cable
+    pub wired: bool,
     pub bluetooth: Option<Bluetooth>,
     pub power: Option<Power>,
     /// Screen brightness in percent
@@ -201,6 +204,16 @@ impl System {
         }
     }
 
+    /// How the computer is connected. A cable counts when Wi-Fi isn't connected. None if it has
+    /// neither.
+    pub fn network_icon(&self) -> Option<Icon> {
+        match self.wifi.as_ref().map(Wifi::icon) {
+            Some(Icon::Wifi) => Some(Icon::Wifi),
+            _ if self.wired => Some(Icon::Ethernet),
+            icon => icon,
+        }
+    }
+
     /// Takes over a part of what was read.
     pub fn take(&mut self, part: Part, new: &Self) {
         match part {
@@ -215,6 +228,7 @@ impl System {
                 self.wifi = wifi;
                 if part == Part::Network {
                     self.vpns.clone_from(&new.vpns);
+                    self.wired = new.wired;
                 }
             }
             Part::Bluetooth => self.bluetooth.clone_from(&new.bluetooth),
@@ -255,13 +269,13 @@ pub async fn read(details: Details) -> System {
     if details.only != Some(Part::Brightness)
         && let Ok(bus) = &bus::system().await
     {
-        let (wifi, connections, vpns, bluetooth, power, keyboard) = tokio::join!(
+        let (wifi, connections, running, bluetooth, power, keyboard) = tokio::join!(
             when(
                 wants(Part::Network) || wants(Part::Networks),
                 wifi::read(bus, details.adapter.as_deref(), networks)
             ),
             when(details.connections, network::read(bus)),
-            when(wants(Part::Network), network::read_vpns(bus)),
+            when(wants(Part::Network), network::read_running(bus)),
             when(wants(Part::Bluetooth), bluetooth::read(bus)),
             when(wants(Part::PowerMode), async {
                 Ok(power::read_mode(bus).await)
@@ -270,7 +284,7 @@ pub async fn read(details: Details) -> System {
         );
         state.wifi = wifi.flatten();
         state.connections = connections;
-        state.vpns = vpns.unwrap_or_default();
+        (state.vpns, state.wired) = running.unwrap_or_default();
         state.bluetooth = bluetooth;
         state.power = power.flatten();
         state.keyboard = keyboard.flatten();

@@ -3,18 +3,24 @@
 //! One surface, thin separators instead of boxes, and colour only for what is on. The sizes
 //! come from version 4 of the design.
 
-use std::{collections::BTreeSet, sync::Mutex, time::Instant};
+use std::{
+    collections::BTreeSet,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 use iced::{
-    Alignment, Background, Border, Color, Element, Font, Length, Rotation, Shadow, Size, Theme,
-    Vector,
+    Alignment, Background, Border, Color, Element, Font, Length, Shadow, Size, Theme, Vector,
     advanced::text::{self as advanced_text, Paragraph as _},
     border, color,
-    widget::{button, column, container, mouse_area, row, scrollable, space, stack, svg, text},
+    widget::{
+        button, column, container, mouse_area, row, scrollable, space, stack, svg, text, tooltip,
+    },
 };
 
 use crate::{
     dots::{Dots, Mark},
+    live::Link,
     motion::{Back, Slide},
     switch::between,
     symbol::{self, Symbol},
@@ -168,10 +174,12 @@ icons! {
     Back = "arrow-left",
     Battery = "battery-medium",
     BatteryCharging = "battery-charging",
+    BatteryFull = "battery-full",
     BatteryLow = "battery-low",
     Bell = "bell",
     Bin = "trash-2",
     Bluetooth = "bluetooth",
+    BluetoothConnected = "bluetooth-connected",
     BluetoothOff = "bluetooth-off",
     Brightness = "sun",
     Calendar = "calendar",
@@ -210,7 +218,8 @@ icons! {
     House = "house",
     Info = "info",
     Keyboard = "keyboard",
-    KeyboardOff = "keyboard-off",
+    KeyboardLight = "keyboard-light",
+    KeyboardLightOff = "keyboard-light-off",
     Languages = "languages",
     Laptop = "laptop",
     Layers = "layers",
@@ -221,6 +230,7 @@ icons! {
     Maximize = "maximize-2",
     Minimize = "minimize-2",
     Minus = "minus",
+    Memory = "memory-stick",
     Microphone = "mic",
     MicrophoneOff = "mic-off",
     Mouse = "mouse",
@@ -241,6 +251,7 @@ icons! {
     PowerMode = "gauge",
     Previous = "skip-back",
     Printer = "printer",
+    Processor = "cpu",
     Restart = "rotate-ccw",
     Scale = "scale",
     Screenshot = "camera",
@@ -256,14 +267,47 @@ icons! {
     Timer = "timer",
     Touchpad = "touchpad",
     Tray = "inbox",
+    Undo = "undo-2",
     Unplugged = "unplug",
     User = "user",
     Volume = "volume-2",
     VolumeLow = "volume-1",
     Wifi = "wifi",
+    WifiNone = "wifi-none",
     WifiOff = "wifi-off",
     Window = "app-window",
     Zap = "zap",
+}
+
+impl Icon {
+    /// The icon, turned by this many degrees. It is turned inside its drawing, since iced's renderer for
+    /// computers without a graphics card shrinks a picture that is turned, until it is gone.
+    pub(crate) fn turned(self, degrees: f32) -> svg::Handle {
+        let drawing = std::str::from_utf8(self.bytes()).ok();
+        let turned = drawing.filter(|_| degrees != 0.0).and_then(|drawing| {
+            let start = drawing.find("<svg")?;
+            let start = start + drawing[start..].find('>')? + 1;
+            let end = drawing.rfind("</svg>")?;
+            let (head, shapes) = (&drawing[..start], &drawing[start..end]);
+            Some(format!(
+                r#"{head}<g transform="rotate({degrees:.1} 12 12)">{shapes}</g></svg>"#
+            ))
+        });
+        match turned {
+            Some(turned) => svg::Handle::from_memory(turned.into_bytes()),
+            None => svg::Handle::from_memory(self.bytes()),
+        }
+    }
+
+    /// Of the speakers, whether they are muted or how loud they are in percent
+    pub fn of_volume(volume: u32, is_muted: bool) -> Self {
+        match volume {
+            _ if is_muted => Self::Muted,
+            0 => Self::Muted,
+            1..50 => Self::VolumeLow,
+            _ => Self::Volume,
+        }
+    }
 }
 
 impl Colors {
@@ -471,7 +515,52 @@ impl Colors {
 
     /// A button in the top row
     pub fn icon_button<'a, M: Clone + 'a>(self, icon: Icon, message: M) -> Element<'a, M> {
-        self.press(self.icon(icon), message).padding(9).into()
+        self.icon_press(icon, 9.0, message)
+    }
+
+    /// An icon to click, with this much room around it
+    fn icon_press<'a, M: Clone + 'a>(self, icon: Icon, room: f32, message: M) -> Element<'a, M> {
+        let link = Link::default();
+        let icon = self.glyph(icon, (self.text, self.text), ICON, &link);
+        let button = self.plain_button(icon, message).padding(room);
+        self.live(button, self.radius, None, link)
+    }
+
+    /// A button with nothing behind it, for `live`
+    pub(crate) fn plain_button<'a, M: Clone + 'a>(
+        self,
+        content: impl Into<Element<'a, M>>,
+        message: M,
+    ) -> button::Button<'a, M> {
+        button(content)
+            .on_press(message)
+            .style(move |_: &Theme, _| button::Style {
+                text_color: self.text,
+                ..button::Style::default()
+            })
+    }
+
+    /// Says what a button without words is for, once the pointer rests on it.
+    pub fn named<'a, M: 'a>(
+        self,
+        button: impl Into<Element<'a, M>>,
+        name: &'a str,
+        side: tooltip::Position,
+    ) -> Element<'a, M> {
+        let words = container(self.words(name, SMALL, self.text)).padding([5, 9]);
+        let words = words.style(move |_: &Theme| container::Style {
+            background: Some(self.opaque().surface.into()),
+            border: Border {
+                color: self.line,
+                width: 1.0,
+                radius: 8.0.into(),
+            },
+            ..container::Style::default()
+        });
+        tooltip(button, words, side)
+            .gap(6)
+            .delay(Duration::from_millis(500))
+            .into()
     }
 
     /// The menu symbol. `open` says whether its list shows, `editing` whether it is a tick.
@@ -518,17 +607,19 @@ impl Colors {
         progress: f32,
     ) -> Element<'a, M> {
         let rows = rows.into_iter().map(|(icon, words, message)| {
+            let link = Link::default();
             let content = row![
-                self.sized(icon, self.quiet, 16.0),
+                self.glyph(icon, (self.quiet, self.text), 16.0, &link),
                 self.words(words, BODY, self.text)
             ]
             .spacing(10)
             .align_y(Alignment::Center);
-            self.press(container(content).center_y(Length::Fill), message)
+            let button = self
+                .plain_button(container(content).center_y(Length::Fill), message)
                 .padding([0, 10])
                 .width(Length::Fill)
-                .height(36)
-                .into()
+                .height(36);
+            self.live(button, self.radius, None, link)
         });
         let back = Back {
             color: self.surface,
@@ -560,10 +651,9 @@ impl Colors {
 
     /// A quiet arrow, turned by this angle
     pub(crate) fn arrow<'a, M: 'a>(self, icon: Icon, size: f32, turn: f32) -> Element<'a, M> {
-        svg(svg::Handle::from_memory(icon.bytes()))
+        svg(icon.turned(turn.to_degrees()))
             .width(size)
             .height(size)
-            .rotation(Rotation::Floating(turn.into()))
             .style(move |_: &Theme, _| svg::Style {
                 color: Some(self.quiet),
             })
@@ -672,11 +762,12 @@ impl Colors {
         .push(end)
         .spacing(10)
         .align_y(Alignment::Center);
-        self.press(container(content).center_y(Length::Fill), message)
+        let button = self
+            .plain_button(container(content).center_y(Length::Fill), message)
             .padding([0, 8])
             .width(Length::Fill)
-            .height(ROW)
-            .into()
+            .height(ROW);
+        self.live(button, self.radius, None, Link::default())
     }
 
     /// A VPN that is on, and how far its row has slid open
@@ -820,7 +911,7 @@ impl Colors {
         amount: Option<(u32, Option<M>)>,
     ) -> Element<'a, M> {
         let start: Element<'a, M> = match on_icon {
-            Some(message) => self.press(self.icon(icon), message).padding(7).into(),
+            Some(message) => self.icon_press(icon, 7.0, message),
             None => container(self.icon(icon)).padding(7).into(),
         };
         let has_amount = amount.is_some();
@@ -910,6 +1001,19 @@ mod tests {
     use super::*;
 
     const ROOM: f32 = 96.0;
+
+    #[test]
+    fn turns_an_icon_inside_its_drawing() {
+        let words = |handle: svg::Handle| match handle.data() {
+            iced::advanced::svg::Data::Bytes(bytes) => String::from_utf8(bytes.to_vec()).unwrap(),
+            iced::advanced::svg::Data::Path(_) => String::new(),
+        };
+        let turned = words(Icon::Settings.turned(60.0));
+        assert_eq!(turned.matches("<svg").count(), 1);
+        assert!(turned.contains(r#"<g transform="rotate(60.0 12 12)">"#));
+        assert!(turned.trim_end().ends_with("</g></svg>"));
+        assert!(!words(Icon::Settings.turned(0.0)).contains("rotate"));
+    }
 
     #[test]
     fn shortens_only_what_is_too_long() {

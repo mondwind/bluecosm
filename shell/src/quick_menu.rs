@@ -28,7 +28,7 @@ use crate::{
 
 use iced::{
     Element, Length, Subscription, Task, Theme,
-    widget::{column, container, mouse_area, opaque, row, space, stack},
+    widget::{column, container, mouse_area, opaque, row, space, stack, tooltip},
     window,
 };
 
@@ -163,8 +163,10 @@ impl Menu {
         let connected = bluetooth.and_then(|it| it.paired().find(|device| device.connected));
         (
             wifi.map(|wifi| (wifi.on, wifi.connected.clone())),
+            self.system.wired,
             bluetooth.is_some_and(|bluetooth| !bluetooth.adapters.is_empty()),
             connected.map(|device| device.name.clone()),
+            bluetooth.is_some_and(Bluetooth::is_on),
             (self.sound.volume(), self.sound.muted(Direction::Output)),
         )
     }
@@ -471,11 +473,22 @@ impl Menu {
             release: Message::Release,
         };
         let state = (self.options, self.editing);
+        let named = |icon, name, press| {
+            kit.named(kit.icon_button(icon, press), name, tooltip::Position::Left)
+        };
         column![
-            kit.icon_button(Icon::Power, Message::Open(&["cosmic-osd", "shutdown"])),
-            kit.icon_button(Icon::Lock, Message::Open(&["loginctl", "lock-session"])),
+            named(
+                Icon::Power,
+                "Shut down",
+                Message::Open(&["cosmic-osd", "shutdown"])
+            ),
+            named(
+                Icon::Lock,
+                "Lock",
+                Message::Open(&["loginctl", "lock-session"])
+            ),
             kit.symbol(&self.symbol, self.now, state, events),
-            kit.icon_button(Icon::Settings, Message::Settings(Vec::new())),
+            named(Icon::Settings, "Settings", Message::Settings(Vec::new())),
         ]
         .padding([0, 6])
         .into()
@@ -486,11 +499,7 @@ impl Menu {
         let mut lines: Vec<Element<Message>> = Vec::new();
         if let Some(volume) = self.sound.volume() {
             let muted = self.sound.muted(Direction::Output) == Some(true);
-            let speaker = if muted || volume == 0 {
-                Icon::Muted
-            } else {
-                Icon::Volume
-            };
+            let speaker = Icon::of_volume(volume, muted);
             let open = self.progress(List::Outputs);
             lines.push(kit.line(
                 speaker,
@@ -566,7 +575,12 @@ impl Menu {
                 } else {
                     "Off"
                 };
-                let icons = [Icon::Wifi, Icon::WifiOff];
+                let icon = wifi.map_or(Icon::WifiOff, Wifi::icon);
+                let icons = if on {
+                    [icon, Icon::WifiOff]
+                } else {
+                    [Icon::Wifi, icon]
+                };
                 let switch = Message::Change(Change::Wifi(!on));
                 state(on, icons, status, ["Go offline", "Turn on"], switch)
             }
@@ -581,7 +595,12 @@ impl Menu {
                     None if on => "Not connected",
                     None => "Off",
                 };
-                let icons = [Icon::Bluetooth, Icon::BluetoothOff];
+                let lit = if device.is_some() {
+                    Icon::BluetoothConnected
+                } else {
+                    Icon::Bluetooth
+                };
+                let icons = [lit, Icon::BluetoothOff];
                 let switch = Message::Change(Change::Bluetooth(!on));
                 state(on, icons, status, ["Turn off", "Turn on"], switch)
             }
@@ -593,7 +612,7 @@ impl Menu {
                     choices.find(|(_, level)| *level == light.nearest())
                 });
                 let level = light.filter(|_| !on).map_or(0, |light| light.max);
-                let icons = [Icon::Keyboard, Icon::KeyboardOff];
+                let icons = [Icon::KeyboardLight, Icon::KeyboardLightOff];
                 let switch = Message::Change(Change::KeyboardLight(level));
                 let status = status.map_or("Off", |(name, _)| name);
                 state(on, icons, status, ["Turn off", "Turn on"], switch)

@@ -96,7 +96,8 @@ impl Applet {
 
     pub fn icon(self) -> Icon {
         match self {
-            Self::Workspaces | Self::Overview => Icon::Layers,
+            Self::Workspaces => Icon::Layers,
+            Self::Overview => Icon::Desktop,
             Self::Centre => Icon::House,
             Self::QuickMenu => Icon::Sliders,
             Self::Applications => Icon::Apps,

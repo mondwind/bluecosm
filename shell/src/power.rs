@@ -222,6 +222,15 @@ impl Battery {
         self.flow != Flow::Discharging
     }
 
+    pub fn icon(&self) -> Icon {
+        match self.percent {
+            _ if self.is_plugged_in() => Icon::BatteryCharging,
+            ..=LOW => Icon::BatteryLow,
+            ..=60.0 => Icon::Battery,
+            _ => Icon::BatteryFull,
+        }
+    }
+
     pub fn is_low(&self) -> bool {
         !self.is_plugged_in() && self.percent <= LOW
     }
@@ -371,6 +380,29 @@ async fn read_left(device: &Proxy<'_>, flow: Flow) -> Option<Duration> {
     (seconds > 0).then(|| Duration::from_secs(seconds))
 }
 
+/// The numbers are those of `UpDeviceKind` in UPower
+fn gadget_icon(kind: u32) -> Icon {
+    match kind {
+        3 => Icon::Battery,
+        4 | 20 => Icon::Display,
+        5 => Icon::Mouse,
+        6 => Icon::Keyboard,
+        7..=9 => Icon::Phone,
+        10 => Icon::Tablet,
+        11 => Icon::Laptop,
+        12 => Icon::Gamepad,
+        13 => Icon::Pencil,
+        14 => Icon::Touchpad,
+        15 | 16 => Icon::Ethernet,
+        17 | 19 => Icon::Headphones,
+        18 | 21 => Icon::Speaker,
+        23 | 24 => Icon::Printer,
+        25 => Icon::Screenshot,
+        26 => Icon::Clock,
+        _ => Icon::Bluetooth,
+    }
+}
+
 async fn read_gadget(device: &Proxy<'_>, kind: u32) -> Option<Gadget> {
     // Nothing that UPower knows, and the charger
     if kind < 2 {
@@ -385,24 +417,7 @@ async fn read_gadget(device: &Proxy<'_>, kind: u32) -> Option<Gadget> {
         } else {
             name
         },
-        icon: match kind {
-            3 => Icon::Battery,
-            4 | 20 => Icon::Display,
-            5 => Icon::Mouse,
-            6 => Icon::Keyboard,
-            7..=9 => Icon::Phone,
-            10 | 14 => Icon::Tablet,
-            11 => Icon::Laptop,
-            12 => Icon::Gamepad,
-            13 => Icon::Pencil,
-            15 => Icon::Touchpad,
-            16 => Icon::Ethernet,
-            17 | 19 => Icon::Headphones,
-            18 | 21 => Icon::Speaker,
-            24 | 25 => Icon::Printer,
-            26 => Icon::Screenshot,
-            _ => Icon::Bluetooth,
-        },
+        icon: gadget_icon(kind),
         percent: percent.clamp(0.0, 100.0),
         flow,
         left: read_left(device, flow).await,
@@ -635,6 +650,31 @@ mod tests {
             left: None,
             health: None,
         }
+    }
+
+    #[test]
+    fn knows_devices_by_their_numbers() {
+        let icons = [
+            (5, Icon::Mouse),
+            (10, Icon::Tablet),
+            (14, Icon::Touchpad),
+            (17, Icon::Headphones),
+            (23, Icon::Printer),
+            (25, Icon::Screenshot),
+            (28, Icon::Bluetooth),
+        ];
+        for (kind, icon) in icons {
+            assert_eq!(gadget_icon(kind), icon, "{kind}");
+        }
+    }
+
+    #[test]
+    fn the_battery_icon_shows_how_full_it_is() {
+        let icon = |percent, flow| battery(percent, flow).icon();
+        assert_eq!(icon(20.0, Flow::Discharging), Icon::BatteryLow);
+        assert_eq!(icon(20.5, Flow::Discharging), Icon::Battery);
+        assert_eq!(icon(85.0, Flow::Discharging), Icon::BatteryFull);
+        assert_eq!(icon(10.0, Flow::Charging), Icon::BatteryCharging);
     }
 
     #[test]

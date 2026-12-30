@@ -266,18 +266,18 @@ impl Bar {
                 signs.push(Sign::Icon(Applet::StatusArea.icon()));
             }
             let press = super::Message::Open(window, place, Applet::StatusArea);
-            return Some(kit.applet(kit.signs(signs, kit.text()), false, press));
+            return Some(kit.applet(signs, kit.text(), false, press));
         }
         if self.tray.items.is_empty() {
             return None;
         }
         let icons = self.tray.items.iter().map(|item| {
             let is_open = is_open && self.tray.open.as_ref() == Some(&item.address);
-            let signs = kit.signs(vec![sign(item)], kit.accent_ink(is_open));
+            let ink = kit.accent_ink(is_open);
             let press = Message::Press(window, place, item.address.clone());
             let ask = Message::Ask(window, place, item.address.clone());
             let point = Message::Point(window, place, item.address.clone());
-            mouse_area(kit.applet(signs, is_open, super::Message::Tray(press)))
+            mouse_area(kit.applet(vec![sign(item)], ink, is_open, super::Message::Tray(press)))
                 .on_right_press(super::Message::Tray(ask))
                 .on_enter(super::Message::Tray(point))
                 .into()
