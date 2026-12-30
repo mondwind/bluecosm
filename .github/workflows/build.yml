@@ -12,6 +12,8 @@ on:
       - 'app/**'
       - '.github/workflows/build-app.yml'
       - 'shell/**'
+      - 'compositor/**'
+      - '.github/workflows/build-compositor.yml'
       - '.github/workflows/build-shell.yml'
   schedule:
     - cron: '05 10 * * 1'  # Mondays, 10:05 UTC
@@ -26,6 +28,8 @@ on:
       - 'app/**'
       - '.github/workflows/build-app.yml'
       - 'shell/**'
+      - 'compositor/**'
+      - '.github/workflows/build-compositor.yml'
       - '.github/workflows/build-shell.yml'
   # A new version of the app or the desktop was published, and the image takes them from there
   workflow_run:

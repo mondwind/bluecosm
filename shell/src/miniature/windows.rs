@@ -9,6 +9,7 @@ use super::{
 use crate::{
     kit::{Colors, Icon},
     stage::{Piece, Pointer, Stage},
+    title_bar::{Button, Side, Style, Title, TitleBar},
 };
 
 const SCREEN: Size = Size::new(480.0, 160.0);
@@ -23,7 +24,8 @@ const FLOATS: Size = Size::new(170.0, 92.0);
 pub const FLOATING: usize = 1;
 /// How close to an edge it gets pulled there
 const PULL: f32 = 22.0;
-const HEAD: f32 = 21.0;
+/// How large the picture is
+const SCALE: f32 = 0.58;
 
 /// Where the floating window is at first
 pub const START: Point = Point::new(236.0, 34.0);
@@ -33,8 +35,7 @@ pub const START: Point = Point::new(236.0, 34.0);
 pub struct Looks {
     pub system_headers: bool,
     pub hint: bool,
-    pub maximize: bool,
-    pub minimize: bool,
+    pub bar: TitleBar,
 }
 
 pub struct WindowsPicture {
@@ -135,7 +136,11 @@ impl WindowsPicture {
         } = window;
         let mut pieces = Vec::new();
 
-        let head = if is_own { 30.0 } else { HEAD };
+        let head = if is_own {
+            30.0
+        } else {
+            looks.bar.height as f32 * SCALE
+        };
         let (line, thick) = if looks.hint && has_focus {
             (kit.accent, 2.5)
         } else {
@@ -146,6 +151,8 @@ impl WindowsPicture {
         );
         let bar = if is_own {
             color!(0x3b3350)
+        } else if looks.bar.tint && has_focus {
+            kit.tint
         } else {
             kit.line.scale_alpha(0.0)
         };
@@ -161,42 +168,33 @@ impl WindowsPicture {
             _ => "Files",
         };
         let middle = y + (head + 2.0) / 2.0;
-        let words_width = if is_own { 84.0 } else { width };
-        let area = [x, middle - 5.5, words_width, 11.0];
-        // It has a name of its own, so that it doesn't stretch into the other one
-        let words = Piece::words("title", name(usize::from(is_own)), area, title, ink);
-        pieces.push(words.bold(has_focus));
-
-        let mut right = x + width - 8.0;
-        let buttons = [
-            (true, "close"),
-            (looks.maximize, "maximize"),
-            (looks.minimize, "minimize"),
-        ];
-        for (is_shown, button) in buttons {
-            if !is_shown {
-                continue;
-            }
-            right -= 14.0;
-            let back = match (is_own, button) {
-                (true, "close") => color!(0xc9605a),
-                (true, _) => Color::TRANSPARENT,
-                _ => kit.off,
-            };
-            let area = [right, middle - 7.0, 14.0, 14.0];
-            pieces.push(Piece::new(button, name(0), area, 7.0, back));
-            let area = [right + 2.5, middle - 4.5, 9.0, 9.0];
-            pieces.push(match button {
-                "close" => Piece::icon(button, name(1), area, Icon::Close, ink),
-                "minimize" => Piece::icon(button, name(1), area, Icon::Minus, ink),
-                _ => {
-                    let area = [right + 4.0, middle - 3.0, 6.0, 6.0];
-                    let clear = ink.scale_alpha(0.0);
-                    Piece::new(button, name(1), area, 1.0, clear).outlined(ink, 1.0)
+        let (buttons, room) = self.buttons(kit, index, window, middle, is_own);
+        let bar = looks.bar;
+        if is_own || bar.title != Title::Hidden {
+            let long = kit.width(title, 11.0) + 2.0;
+            let badge = if bar.icon && !is_own { 13.0 } else { 0.0 };
+            let left = match (is_own, bar.title, bar.side) {
+                (true, ..) => x + (84.0 - long) / 2.0,
+                (_, Title::Side, Side::Left) => x + 12.0 + room,
+                (_, Title::Side, Side::Right) => x + 10.0,
+                // In the middle, unless the buttons are there
+                (_, _, Side::Left) => (x + (width - long - badge) / 2.0).max(x + 12.0 + room),
+                (_, _, Side::Right) => {
+                    let most = x + width - 12.0 - room - long - badge;
+                    (x + (width - long - badge) / 2.0).min(most)
                 }
-            });
-            right -= 5.0;
+            };
+            if badge > 0.0 {
+                let color = [color!(0xd08a3c), color!(0x2f7ea6)][index];
+                let area = [left, middle - 4.5, 9.0, 9.0];
+                pieces.push(Piece::new("badge", name(0), area, 2.5, color));
+            }
+            let area = [left + badge, middle - 5.5, long, 11.0];
+            // It has a name of its own, so that it doesn't stretch into the other one
+            let words = Piece::words("title", name(usize::from(is_own)), area, title, ink);
+            pieces.push(words.bold(has_focus));
         }
+        pieces.extend(buttons);
         for (line, share) in [0.7, 0.52].into_iter().enumerate() {
             let top = y + head + 8.0 + 9.0 * line as f32;
             let area = [x + 9.0, top, (width - 18.0) * share, 4.0];
@@ -207,6 +205,91 @@ impl WindowsPicture {
             pieces.push(Piece::new("wait", name(0), area, 1.5, kit.accent));
         }
         pieces.into_iter().map(|piece| piece.inside(clip)).collect()
+    }
+
+    /// The buttons of a window, and how much of its title bar they take
+    fn buttons(
+        &self,
+        kit: Colors,
+        index: usize,
+        window: Rectangle,
+        middle: f32,
+        is_own: bool,
+    ) -> (Vec<Piece>, f32) {
+        let bar = self.looks.bar;
+        let name = |part: usize| index * 20 + part;
+        let is_tinted = bar.tint && self.focus == index && !is_own;
+        let high = (bar.height as f32 * SCALE - 4.0).min(14.0);
+        let (size, gap) = match bar.style {
+            _ if is_own => (Size::new(14.0, 14.0), 5.0),
+            Style::Plain => (Size::new(14.0, high), 1.0),
+            Style::Round => (Size::new(high, high), 4.0),
+            Style::Lines => (Size::new(13.0, high), 0.0),
+            Style::Leaf => (Size::new(15.0, high), 2.0),
+        };
+        let shown = if is_own {
+            let right = TitleBar {
+                side: Side::Right,
+                ..bar
+            };
+            right.buttons()
+        } else {
+            bar.buttons()
+        };
+        let room = shown.len() as f32 * (size.width + gap) - gap;
+        let mut x = if is_own || bar.side == Side::Right {
+            window.x + window.width - 7.0 - room
+        } else {
+            window.x + 7.0
+        };
+        let mut pieces = Vec::new();
+        for button in shown {
+            let kind = match button {
+                Button::Close => "close",
+                Button::Minimize => "minimize",
+                Button::Maximize | Button::Restore => "maximize",
+            };
+            let is_close = button == Button::Close;
+            let center = Point::new(x + size.width / 2.0, middle);
+            x += size.width + gap;
+            let around = |width: f32, height: f32| {
+                [
+                    center.x - width / 2.0,
+                    center.y - height / 2.0,
+                    width,
+                    height,
+                ]
+            };
+            if !is_own && bar.style == Style::Lines {
+                let color = if is_close && self.focus == index {
+                    kit.accent
+                } else {
+                    kit.dots
+                };
+                let width = if kind == "maximize" { 8.5 } else { 6.5 };
+                pieces.push(Piece::new(kind, name(0), around(width, 2.0), 1.0, color));
+                continue;
+            }
+            let (back, ink, radius) = match bar.style {
+                _ if is_own && is_close => (color!(0xc9605a), Color::WHITE, 7.0),
+                _ if is_own => (Color::TRANSPARENT, Color::WHITE, 7.0),
+                Style::Leaf if is_tinted => (kit.track, kit.accent, 4.0),
+                Style::Leaf => (kit.tint, kit.accent, 4.0),
+                Style::Round => (kit.off, kit.text, 7.0),
+                Style::Plain | Style::Lines => (kit.off.scale_alpha(0.0), kit.text, 7.0),
+            };
+            let area = around(size.width, size.height);
+            pieces.push(Piece::new(kind, name(0), area, radius, back));
+            pieces.push(match button {
+                Button::Close => Piece::icon(kind, name(1), around(9.0, 9.0), Icon::Close, ink),
+                Button::Minimize => Piece::icon(kind, name(1), around(9.0, 9.0), Icon::Minus, ink),
+                _ => {
+                    let clear = ink.scale_alpha(0.0);
+                    Piece::new(kind, name(1), around(6.0, 6.0), 1.0, clear).outlined(ink, 1.0)
+                }
+            });
+        }
+        (pieces, room)
     }
 }
 

@@ -150,7 +150,9 @@ One window with every page in a quiet sidebar. So far it has these pages:
   tab does the same for COSMIC's dock, and shows it on all displays as it will look. Its app tray's pinned
   apps are there too. The dock can take over how the panel looks, which `~/.config/bluecosm/dock.ron` keeps.
 - Windows & workspaces: how workspaces lie next to each other on one or more displays, what Super does by itself,
-  the headers and buttons of windows, and how windows get the focus. The pictures above can be tried.
+  and how windows get the focus. The pictures above can be tried. The Title bars tab is about the buttons of
+  windows, their side, and how title bars look. The window manager from [compositor/](../compositor/README.md)
+  draws them. With COSMIC's own, only which buttons there are has an effect on other windows.
 - Displays: where the displays are next to each other, and the resolution, refresh rate, scale and orientation
   of each, through `cosmic-randr`. Anything that could leave a screen dark goes back after ten seconds unless
   you keep it. `bluecosm-display-numbers` shows which display is which. COSMIC has one brightness for all

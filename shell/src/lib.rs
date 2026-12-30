@@ -85,6 +85,7 @@ pub mod themes;
 pub mod ticked;
 mod tile;
 pub mod timer;
+pub mod title_bar;
 pub mod todo;
 pub mod tray;
 pub mod wallpapers;

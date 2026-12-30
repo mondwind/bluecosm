@@ -1,0 +1,23 @@
+# Builds COSMIC's window manager with Bluecosm's title bars. The result holds only the files to install,
+# laid out as they go into the image.
+FROM registry.fedoraproject.org/fedora:45 AS build
+RUN dnf5 install -y cargo rustfmt gcc git-core pkgconf-pkg-config \
+    libxkbcommon-devel wayland-devel libseat-devel libinput-devel mesa-libgbm-devel mesa-libEGL-devel \
+    systemd-devel libdisplay-info-devel pixman-devel
+# The version of the base image's cosmic-comp package. With another one there, the image keeps COSMIC's own.
+ARG VERSION=1.12.0
+RUN git clone --depth 1 --branch "epoch-${VERSION}" https://github.com/pop-os/cosmic-comp /src
+WORKDIR /src
+COPY . /bluecosm
+RUN git apply /bluecosm/title_bars.patch && cp /bluecosm/*.rs src/
+RUN rustfmt --edition 2024 --check src/title_bars.rs src/steady.rs
+RUN cargo test --release --locked --lib title_bars
+RUN cargo build --release --locked
+RUN install -Dm755 target/release/cosmic-comp /out/usr/libexec/bluecosm/cosmic-comp && \
+    install -m755 /bluecosm/cosmic-comp.sh /out/usr/libexec/bluecosm/start-compositor && \
+    install -Dm644 /bluecosm/cosmic-original.desktop -t /out/usr/share/wayland-sessions && \
+    install -Dm644 LICENSE /out/usr/share/licenses/bluecosm-comp/LICENSE && \
+    echo "${VERSION}" > /out/usr/libexec/bluecosm/cosmic-comp.version
+
+FROM scratch
+COPY --from=build /out/ /
