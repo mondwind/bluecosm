@@ -8,12 +8,15 @@ use std::{
 
 use bluecosm_shell::{
     calendars::{self, Calendar, Happening},
+    flow,
     hub::{HubSize, Tab},
     kit::{Colors, Icon},
+    press::Press,
+    spotlight::Spotlight,
 };
 use iced::{
-    Alignment, Element, Length, Size, Task, Theme, border,
-    widget::{button, column, container, row, space, stack, text},
+    Alignment, Color, Element, Length, Point, Rectangle, Size, Task, Theme, border,
+    widget::{column, container, row, space, stack, text},
 };
 use jiff::{SignedDuration, Timestamp, ToSpan as _, civil::Date};
 
@@ -163,7 +166,12 @@ impl Bar {
                 .padding(iced::padding::left(8))
                 .width(Length::Fill)
         ]
-        .push((chosen != today).then(back))
+        // Something is always there, so that the arrows stay the ones that they are
+        .push(if chosen == today {
+            space().into()
+        } else {
+            back()
+        })
         .push(turn(Icon::ChevronLeft, -1))
         .push(turn(Icon::ChevronRight, 1))
         .height(TITLE)
@@ -188,47 +196,74 @@ impl Bar {
         let height = DAY.min(all / weeks as f32);
         let gap = (all - height * weeks as f32) / (weeks - 1).max(1) as f32;
         let start = first.checked_sub((before as i64).days()).unwrap_or(first);
-        let days = (0..weeks).map(|week| {
-            let days = (0..7).filter_map(|place| {
-                let away = (week * 7 + place) as i64;
-                let day = start.checked_add(away.days()).ok()?;
-                let is_outside = day.month() != first.month();
-                Some(self.month_day(
-                    kit,
-                    day,
-                    (today, chosen),
-                    (is_outside, Size::new(day_width, height)),
-                ))
+        let day_at = |index: i64| start.checked_add(index.days()).ok();
+        let grid = |is_lit| {
+            let days = (0..weeks as i64).map(|week| {
+                let days = (0..7).filter_map(|place| {
+                    let day = day_at(week * 7 + place)?;
+                    let is_outside = day.month() != first.month();
+                    let look = (is_lit, day == today, is_outside);
+                    Some(self.month_day(kit, day, look, Size::new(day_width, height)))
+                });
+                row(days).spacing(APART).into()
             });
-            row(days).spacing(APART).into()
-        });
-        let month = column![top, names, column(days).spacing(gap.max(0.0))].width(width);
-        row![
-            month,
-            self.plans(kit, (chosen, today), room.width - width - beside)
-        ]
-        .spacing(beside)
-        .into()
+            column(days).spacing(gap.max(0.0)).into()
+        };
+        let index = (chosen - start).get_days();
+        let (week, place) = ((index / 7) as f32, (index % 7) as f32);
+        let corner = Point::new(place * (day_width + APART), week * (height + gap.max(0.0)));
+        let days = Spotlight {
+            below: grid(false),
+            above: grid(true),
+            at: Rectangle::new(corner, Size::new(day_width, height)),
+            radius: height / 2.0,
+            color: kit.accent_color(),
+            page: flow::key(first),
+        };
+        let days = self.hub.month_turn.slide(kit, days, self.now);
+        let month = column![top, names, days].width(width);
+        let plans = self.plans(kit, (chosen, today), room.width - width - beside);
+        let plans = self.hub.day_turn.slide(kit, plans, self.now);
+        row![month, plans].spacing(beside).into()
     }
 
+    /// The day that is chosen, and the first one of the month that shows
+    pub fn shown_day(&self) -> (Date, Date) {
+        let today = self.time.date();
+        let month = self.hub.month.unwrap_or(today.first_of_month());
+        (month, self.hub.day.unwrap_or(today))
+    }
+
+    /// Lets the month and what is planned come in from the side where they are, if they are others than
+    /// these.
+    pub fn turn_from(&mut self, (month, day): (Date, Date)) {
+        let (new_month, new_day) = self.shown_day();
+        if new_month != month {
+            self.hub.month_turn.go(new_month > month, self.now);
+        }
+        if new_day != day {
+            self.hub.day_turn.go(new_day > day, self.now);
+        }
+    }
+
+    /// A day as it looks usually, or in the light that is on the one that is chosen
     fn month_day<'a>(
         &self,
         kit: Colors,
         day: Date,
-        (today, chosen): (Date, Date),
-        (is_outside, size): (bool, Size),
+        (is_lit, is_today, is_outside): (bool, bool, bool),
+        size: Size,
     ) -> Element<'a, Message> {
-        let is_chosen = day == chosen;
-        let ink = if is_chosen {
+        let ink = if is_lit {
             kit.on_accent()
-        } else if day == today {
+        } else if is_today {
             kit.accent_color()
         } else if is_outside {
             kit.dots_color().scale_alpha(0.7)
         } else {
             kit.text()
         };
-        let font = if is_chosen || day == today {
+        let font = if is_lit || is_today {
             kit.strong()
         } else {
             kit.font()
@@ -241,7 +276,7 @@ impl Bar {
             .any(|it| it.day() == Some(day))
             || self.hub.dates.busy.contains(&day);
         let dot = is_planned.then(|| {
-            let color = if is_chosen {
+            let color = if is_lit {
                 kit.on_accent()
             } else {
                 kit.dots_color()
@@ -256,22 +291,14 @@ impl Bar {
                 .align_bottom(Length::Fill)
                 .padding(iced::padding::bottom(1))
         });
-        button(stack![number].push(dot))
-            .on_press(Message::Day(Some(day).filter(|day| *day != today)))
-            .padding(0)
-            .width(size.width)
-            .height(size.height)
-            .style(move |_: &Theme, status| button::Style {
-                background: match status {
-                    _ if is_chosen => Some(kit.accent_color().into()),
-                    button::Status::Hovered | button::Status::Pressed => {
-                        Some(kit.hover_color().into())
-                    }
-                    _ => None,
-                },
-                border: border::rounded(size.height / 2.0),
-                ..button::Style::default()
-            })
+        let content = container(stack![number].push(dot));
+        let content = content.width(size.width).height(size.height);
+        if is_lit {
+            return content.into();
+        }
+        Press::new(content, Message::Day((!is_today).then_some(day)))
+            .back(size.height / 2.0, Color::TRANSPARENT)
+            .lit(kit.hover_color())
             .into()
     }
 
@@ -344,15 +371,14 @@ impl Bar {
         }
         for plan in later {
             let day = plan.at.date();
-            let when = kit.words(self.day(day, today), SMALL, kit.quiet_color());
+            // The day lights up, since that is what a click goes to
+            let when = text(self.day(day, today)).size(SMALL).font(kit.font());
             let words = kit.fit_in(plan.words, 12.5, room - WHEN, kit.font());
             let words = kit.words(words, 12.5, kit.text());
             let plan = row![container(when).width(WHEN), words].align_y(Alignment::Center);
-            let go = button(container(plan).center_y(Length::Fill))
-                .on_press(Message::Day(Some(day)))
-                .padding(0)
-                .height(24)
-                .style(|_: &Theme, _| button::Style::default());
+            let go = container(plan).center_y(24).width(Length::Fill);
+            let go =
+                Press::new(go, Message::Day(Some(day))).ink(kit.quiet_color(), kit.accent_color());
             rows = rows.push(go);
         }
         column![title, kit.scroll(rows.width(Length::Fill))].into()

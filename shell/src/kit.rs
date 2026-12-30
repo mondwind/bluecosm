@@ -495,6 +495,15 @@ impl Colors {
             .into()
     }
 
+    /// The same for a list that has all the room below it, so that its entries can move there
+    pub fn scroll_all<'a, M: 'a>(self, content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+        let bar = scrollable::Scrollbar::hidden();
+        scrollable(content)
+            .direction(scrollable::Direction::Vertical(bar))
+            .height(Length::Fill)
+            .into()
+    }
+
     pub fn press<'a, M: Clone + 'a>(
         self,
         content: impl Into<Element<'a, M>>,

@@ -4,6 +4,7 @@ use bluecosm_shell::{
     hub::HubSize,
     kit::{Colors, Icon},
     players::Wish,
+    press::Press,
     song_line::SongLine,
 };
 use iced::{
@@ -44,6 +45,8 @@ impl Bar {
                 })
                 .into(),
         };
+        // It stands back while nothing plays
+        let cover = Press::new(cover, None).sized(if song.is_playing { 1.0 } else { 0.92 });
         let title = kit.fit_in(&song.title, TITLE, room, kit.strong());
         let artist = kit.fit_in(&song.artist, BODY, room, kit.font());
         let names = column![

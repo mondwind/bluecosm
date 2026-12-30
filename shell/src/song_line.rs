@@ -26,6 +26,7 @@ use crate::{
     kit::Colors,
     motion::{Motion, mix},
     players::Song,
+    switch::between,
     timer::clock,
 };
 
@@ -44,6 +45,13 @@ const LIE: u64 = 450;
 /// How high the line is when it is flat, and the dots after it
 const FLAT: f32 = 3.0;
 const DOT: f32 = 2.0;
+/// How thick the wave is
+const THICK: f32 = 2.5;
+/// The same under the pointer, up to which the dots show where a click goes
+const FLAT_LIT: f32 = 5.0;
+const DOT_LIT: f32 = 4.0;
+/// How long that takes, in milliseconds
+const LIGHT: u64 = 150;
 const STEP: f32 = 6.0;
 const HANDLE: Size = Size::new(3.0, 18.0);
 
@@ -57,7 +65,7 @@ static PICTURE: LazyLock<svg::Handle> = LazyLock::new(|| {
     let picture = format!(
         "<svg xmlns='http://www.w3.org/2000/svg' width='{width}' height='28' \
          viewBox='0 0 {width} 28'><path d='{path}' fill='none' stroke='#fff' \
-         stroke-width='2.5'/></svg>"
+         stroke-width='{THICK}'/></svg>"
     );
     svg::Handle::from_memory(picture.into_bytes())
 });
@@ -74,6 +82,10 @@ struct State {
     wave: Motion,
     /// Where it is dragged to, from 0 to 1
     drag: Option<f32>,
+    light: Motion,
+    /// Where the pointer is on the line, or was last
+    pointer: f32,
+    is_pointed: bool,
 }
 
 impl<M> SongLine<'_, M> {
@@ -96,6 +108,9 @@ impl<M> Widget<M, Theme, Renderer> for SongLine<'_, M> {
             now: Instant::now(),
             wave: Motion::new(f32::from(u8::from(self.song.is_playing)), LIE),
             drag: None,
+            light: Motion::new(0.0, LIGHT),
+            pointer: 0.0,
+            is_pointed: false,
         })
     }
 
@@ -124,12 +139,23 @@ impl<M> Widget<M, Theme, Renderer> for SongLine<'_, M> {
             return;
         };
         let can_go = self.song.track.is_some();
+        if matches!(event, Event::Mouse(_)) {
+            let at = cursor.position_over(line).filter(|_| can_go);
+            if let Some(at) = at {
+                state.pointer = at.x - line.x;
+            }
+            if at.is_some() || state.is_pointed {
+                shell.request_redraw();
+            }
+            state.is_pointed = at.is_some();
+        }
         match event {
             Event::Window(window::Event::RedrawRequested(now)) => {
                 state.now = *now;
                 let is_playing = f32::from(u8::from(self.song.is_playing));
                 state.wave.go(is_playing, *now);
-                if state.wave.is_moving(*now) {
+                state.light.go(f32::from(u8::from(state.is_pointed)), *now);
+                if state.wave.is_moving(*now) || state.light.is_moving(*now) {
                     shell.request_redraw();
                 } else if self.song.is_playing {
                     shell.request_redraw_at(*now + FRAME);
@@ -214,8 +240,19 @@ impl<M> Widget<M, Theme, Renderer> for SongLine<'_, M> {
 
         // From the far end, so that they stay where they are
         let mut x = line.width - DOT;
+        let light = state.light.at(state.now);
         while x > width + STEP {
-            pill(renderer, line, x, Size::new(DOT, DOT), kit.dots_color());
+            // The last of them grows while the pointer comes
+            let near = ((state.pointer - x) / STEP + 0.5).clamp(0.0, 1.0) * light;
+            let size = mix(DOT, DOT_LIT, near);
+            let color = between(kit.dots_color(), kit.accent_color(), near);
+            pill(
+                renderer,
+                line,
+                x - (size - DOT) / 2.0,
+                Size::new(size, size),
+                color,
+            );
             x -= STEP;
         }
         let height = state.wave.at(state.now);
@@ -224,7 +261,7 @@ impl<M> Widget<M, Theme, Renderer> for SongLine<'_, M> {
                 renderer,
                 line,
                 0.0,
-                Size::new(width, FLAT),
+                Size::new(width, mix(FLAT, FLAT_LIT, light)),
                 kit.accent_color(),
             );
         } else {
@@ -256,6 +293,14 @@ impl<M> Widget<M, Theme, Renderer> for SongLine<'_, M> {
     }
 }
 
+/// How high the wave of the picture is after this many waves
+fn curve(waves: f32) -> f32 {
+    let half = waves.fract() * 2.0;
+    let way = half.fract();
+    let up = 10.0 * way * (1.0 - way);
+    if half < 1.0 { up } else { -up }
+}
+
 impl<M> SongLine<'_, M> {
     fn draw_wave(
         &self,
@@ -269,14 +314,27 @@ impl<M> SongLine<'_, M> {
             return;
         };
         let phase = (place.as_secs_f32() / PASS).fract();
-        let tall = mix(FLAT, HEIGHT, height);
+        let color: Color = self.kit.accent_color();
+        if height < 1.0 {
+            // A picture only gets lower as a whole, so on its way the wave is made of dots
+            let thick = mix(FLAT, THICK, height);
+            for step in 0..area.width as usize {
+                let x = step as f32;
+                let up = curve(x / WAVE + phase) * height;
+                let line = Rectangle {
+                    y: area.y - up,
+                    ..area
+                };
+                pill(renderer, line, x, Size::new(thick, thick), color);
+            }
+            return;
+        }
         let picture = Rectangle {
             x: area.x - WAVE * phase,
-            y: area.center_y() - tall / 2.0,
+            y: area.center_y() - HEIGHT / 2.0,
             width: WAVE * WAVES as f32,
-            height: tall,
+            height: HEIGHT,
         };
-        let color: Color = self.kit.accent_color();
         renderer.with_layer(area, |renderer| {
             renderer.draw_svg(Svg::new(PICTURE.clone()).color(color), picture, area);
         });
@@ -286,5 +344,18 @@ impl<M> SongLine<'_, M> {
 impl<'a, M: 'a> From<SongLine<'a, M>> for Element<'a, M> {
     fn from(line: SongLine<'a, M>) -> Self {
         Element::new(line)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_dots_lie_where_the_wave_is() {
+        assert_eq!(curve(0.0), 0.0);
+        assert_eq!(curve(0.25), 2.5);
+        assert_eq!(curve(0.75), -2.5);
+        assert!(curve(3.99).abs() < 0.3);
     }
 }

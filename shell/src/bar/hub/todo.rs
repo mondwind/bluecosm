@@ -1,16 +1,21 @@
 //! The to-do list.
 
+use std::collections::HashMap;
+
 use bluecosm_shell::{
+    flow::{self, Flow},
     kit::{Colors, Icon},
+    live::Link,
+    ticked::Ticked,
     todo::Entry,
 };
 use iced::{
-    Alignment, Element, Length, Theme, border,
-    widget::{button, column, container, rich_text, row, space, span, text},
+    Alignment, Element, Length, Theme,
+    widget::{column, container, row, space},
 };
 use jiff::{ToSpan as _, civil::Date};
 
-use super::{BODY, FIELD, Message, word_button};
+use super::{BODY, FIELD, Message, wide_button, word_button};
 use crate::Bar;
 
 const ROW: f32 = 32.0;
@@ -48,8 +53,16 @@ impl Bar {
 
         let today = self.time.date();
         let entries = todo.all().iter().enumerate();
-        let entries = entries.map(|(index, entry)| self.entry(kit, index, entry, today));
-        column![top, line, kit.scroll(column(entries))].into()
+        let mut seen = HashMap::new();
+        let entries = entries.map(|(index, entry)| {
+            // The same words can be there more than once
+            let count = seen.entry(&entry.words).or_insert(0);
+            *count += 1;
+            let key = flow::key((&entry.words, *count));
+            (key, self.entry(kit, index, entry, today))
+        });
+        let entries = Flow::column(kit.surface_color(), entries);
+        column![top, line, kit.scroll_all(entries)].into()
     }
 
     fn entry<'a>(
@@ -59,52 +72,24 @@ impl Bar {
         entry: &Entry,
         today: Date,
     ) -> Element<'a, Message> {
-        let is_done = entry.is_done;
-        let tick = container(is_done.then(|| kit.sized(Icon::Check, kit.on_accent(), 12.0)))
-            .center(TICK)
-            .style(move |_: &Theme| {
-                let (fill, line) = if is_done {
-                    (Some(kit.accent_color().into()), kit.accent_color())
-                } else {
-                    (None, kit.dots_color())
-                };
-                container::Style {
-                    background: fill,
-                    border: border::rounded(TICK / 2.0).color(line).width(1.5),
-                    ..container::Style::default()
-                }
-            });
         let room = self.panel.hub.room().width - BESIDE;
-        let words = kit.fit_in(&entry.words, BODY, room, kit.font());
-        let ink = if is_done {
-            kit.quiet_color()
-        } else {
-            kit.text()
+        let link = Link::default();
+        let content = Ticked {
+            kit,
+            words: kit.fit_in(&entry.words, BODY, room, kit.font()),
+            size: BODY,
+            apart: SPACING,
+            is_done: entry.is_done,
+            link: link.clone(),
         };
-        let words = span(words).color(ink).strikethrough(is_done);
-        let words: text::Rich<'_, (), Message> = rich_text![words]
-            .size(BODY)
-            .font(kit.font())
-            .wrapping(text::Wrapping::None);
-        let content = row![tick, words]
-            .spacing(SPACING)
-            .align_y(Alignment::Center);
-        let press = button(container(content).center_y(Length::Fill))
-            .on_press(Message::Tick(index))
-            .padding(0)
-            .width(Length::Fill)
-            .height(ROW)
-            .style(move |_: &Theme, status| button::Style {
-                background: matches!(status, button::Status::Hovered | button::Status::Pressed)
-                    .then(|| kit.hover_color().into()),
-                border: border::rounded(12),
-                ..button::Style::default()
-            });
+        let press = wide_button(kit, content, (ROW, 0.0), Message::Tick(index)).with(link);
         let day = entry
             .day()
             .map_or("When?".to_owned(), |day| self.day(day, today));
         let day = word_button(kit, day, false, BUTTON, Message::TurnDay(index));
-        row![press, day].align_y(Alignment::Center).into()
+        row![Element::from(press), day]
+            .align_y(Alignment::Center)
+            .into()
     }
 
     /// "Today", or "Mon 28"

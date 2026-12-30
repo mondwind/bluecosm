@@ -4,17 +4,20 @@
 use bluecosm_shell::{
     bluetooth::Device,
     dots::Level,
+    flow::{self, Flow},
     kit::{Colors, Icon},
-    power, quick_menu,
+    power,
+    press::Press,
+    quick_menu,
+    sign::Sign,
     system::Change,
 };
 use iced::{
-    Alignment, Element, Length, Task, Theme, border,
-    border::Radius,
+    Alignment, Element, Length, Task, Theme,
     widget::{button, column, container, mouse_area, row, space},
 };
 
-use super::{BODY, Message, SMALL, head, nothing};
+use super::{BODY, Message, SMALL, head, nothing, wide_button};
 use crate::Bar;
 
 const CONNECTED: f32 = 42.0;
@@ -51,7 +54,7 @@ impl Bar {
         let known = || bluetooth.devices.iter();
         let connected = known().filter(|device| is_on && device.connected);
         let connected: Vec<_> = connected
-            .map(|device| self.connected(kit, device))
+            .map(|device| (flow::key(&device.path), self.connected(kit, device)))
             .collect();
         let connected: Element<'_, Message> = if connected.is_empty() {
             let say = if is_on {
@@ -62,25 +65,28 @@ impl Bar {
             let words = kit.words(say, BODY, kit.quiet_color());
             container(words).center_y(KNOWN).into()
         } else {
-            kit.scroll(column(connected))
+            kit.scroll_all(Flow::column(kit.surface_color(), connected.into_iter()))
         };
 
         let others = known().filter(|device| device.paired && !device.connected);
-        let others = others.map(|device| self.known(kit, device));
+        let others = others.map(|device| (flow::key(&device.path), self.known(kit, device)));
         let add = row![
             kit.sized(Icon::Plus, kit.quiet_color(), 16.0),
             kit.words("Add a device", BODY, kit.text())
         ];
         let add = known_row(kit, add.spacing(10), Message::Settings("bluetooth"));
-        let others = is_on.then(|| kit.scroll(column(others).push(add)));
+        let others = is_on.then(|| {
+            let all = others.chain([(0, add)]);
+            kit.scroll_all(Flow::column(kit.surface_color(), all))
+        });
         let turn = button(kit.switch(is_on))
             .on_press(Message::Change(Change::Bluetooth(!is_on)))
             .padding(0)
             .style(|_: &Theme, _| button::Style::default());
-        let title = head(kit, "Not connected", Some(turn.into()));
+        let title = head(kit, "Not connected", None, Some(turn.into()));
         let room = self.panel.hub.room().width - APART;
         row![
-            column![head(kit, "Connected", None), connected]
+            column![head(kit, "Connected", None, None), connected]
                 .spacing(4)
                 .width(room * LEFT),
             column![container(title).padding(iced::padding::left(REACH))]
@@ -93,19 +99,13 @@ impl Bar {
     }
 
     fn connected(&self, kit: Colors, device: &Device) -> Element<'_, Message> {
-        let sign = container(kit.sized(device.icon, kit.accent_color(), 18.0)).center(SIGN);
-        let sign = sign.style(move |_: &Theme| {
-            // A leaf, like everything that is on
-            let leaf = Radius {
-                top_left: SIGN / 2.0,
-                top_right: 5.0,
-                bottom_right: SIGN / 2.0,
-                bottom_left: 5.0,
-            };
-            container::Style::default()
-                .background(kit.tint_color())
-                .border(border::rounded(leaf))
-        });
+        let sign = Sign {
+            kit,
+            icon: device.icon,
+            is_on: !self.is_busy(device),
+            size: SIGN,
+            symbol: 18.0,
+        };
         let is_low = |percent| f64::from(percent) <= power::LOW;
         let (say, ink) = match device.battery {
             _ if self.is_busy(device) => ("Disconnecting…".to_owned(), kit.quiet_color()),
@@ -139,14 +139,13 @@ impl Bar {
             }
             None => kit.words("No battery level", SMALL, kit.quiet_color()),
         };
-        let content = row![sign, column![top, below].width(Length::Fill)]
+        let content = row![Element::from(sign), column![top, below].width(Length::Fill)]
             .spacing(12)
             .align_y(Alignment::Center);
-        let press = button(container(content).center_y(Length::Fill))
-            .on_press(Message::Change(Change::Device(device.clone())))
-            .padding(0)
-            .height(CONNECTED)
-            .style(|_: &Theme, _| button::Style::default());
+        let press = Press::new(
+            container(content).center_y(CONNECTED),
+            Message::Change(Change::Device(device.clone())),
+        );
         pointed(press, device)
     }
 
@@ -182,18 +181,7 @@ fn known_row<'a>(
     message: Message,
 ) -> Element<'a, Message> {
     let content = content.align_y(Alignment::Center);
-    button(container(content).center_y(Length::Fill))
-        .on_press(message)
-        .padding([0.0, REACH])
-        .width(Length::Fill)
-        .height(KNOWN)
-        .style(move |_: &Theme, status| button::Style {
-            background: matches!(status, button::Status::Hovered | button::Status::Pressed)
-                .then(|| kit.hover_color().into()),
-            border: border::rounded(12),
-            ..button::Style::default()
-        })
-        .into()
+    wide_button(kit, content, (KNOWN, REACH), message).into()
 }
 
 /// Tells when the pointer is on this device.

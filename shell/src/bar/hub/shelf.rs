@@ -12,18 +12,19 @@ use bluecosm_shell::{
     clips::Clip,
     dotted::Dotted,
     drops, files,
-    grab::Grab,
+    flow::{self, Flow},
     kept::Kept,
     kit::{Colors, Icon},
     motion::{Motion, mix},
     pictures::{self, Picture},
+    press::Press,
     switch::between,
 };
 use iced::{
-    Alignment, Element, Length, Task, Theme, border,
+    Alignment, Color, Element, Length, Task, Theme, border,
     border::Radius,
     widget::{
-        button, column, container, image, mouse_area, operation, operation::AbsoluteOffset, row,
+        column, container, image, mouse_area, operation, operation::AbsoluteOffset, row,
         scrollable, space, stack, text,
     },
 };
@@ -94,6 +95,11 @@ impl Shelf {
         self.invites.is_moving(now)
     }
 
+    /// Files may have changed since it was open the last time.
+    pub fn opened(&mut self) {
+        self.small.clear();
+    }
+
     fn hold(&mut self, holds: bool, now: Instant) {
         self.holds = holds;
         self.invites.go(f32::from(u8::from(holds)), now);
@@ -101,8 +107,6 @@ impl Shelf {
 
     pub fn closed(&mut self) {
         self.kept.forget();
-        // The pictures would only take room
-        self.small.clear();
         self.holds = false;
         self.invites.jump(0.0);
         self.clip = None;
@@ -280,6 +284,10 @@ impl Bar {
 
     /// Loses what was on the shelf for long enough.
     pub fn tidy_shelf(&mut self) {
+        if self.hub.at.is_none() {
+            // The pictures would only take room. They stay while the hub closes, since they can be seen then.
+            self.hub.shelf.small.clear();
+        }
         let (keep, now) = (self.panel.hub.keep, Timestamp::now());
         if self.hub.shelf.kept.tidy(keep, now) {
             self.write_shelf();
@@ -390,10 +398,16 @@ impl Bar {
             "Copied lately"
         };
         column![
-            title(kit, "Files", (clear_files, Do::ClearFiles), side),
+            title(kit, "Files", None, (clear_files, Do::ClearFiles), side),
             self.files(kit, height).map(Message::Shelf),
             space().height(SPACING - GAP),
-            title(kit, copied, (clear_clips, Do::ClearClips), side),
+            title(
+                kit,
+                copied,
+                Some(copied_sign(kit, shelf.says_copied)),
+                (clear_clips, Do::ClearClips),
+                side
+            ),
             self.clips(kit, height).map(Message::Shelf),
         ]
         .spacing(GAP)
@@ -408,10 +422,12 @@ impl Bar {
     fn files(&self, kit: Colors, height: f32) -> Element<'_, Do> {
         let shelf = &self.hub.shelf;
         let drop = self.drop_here(kit, height);
-        let tiles = shelf.kept.all().map(|file| self.file(kit, file, height));
+        let tiles = shelf.kept.all();
+        let tiles = tiles.map(|file| (flow::key(file), self.file(kit, file, height)));
         line_of(
+            kit,
             "hub-files",
-            [drop].into_iter().chain(tiles),
+            [(0, drop)].into_iter().chain(tiles),
             (self.beside(), height),
         )
     }
@@ -435,25 +451,22 @@ impl Bar {
         });
         let content = row![kit.sized(Icon::Plus, ink, 18.0)].push(words);
         let content = content.spacing(8.0 * invites).align_y(Alignment::Center);
-        let holds = shelf.holds;
-        let press = button(container(content).center(Length::Fill))
-            .on_press(Do::Choose)
-            .padding(0)
-            .style(move |_: &Theme, status| button::Style {
-                background: match status {
-                    _ if holds => Some(kit.tint_color().into()),
-                    button::Status::Active => None,
-                    _ => Some(kit.hover_color().into()),
-                },
-                border: border::rounded(RADIUS),
-                ..button::Style::default()
-            });
+        let width = mix(PLUS, DROP, invites);
+        let content = container(content).center_x(width).center_y(height);
+        let press = Press::new(content, Do::Choose);
+        let press = if shelf.holds {
+            press.back(RADIUS, kit.tint_color())
+        } else {
+            press
+                .back(RADIUS, Color::TRANSPARENT)
+                .lit(kit.hover_color())
+        };
         let ring = Dotted {
             color: ink,
             radius: RADIUS,
         };
-        container(stack![press, Element::from(ring)])
-            .width(mix(PLUS, DROP, invites))
+        container(stack![Element::from(press), Element::from(ring)])
+            .width(width)
             .height(height)
             .into()
     }
@@ -473,14 +486,8 @@ impl Bar {
         let is_pointed = shelf.file.as_deref() == Some(file);
         let off = is_pointed
             .then(|| corner_button(kit, Icon::Close, false, Do::TakeOff(file.to_owned())));
-        let tile = Grab {
-            kit,
-            content: with_buttons(look, off.into_iter().collect(), (width, height)),
-            radius: RADIUS,
-            line: None,
-            press: Do::Open(file.to_owned()),
-            drag: Do::TakeFile(file.to_owned()),
-        };
+        let look = with_buttons(look, off.into_iter().collect(), (width, height));
+        let tile = tile(kit, look, Do::Open(file.to_owned())).drag(Do::TakeFile(file.to_owned()));
         mouse_area(tile)
             .on_enter(Do::PointFile(Some(file.to_owned())))
             .on_exit(Do::PointFile(None))
@@ -503,20 +510,16 @@ impl Bar {
             let off =
                 is_pointed.then(|| corner_button(kit, Icon::Close, false, Do::ClearClip(index)));
             let buttons = pin.into_iter().chain(off).collect();
-            let tile = Grab {
-                kit,
-                content: with_buttons(clip_look(kit, clip, height), buttons, (CLIP, height)),
-                radius: RADIUS,
-                line: is_current.then(|| kit.accent_color()),
-                press: Do::Copy(index),
-                drag: Do::TakeClip(index),
-            };
-            mouse_area(tile)
+            let look = with_buttons(clip_look(kit, clip, height), buttons, (CLIP, height));
+            let tile = tile(kit, look, Do::Copy(index))
+                .line(is_current.then(|| kit.accent_color()))
+                .drag(Do::TakeClip(index));
+            let tile = mouse_area(tile)
                 .on_enter(Do::PointClip(Some(index)))
-                .on_exit(Do::PointClip(None))
-                .into()
+                .on_exit(Do::PointClip(None));
+            (flow::key(&clip.words), tile.into())
         });
-        line_of("hub-clips", tiles, (self.beside(), height))
+        line_of(kit, "hub-clips", tiles, (self.beside(), height))
     }
 }
 
@@ -643,19 +646,27 @@ fn corner_button<'a>(kit: Colors, icon: Icon, is_on: bool, press: Do) -> Element
     } else {
         kit.text()
     };
-    button(container(kit.sized(icon, ink, 12.0)).center(Length::Fill))
-        .on_press(press)
-        .padding(0)
-        .width(SMALL_BUTTON)
-        .height(SMALL_BUTTON)
-        .style(move |_: &Theme, status| button::Style {
-            background: Some(match status {
-                button::Status::Active => kit.surface_color().into(),
-                _ => kit.tint_color().into(),
-            }),
-            border: border::rounded(SMALL_BUTTON / 2.0),
-            ..button::Style::default()
-        })
+    Press::round(kit, icon, (ink, ink), (SMALL_BUTTON, 12.0), Some(press))
+        .back(SMALL_BUTTON / 2.0, kit.surface_color())
+        .lit(kit.tint_color())
+        .pops(u32::from(is_on))
+        .into()
+}
+
+/// A file or something copied, which can be pressed
+fn tile<'a>(kit: Colors, look: impl Into<Element<'a, Do>>, press: Do) -> Press<'a, Do> {
+    Press::new(look, press)
+        .back(RADIUS, kit.hover_color())
+        .lit(kit.line_color())
+}
+
+/// The tick that pops up once something was copied
+fn copied_sign<'a>(kit: Colors, says: bool) -> Element<'a, Message> {
+    const SIZE: f32 = 15.0;
+    let tick = container(kit.sized(Icon::Check, kit.on_accent(), 10.0)).center(SIZE);
+    Press::new(tick, None)
+        .back(SIZE / 2.0, kit.accent_color())
+        .sized(f32::from(u8::from(says)))
         .into()
 }
 
@@ -676,11 +687,13 @@ fn with_buttons<'a>(
 
 /// Tiles in a row that scrolls to the side, also with a wheel that only goes up and down
 fn line_of<'a>(
+    kit: Colors,
     name: &'static str,
-    tiles: impl Iterator<Item = Element<'a, Do>>,
+    tiles: impl Iterator<Item = (u64, Element<'a, Do>)>,
     (side, height): (f32, f32),
 ) -> Element<'a, Do> {
-    let tiles = container(row(tiles).spacing(SPACING)).padding([0.0, side]);
+    let tiles = Flow::row(kit.surface_color(), SPACING, tiles);
+    let tiles = container(tiles).padding([0.0, side]);
     let line = scrollable(tiles)
         .id(name)
         .direction(scrollable::Direction::Horizontal(
@@ -694,13 +707,16 @@ fn line_of<'a>(
 fn title<'a>(
     kit: Colors,
     name: &'static str,
+    sign: Option<Element<'a, Message>>,
     (clear, wish): (Option<&'static str>, Do),
     side: f32,
 ) -> Element<'a, Message> {
     let clear = clear.map(|words| word_button(kit, words, false, BUTTON, Message::Shelf(wish)));
     // The words of the button end where the other tabs do
     let sides = iced::padding::left(side).right(side - BUTTON.1);
-    container(head(kit, name, clear)).padding(sides).into()
+    container(head(kit, name, sign, clear))
+        .padding(sides)
+        .into()
 }
 
 fn clear(can_undo: bool, is_empty: bool) -> Option<&'static str> {

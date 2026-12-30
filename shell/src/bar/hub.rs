@@ -15,17 +15,18 @@ use bluecosm_shell::{
     hub::{Action, First, Setup, Spot, Tab, Tabs},
     islands,
     kit::{Colors, Icon},
-    motion::{Pull, Slide, Spring, part},
+    motion::{Motion, Pull, Slide, Spring, part},
     panel::{Applet, Edge, Menus, Place},
     players::{self, Song, Wish},
+    press::Press,
     system::Change,
     timer::{Stopwatch, Timer},
     todo::Todo,
     weather::{Forecast, Place as Somewhere},
 };
 use iced::{
-    Alignment, Element, Length, Task, Theme, border,
-    widget::{button, column, container, row, space},
+    Alignment, Color, Element, Length, Task,
+    widget::{column, container, row, space},
     window,
 };
 use jiff::{Timestamp, civil::Date};
@@ -41,13 +42,57 @@ const ASIDE: f32 = 36.0;
 /// The part of that in which the one before it goes, and how far that moves
 const GOES: f32 = 0.2;
 const AWAY: f32 = 12.0;
+/// The corners of the hub
+const CORNERS: f32 = 24.0;
+/// How far beside its place a part of a tab comes in, and how much of its way is behind it at the start, so
+/// that there is something to see all the time
+const NEAR: f32 = 18.0;
+const AHEAD: f32 = 0.35;
+/// How long the minutes count to others, in milliseconds. The same as the line below them.
+const COUNT: u64 = 450;
 /// The field for a new entry of the to-do list, or for a town
 const FIELD: &str = "hub-to-do";
+
+/// The corners of a row to press
+const ROUND: f32 = 12.0;
 
 const BODY: f32 = 13.0;
 const SMALL: f32 = 12.0;
 /// The title of a part of a tab
 const HEAD: f32 = 20.0;
+
+/// A part of a tab that makes way for another one, from the side where that belongs
+struct Turn {
+    way: Spring,
+    from_right: bool,
+}
+
+impl Turn {
+    fn new() -> Self {
+        Self {
+            way: Spring::new(1.0, TURN),
+            from_right: true,
+        }
+    }
+
+    fn go(&mut self, from_right: bool, now: Instant) {
+        self.from_right = from_right;
+        self.way.jump(AHEAD);
+        self.way.go(1.0, now);
+    }
+
+    fn slide<'a>(
+        &self,
+        kit: Colors,
+        content: impl Into<Element<'a, Message>>,
+        now: Instant,
+    ) -> Element<'a, Message> {
+        let from = if self.from_right { NEAR } else { -NEAR };
+        let way = self.way.at(now).clamp(0.0, 1.0);
+        let slide = Slide::new(content, way, kit.surface_color());
+        slide.aside(from, 0.0).into()
+    }
+}
 
 pub struct Hub {
     pub tab: Tab,
@@ -66,11 +111,16 @@ pub struct Hub {
     watch: Stopwatch,
     /// Whether the stopwatch shows instead of the timer
     shows_watch: bool,
+    watch_turn: Turn,
+    /// The minutes that show on the way to others that were chosen
+    count: Motion,
     todo: Todo,
     words: String,
     /// The first day of the month that shows, and the day that is chosen. None is today.
     month: Option<Date>,
     day: Option<Date>,
+    month_turn: Turn,
+    day_turn: Turn,
     pub weather: weather::Weather,
     pub dates: month::Dates,
     pub shelf: shelf::Shelf,
@@ -97,6 +147,8 @@ pub enum Message {
     Ask(Wish),
     Press,
     Minutes(u32),
+    /// The same all at once, so the clock counts to them
+    Preset(u32),
     Cancel,
     ShowWatch(bool),
     PressWatch,
@@ -141,10 +193,14 @@ impl Hub {
             timer: Timer::default(),
             watch: Stopwatch::default(),
             shows_watch: false,
+            watch_turn: Turn::new(),
+            count: Motion::new(0.0, COUNT),
             todo: Todo::read(),
             words: String::new(),
             month: None,
             day: None,
+            month_turn: Turn::new(),
+            day_turn: Turn::new(),
             weather: weather::Weather::default(),
             dates: month::Dates::default(),
             shelf: shelf::Shelf::new(),
@@ -154,7 +210,12 @@ impl Hub {
     }
 
     pub fn is_moving(&self, now: Instant) -> bool {
-        self.at.is_some() && (self.turn.is_moving(now) || self.shelf.is_moving(now))
+        let turns = [&self.watch_turn, &self.month_turn, &self.day_turn];
+        let mut ways = turns.iter().map(|turn| turn.way).chain([self.turn]);
+        self.at.is_some()
+            && (ways.any(|way| way.is_moving(now))
+                || self.count.is_moving(now)
+                || self.shelf.is_moving(now))
     }
 
     /// How much this tab shows while another one comes in, from 0 to 1
@@ -245,6 +306,7 @@ impl Bar {
         self.hub.tab = tab;
         self.hub.turn.jump(1.0);
         self.hub.at = Some(window);
+        self.hub.shelf.opened();
         self.hub.is_seen = true;
         self.hub.spot = None;
         (self.hub.month, self.hub.day) = (None, None);
@@ -325,8 +387,18 @@ impl Bar {
                 self.hub.timer.set(minutes, time);
                 return self.follow_timer();
             }
+            Message::Preset(minutes) => {
+                let left = self.hub.timer.left(time).as_secs_f32() / 60.0;
+                self.hub.count.restart(left, minutes as f32, now);
+                return self.update_hub(Message::Minutes(minutes));
+            }
             Message::Cancel => self.hub.timer.cancel(),
-            Message::ShowWatch(shows) => self.hub.shows_watch = shows,
+            Message::ShowWatch(shows) => {
+                if self.hub.shows_watch != shows {
+                    self.hub.shows_watch = shows;
+                    self.hub.watch_turn.go(shows, now);
+                }
+            }
             Message::PressWatch => self.hub.watch.press(time),
             Message::LapOrClear => self.hub.watch.lap_or_clear(time),
             Message::TimeIsUp => return self.look_at_timer(),
@@ -349,7 +421,11 @@ impl Bar {
                 self.hub.todo.clear_or_undo();
                 self.write_todo();
             }
-            Message::Month(by) => self.turn_month(by),
+            Message::Month(by) => {
+                let before = self.shown_day();
+                self.turn_month(by);
+                self.turn_from(before);
+            }
             Message::Forecast(answer) => self.take_forecast(answer),
             Message::Happenings(address, answer) => self.take_happenings(address, answer),
             Message::Hour(hour) => self.hub.weather.hour = hour,
@@ -365,8 +441,10 @@ impl Bar {
             Message::ChoosePlace(index) => self.choose_place(index),
             Message::Shelf(wish) => return self.update_shelf(wish),
             Message::Day(day) => {
+                let before = self.shown_day();
                 self.hub.day = day;
                 self.hub.month = day.map(Date::first_of_month);
+                self.turn_from(before);
             }
         }
         Task::none()
@@ -492,7 +570,7 @@ impl Bar {
             )
             .width(Length::Fill)
             .height(setup.height() - islands::HEIGHT);
-        let content = Slide::new(content, progress, kit.surface_color()).aside(aside);
+        let content = Slide::new(content, progress, kit.surface_color()).aside(aside, CORNERS);
         let all = match self.panel.edge {
             Edge::Top => column![Element::from(tabs), Element::from(content)],
             Edge::Bottom => column![Element::from(content), Element::from(tabs)],
@@ -509,23 +587,12 @@ impl Bar {
 fn round_button<'a>(
     kit: Colors,
     icon: Icon,
-    (size, symbol): (f32, f32),
+    size: (f32, f32),
     message: Option<Message>,
 ) -> Element<'a, Message> {
     let is_on = message.is_some();
     let ink = if is_on { kit.text() } else { kit.dots_color() };
-    button(container(kit.sized(icon, ink, symbol)).center(Length::Fill))
-        .on_press_maybe(message)
-        .padding(0)
-        .width(size)
-        .height(size)
-        .style(move |_: &Theme, status| button::Style {
-            background: matches!(status, button::Status::Hovered | button::Status::Pressed)
-                .then(|| kit.hover_color().into()),
-            border: border::rounded(size / 2.0),
-            ..button::Style::default()
-        })
-        .into()
+    Press::round(kit, icon, (ink, ink), size, message).into()
 }
 
 /// A quiet button with words, which are in the accent colour if they are what is chosen
@@ -540,35 +607,45 @@ fn word_button<'a>(
         .size(if height > 28.0 { BODY } else { SMALL })
         .font(kit.font())
         .wrapping(iced::widget::text::Wrapping::None);
-    button(container(words).center_y(Length::Fill))
-        .on_press(message)
-        .padding([0.0, inset])
-        .height(height)
-        .style(move |_: &Theme, status| {
-            let is_pointed = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: is_pointed.then(|| kit.hover_color().into()),
-                border: border::rounded(height / 2.0),
-                text_color: match is_on {
-                    true => kit.accent_color(),
-                    false if is_pointed => kit.text(),
-                    false => kit.quiet_color(),
-                },
-                ..button::Style::default()
-            }
-        })
+    let words = container(words).center_y(height).padding([0.0, inset]);
+    let (ink, lit) = if is_on {
+        (kit.accent_color(), kit.accent_color())
+    } else {
+        (kit.quiet_color(), kit.text())
+    };
+    Press::new(words, message)
+        .back(height / 2.0, Color::TRANSPARENT)
+        .lit(kit.hover_color())
+        .ink(ink, lit)
         .into()
 }
 
-/// The title of a part of a tab, with something at its end
+/// A row to press, as wide as there is room
+fn wide_button<'a>(
+    kit: Colors,
+    content: impl Into<Element<'a, Message>>,
+    (height, inset): (f32, f32),
+    message: Message,
+) -> Press<'a, Message> {
+    let content = container(content).padding([0.0, inset]);
+    let content = content.center_y(height).width(Length::Fill);
+    let press = Press::new(content, message).back(ROUND, Color::TRANSPARENT);
+    press.lit(kit.hover_color())
+}
+
+/// The title of a part of a tab, with something right after it and something at its end
 fn head<'a>(
     kit: Colors,
     name: &'static str,
+    sign: Option<Element<'a, Message>>,
     end: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     let name = strong(kit, name.to_owned(), 12.5);
-    row![name, space().width(Length::Fill)]
+    row![name]
+        .push(sign)
+        .push(space().width(Length::Fill))
         .push(end)
+        .spacing(7)
         .height(HEAD)
         .align_y(Alignment::Center)
         .into()

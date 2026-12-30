@@ -1,13 +1,16 @@
 //! The timer and the stopwatch.
 
+use std::time::Duration;
+
 use bluecosm_shell::{
     hub::HubSize,
     kit::Colors,
+    press::Press,
     timer::{MOST, clock},
 };
 use iced::{
-    Alignment, Element, Font, Length, Theme, border, font,
-    widget::{button, column, container, row, space, text},
+    Alignment, Element, Font, Length, font,
+    widget::{column, container, row, space, text},
 };
 use jiff::Timestamp;
 
@@ -33,7 +36,13 @@ impl Bar {
         let digits = if is_watch {
             clock(watch.passed(now), false)
         } else {
-            clock(timer.left(now), true)
+            let left = if self.hub.count.is_moving(self.now) {
+                let minutes = self.hub.count.at(self.now).round();
+                Duration::from_secs(minutes as u64 * 60)
+            } else {
+                timer.left(now)
+            };
+            clock(left, true)
         };
         let note = if is_watch {
             match (watch.runs(), has_run) {
@@ -64,6 +73,7 @@ impl Bar {
         let digits = text(digits).size(50).font(light).color(kit.text());
         let digits = digits.line_height(1.0).wrapping(text::Wrapping::None);
         let digits = column![digits, kit.words(note, BODY, kit.quiet_color())].spacing(4);
+        let digits = self.hub.watch_turn.slide(kit, digits, self.now);
 
         let (say, press) = if is_watch {
             let say = match (watch.runs(), has_run) {
@@ -125,7 +135,7 @@ impl Bar {
         let presets = presets.iter().map(|minutes| {
             let minutes = *minutes;
             let is_on = !timer.is_on() && timer.minutes == minutes;
-            let set = Message::Minutes(minutes);
+            let set = Message::Preset(minutes);
             word_button(kit, format!("{minutes} min"), is_on, BUTTON, set)
         });
         let presets = (!is_watch).then(|| row(presets));
@@ -147,6 +157,8 @@ impl Bar {
                 Message::ShowWatch(true),
             ));
         let gap = || space().height(Length::Fill);
+        let turn = &self.hub.watch_turn;
+        let middle = turn.slide(kit, middle, self.now);
         column![top, gap(), middle, gap(), bottom].into()
     }
 }
@@ -155,17 +167,7 @@ impl Bar {
 fn main_button<'a>(kit: Colors, words: &'static str, message: Message) -> Element<'a, Message> {
     let ink = kit.on_accent();
     let words = text(words).size(BODY).font(kit.strong()).color(ink);
-    button(container(words).center_y(Length::Fill))
-        .on_press(message)
-        .padding([0, 20])
-        .height(36)
-        .style(move |_: &Theme, status| button::Style {
-            background: Some(match status {
-                button::Status::Pressed => kit.accent_color().scale_alpha(0.85).into(),
-                _ => kit.accent_color().into(),
-            }),
-            border: border::rounded(18),
-            ..button::Style::default()
-        })
+    Press::new(container(words).center_y(36).padding([0, 20]), message)
+        .back(18.0, kit.accent_color())
         .into()
 }

@@ -7,12 +7,12 @@ use bluecosm_shell::{
     weather::{self, Forecast, Moment, Outlook, Place},
 };
 use iced::{
-    Alignment, Element, Font, Length, Task, Theme, border, font,
-    widget::{button, column, container, row, space, text},
+    Alignment, Element, Font, Length, Task, Theme, font,
+    widget::{column, container, row, space, text},
 };
 use jiff::Timestamp;
 
-use super::{BODY, FIELD, Message, SMALL, Tab, nothing, strong, word_button};
+use super::{BODY, FIELD, Message, SMALL, Tab, nothing, strong, wide_button, word_button};
 use crate::Bar;
 
 const ROW: f32 = 32.0;
@@ -275,18 +275,8 @@ impl Bar {
                     let name = kit.words(&*place.name, BODY, kit.text());
                     let region = kit.words(&*place.region, SMALL, kit.quiet_color());
                     let words = row![name, region].spacing(8).align_y(Alignment::Center);
-                    button(container(words).center_y(Length::Fill))
-                        .on_press(Message::ChoosePlace(index))
-                        .padding(iced::padding::left(28))
-                        .width(Length::Fill)
-                        .height(ROW)
-                        .style(move |_: &Theme, status| button::Style {
-                            background: (status != button::Status::Active)
-                                .then(|| kit.hover_color().into()),
-                            border: border::rounded(12),
-                            ..button::Style::default()
-                        })
-                        .into()
+                    let words = container(words).padding(iced::padding::left(28));
+                    wide_button(kit, words, (ROW, 0.0), Message::ChoosePlace(index)).into()
                 });
                 column(rows).into()
             }
