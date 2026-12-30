@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs inside the test VM as root: `just vm-test`. Reports every check, then
 # fails if any of them failed.
-# shellcheck disable=SC2016,SC2329  # the quoted commands expand in their own shell
+# shellcheck disable=SC2016,SC2317,SC2329  # the quoted commands expand in their own shell
 set -uo pipefail
 failed=0
 

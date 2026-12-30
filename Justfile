@@ -309,7 +309,8 @@ _build-bib $target_image $tag $type $config: (_rootful_load_image target_image t
     #!/usr/bin/env bash
     set -euo pipefail
 
-    args="--type ${type} "
+    # Under the name that the builder and GitHub's workflow have for it
+    args="--type ${type/#iso/anaconda-iso} "
     args+="--use-librepo=True "
     args+="--rootfs=btrfs"
 
@@ -357,7 +358,7 @@ _rebuild-bib $target_image $tag $type $config: (build target_image tag) && (_bui
 
 # Build a QCOW2 virtual machine image
 [group('Build Virtal Machine Image')]
-build-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag: && (_build-bib target_image tag "qcow2" "disk_config/disk.toml")
+build-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag: && (_build-bib target_image tag "qcow2" "disk_config/vm-test.toml")
 
 # Build a RAW virtual machine image
 [group('Build Virtal Machine Image')]
@@ -369,7 +370,7 @@ build-iso $target_image=("localhost/" + image_name) $tag=default_tag: && (_build
 
 # Rebuild a QCOW2 virtual machine image
 [group('Build Virtal Machine Image')]
-rebuild-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag: && (_rebuild-bib target_image tag "qcow2" "disk_config/disk.toml")
+rebuild-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag: && (_rebuild-bib target_image tag "qcow2" "disk_config/vm-test.toml")
 
 # Rebuild a RAW virtual machine image
 [group('Build Virtal Machine Image')]
@@ -423,7 +424,7 @@ _run-vm $target_image $tag $type $config:
 
 # Run a virtual machine from a QCOW2 image
 [group('Run Virtal Machine')]
-run-vm-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag: && (_run-vm target_image tag "qcow2" "disk_config/disk.toml")
+run-vm-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag: && (_run-vm target_image tag "qcow2" "disk_config/vm-test.toml")
 
 # Run a virtual machine from a RAW image
 [group('Run Virtal Machine')]
@@ -486,7 +487,10 @@ lint:
         exit 1
     fi
     # Run shellcheck on all Bash scripts
-    find . -iname "*.sh" -type f -exec shellcheck "{}" ';'
+    # With all of them at once, so that it fails if one does
+    find . -iname "*.sh" -type f -not -path "*/target/*" -exec shellcheck {} +
+    # The installer follows the image that this repository publishes
+    grep -F "ghcr.io/{{ repo_organization }}/{{ image_name }}:{{ default_tag }}" disk_config/iso.toml
 
 # Runs shfmt on all Bash scripts
 format:

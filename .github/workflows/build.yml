@@ -30,7 +30,7 @@ env:
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # do not edit
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref || github.run_id }}-${{ inputs.brand_name}}-${{ inputs.stream_name }}
+  group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
   # On main, stopping between publishing and signing would leave an image that nobody can install
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -208,7 +208,7 @@ jobs:
               podman load --input "${RUNNER_TEMP}/parts/${part}.tar"
               rm "${RUNNER_TEMP}/parts/${part}.tar"
             else
-              published="${IMAGE_REGISTRY}/${name}:$(.github/parts.sh tag "${part}" "${COSMIC}")"
+              published=$(.github/parts.sh digest "${part}" "${COSMIC}")
               podman pull "${published}"
               podman tag "${published}" "localhost/${name}:worktree"
             fi
@@ -265,15 +265,20 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Only now, when the image with them has passed its tests. "latest" is for a build on a PC.
+      # Only now, when the image with them has passed its tests. Those without a signature are never used.
+      # "latest" is for a build on a PC.
       - name: Publish the parts
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
         run: |
           set -euo pipefail
           for part in $(jq -r '.[]' <<< "${MISSING}"); do
             tag=$(.github/parts.sh tag "${part}" "${COSMIC}")
             for as in "${tag}" latest; do
-              podman push "localhost/bluecosm-${part}:worktree" "${IMAGE_REGISTRY}/bluecosm-${part}:${as}"
+              podman push --digestfile="${RUNNER_TEMP}/digest" "localhost/bluecosm-${part}:worktree" "${IMAGE_REGISTRY}/bluecosm-${part}:${as}"
+              cosign sign -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY \
+                "${IMAGE_REGISTRY}/bluecosm-${part}@$(< "${RUNNER_TEMP}/digest")"
             done
           done
 

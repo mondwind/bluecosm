@@ -21,6 +21,12 @@
       "automerge": true,
       "matchUpdateTypes": ["pin", "pinDigest"]
     },
+    // No check builds these, so somebody has to look. A pin in app/, shell/ or compositor/ builds and tests the
+    // whole image first.
+    {
+      "automerge": false,
+      "matchFileNames": ["tools/**"]
+    },
     // The base stays on its moving tag; CI checks the signature and pins the
     // digest at build time
     {

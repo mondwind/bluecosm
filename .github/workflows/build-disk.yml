@@ -14,13 +14,7 @@ on:
           - qcow2
 
 env:
-  IMAGE_NAME: ${{ github.event.repository.name }} # output of build.yml, keep in sync
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # do not edit
-  DEFAULT_TAG: "testing"
-  # Pinned to the 2026-11-09 build. Later ones can't build an ISO for ID=fedora-remix:
-  # https://github.com/osbuild/image-builder/issues/2866
-  # Keep in sync with image-template.env.
-  BIB_IMAGE: "quay.io/centos-bootc/bootc-image-builder@sha256:dab86ee6b46dcade411b37f4e70b07d93b6a06da0dbfec6fe89247a220e0d9f8"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
@@ -37,8 +31,14 @@ jobs:
       id-token: write
 
     steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # The names of the image and the builder are the same as on a PC
       - name: Prepare environment
         run: |
+          source image-template.env
+          printf '%s\n' "IMAGE_NAME=${IMAGE_NAME}" "DEFAULT_TAG=${DEFAULT_TAG}" "BIB_IMAGE=${BIB_IMAGE}" >> ${GITHUB_ENV}
           USER_UID=$(id -u)
           USER_GID=$(id -g)
           # Lowercase the image uri
@@ -52,9 +52,6 @@ jobs:
         with:
           remove-codeql: true
 
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
       # The same steps as `_build-bib` in the Justfile. osbuild's own action can't be
       # used, because it empties podman's storage first, and the helper image with it.
       - name: Build disk images
@@ -62,7 +59,8 @@ jobs:
           DISK_TYPE: ${{ inputs.disk-type }}
         run: |
           image="${IMAGE_REGISTRY}/${IMAGE_NAME}:${DEFAULT_TAG}"
-          config=disk.toml
+          # A qcow2 is for a test VM, so it has a login
+          config=vm-test.toml
           args=(--type "${DISK_TYPE}" --use-librepo=True --rootfs=btrfs --chown "${USER_UID}:${USER_GID}")
 
           # The builder shares this storage, so both sides need the same driver

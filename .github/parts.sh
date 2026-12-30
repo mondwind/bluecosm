@@ -5,6 +5,7 @@
 #
 #   parts.sh tag <part> <version of COSMIC>    the tag that this commit's part has
 #   parts.sh missing <version of COSMIC>       those that aren't published yet, as JSON
+#   parts.sh digest <part> <version of COSMIC>     where exactly it is published. Fails if it isn't, or not signed
 #   parts.sh folder <part>
 set -euo pipefail
 
@@ -30,17 +31,25 @@ tag() {
     echo "tree-${hash}"
 }
 
+digest() {
+    # Bash doesn't stop at errors in here when it is part of a condition, so each one does it by hand
+    local image signed exact
+    image="${registry,,}/bluecosm-$1"
+    signed=$(cosign verify --new-bundle-format=false --key cosign.pub "${image}:$(tag "$1" "$2")" 2> /dev/null) || return
+    exact=$(jq -er '.[0].critical.image["docker-manifest-digest"]' <<< "${signed}") || return
+    echo "${image}@${exact}"
+}
+
 missing() {
-    local part this found=()
+    local part found=()
     for part in app shell comp; do
-        this=$(tag "${part}" "$1")
-        # One that can't be reached is built again, which only takes longer
-        skopeo inspect --no-tags "docker://${registry,,}/bluecosm-${part}:${this}" > /dev/null 2>&1 || found+=("${part}")
+        # One that can't be reached or isn't signed is built again, which only takes longer
+        digest "${part}" "$1" > /dev/null || found+=("${part}")
     done
     jq -cn '$ARGS.positional' --args "${found[@]}"
 }
 
 case "${1:-}" in
-    folder | tag | missing) "$@" ;;
-    *) echo "Say tag, missing or folder" >&2; exit 2 ;;
+    folder | tag | digest | missing) "$@" ;;
+    *) echo "Say tag, digest, missing or folder" >&2; exit 2 ;;
 esac
