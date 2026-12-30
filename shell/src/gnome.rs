@@ -11,6 +11,8 @@ use std::{
     process::Command,
 };
 
+mod bars;
+
 use futures::StreamExt as _;
 use iced::{Color, Font, color, font::Family};
 
@@ -19,6 +21,7 @@ use crate::{
     kit::Colors,
     switch::between,
     themes,
+    title_bar::TitleBar,
     watch::{self, Part},
 };
 
@@ -58,7 +61,7 @@ pub(crate) fn turn(on: bool) -> io::Result<()> {
 
 /// Keeps the stylesheets like the theme in use, for as long as the session runs.
 pub async fn keep() {
-    const PARTS: &[Part] = &[Part::Look];
+    const PARTS: &[Part] = &[Part::Look, Part::TitleBars];
     let mut changes = std::pin::pin!(watch::follow(&PARTS));
     while changes.next().await.is_some() {
         let work = tokio::task::spawn_blocking(|| {
@@ -87,8 +90,11 @@ pub fn take_away() -> io::Result<()> {
     if started.exists() {
         fs::remove_file(started)?;
     }
-    if setting("gtk-theme").is_some_and(|name| name.starts_with("adw-gtk3")) {
+    if setting(INTERFACE, "gtk-theme").is_some_and(|name| name.starts_with("adw-gtk3")) {
         gsettings(&["reset", INTERFACE, "gtk-theme"])?;
+    }
+    if setting(WINDOWS, BUTTONS).is_some_and(|now| now == bars::layout(TitleBar::read())) {
+        gsettings(&["reset", WINDOWS, BUTTONS])?;
     }
     themes::swap_stock([ICONS[1], ICONS[0]], [FONTS[1], FONTS[0]]).map_err(io::Error::other)
 }
@@ -116,16 +122,21 @@ fn update() -> io::Result<()> {
     themes::stop_cosmic_css()?;
     let dark = config::DARK_MODE.read();
     let looks = [false, true].map(themes::look);
+    let bar = TitleBar::read();
     let folder = config::user_folder();
-    put(&folder.join("gtk-4.0"), &gtk4(&looks, dark))?;
-    put(&folder.join("gtk-3.0"), &gtk3(&looks[usize::from(dark)]))?;
+    put(&folder.join("gtk-4.0"), &gtk4(&looks, dark, bar))?;
+    put(
+        &folder.join("gtk-3.0"),
+        &gtk3(&looks[usize::from(dark)], bar),
+    )?;
     dress_terminal(&terminal(), &looks)?;
 
     let mode = if dark { "prefer-dark" } else { "prefer-light" };
-    set("color-scheme", mode)?;
+    set(INTERFACE, "color-scheme", mode)?;
+    set(WINDOWS, BUTTONS, &bars::layout(bar))?;
     let theme = if dark { "adw-gtk3-dark" } else { "adw-gtk3" };
     if Path::new("/usr/share/themes").join(theme).is_dir() {
-        set("gtk-theme", theme)?;
+        set(INTERFACE, "gtk-theme", theme)?;
     }
     open_to_flatpaks()
 }
@@ -134,7 +145,7 @@ fn update() -> io::Result<()> {
 
 /// For apps with GTK 4. Those from before 4.20 can't tell light from dark in a stylesheet, and get the
 /// colours of the mode in use.
-fn gtk4(looks: &[Colors; 2], dark: bool) -> String {
+fn gtk4(looks: &[Colors; 2], dark: bool, bar: TitleBar) -> String {
     let colors = |dark: bool| {
         let look = &looks[usize::from(dark)];
         fill(NAMES, look) + &fill(VALUES, look)
@@ -150,12 +161,13 @@ fn gtk4(looks: &[Colors; 2], dark: bool) -> String {
         mode("light", false),
         mode("dark", true),
         fill(GTK4, &looks[usize::from(dark)]),
+        fill(&bars::gtk4(bar), &looks[usize::from(dark)]),
     ]
     .concat()
 }
 
-fn gtk3(look: &Colors) -> String {
-    fill(NAMES, look) + &fill(GTK3, look)
+fn gtk3(look: &Colors, bar: TitleBar) -> String {
+    fill(NAMES, look) + &fill(GTK3, look) + &fill(&bars::gtk3(bar), look)
 }
 
 /// Puts the values of a look in the place of their names, which are in capitals.
@@ -330,21 +342,24 @@ fn undress_terminal(folder: &Path) -> io::Result<()> {
 // What else apps look at
 
 const INTERFACE: &str = "org.gnome.desktop.interface";
+const WINDOWS: &str = "org.gnome.desktop.wm.preferences";
+/// Which buttons windows have, and where
+const BUTTONS: &str = "button-layout";
 
-fn setting(name: &str) -> Option<String> {
+fn setting(schema: &str, name: &str) -> Option<String> {
     let answer = Command::new("gsettings")
-        .args(["get", INTERFACE, name])
+        .args(["get", schema, name])
         .output()
         .ok()?;
     let words = String::from_utf8(answer.stdout).ok()?;
     Some(words.trim().trim_matches('\'').to_owned())
 }
 
-fn set(name: &str, value: &str) -> io::Result<()> {
-    if setting(name).as_deref() == Some(value) {
+fn set(schema: &str, name: &str, value: &str) -> io::Result<()> {
+    if setting(schema, name).as_deref() == Some(value) {
         return Ok(());
     }
-    gsettings(&["set", INTERFACE, name, value])
+    gsettings(&["set", schema, name, value])
 }
 
 fn gsettings(words: &[&str]) -> io::Result<()> {
@@ -384,9 +399,10 @@ mod tests {
 
     #[test]
     fn fills_in_every_value() {
+        let bar = TitleBar::read();
         let sheets = [
-            gtk4(&[colors(false), colors(true)], true),
-            gtk3(&colors(false)),
+            gtk4(&[colors(false), colors(true)], true, bar),
+            gtk3(&colors(false), bar),
         ];
         for sheet in sheets {
             let mut words = sheet.split(|letter: char| !letter.is_ascii_uppercase());

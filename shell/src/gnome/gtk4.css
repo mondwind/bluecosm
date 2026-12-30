@@ -6,15 +6,6 @@ window, popover, tooltip {
   font-family: "FONT";
 }
 
-/* Title bars and the buttons of windows */
-windowcontrols > button > image {
-  background-color: transparent;
-}
-
-windowcontrols > button:hover > image {
-  background-color: var(--bluecosm-hover);
-}
-
 /* Buttons are pills, and colour is only for the one that you most likely want */
 :not(.linked) > button.text-button:not(.flat):not(.circular):not(.card) {
   border-radius: ROUND;

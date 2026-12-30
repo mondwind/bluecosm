@@ -1,11 +1,13 @@
-# Bluecosm's title bars
+# Bluecosm's window manager
 
 COSMIC's window manager, `cosmic-comp`, with title bars that Bluecosm draws. Apps that bring their own title
 bar keep it. The settings are on the "Title bars" tab of Bluecosm's settings.
 
 - `title_bars.rs` draws the title bars and follows the settings, which are in
   `~/.config/cosmic/io.github.mondwind.Bluecosm.TitleBars/v1`.
-- `title_bars.patch` connects it. COSMIC has a hook for other title bars. The patch makes their height
+- `pop_ups.rs` hides COSMIC's display for the volume and the like on every screen with Bluecosm's panel,
+  because the panel shows them itself. It stays if that is switched off in the panel's settings.
+- `bluecosm.patch` connects both. COSMIC has a hook for other title bars. The patch makes their height
   variable, shows them with their new look after every change, and lets the hook read more about a window.
 - `steady.rs` and `cosmic-comp.sh` are the safety net below.
 - The `Containerfile` puts it all together. The system image takes the result from
@@ -24,6 +26,6 @@ bar keep it. The settings are on the "Title bars" tab of Bluecosm's settings.
 The version in the `Containerfile` has to be the one of `cosmic-comp` in the base image. If the image has
 another one, its build leaves COSMIC's own in place and says so. To move to a new version:
 
-1. Clone the new tag of `cosmic-comp` and apply `title_bars.patch` with `git apply --3way`.
-2. Copy both `.rs` files to its `src/` and build it.
+1. Clone the new tag of `cosmic-comp` and apply `bluecosm.patch` with `git apply --3way`.
+2. Copy the `.rs` files to its `src/` and build it.
 3. Write the patch again with `git diff`, and change `VERSION`.

@@ -818,7 +818,7 @@ impl Bar {
                 self.draws = shows != self.has_keyboard;
                 self.has_keyboard = shows;
             }
-            Setup::Dock | Setup::Wallpaper => {}
+            Setup::Dock | Setup::Wallpaper | Setup::TitleBars => {}
         }
         Task::none()
     }

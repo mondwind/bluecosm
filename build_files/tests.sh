@@ -118,6 +118,22 @@ if [[ -x /usr/libexec/bluecosm/notifications ]]; then
     [[ -x /usr/libexec/bluecosm/cosmic-notifications && ! -L /usr/libexec/bluecosm/cosmic-notifications ]]
 fi
 
+### Window manager
+if [[ -e /usr/libexec/bluecosm/cosmic-comp ]]; then
+    for file in /usr/bin/cosmic-comp /usr/libexec/bluecosm/{,original/}cosmic-comp; do
+        [[ "$(stat -c '%a %U' "${file}")" == "755 root" ]]
+    done
+    bash -n /usr/bin/cosmic-comp
+    libraries=$(ldd /usr/libexec/bluecosm/cosmic-comp)
+    [[ "${libraries}" != *"not found"* ]] || { echo "${libraries}"; exit 1; }
+    test -s /usr/share/wayland-sessions/cosmic-original.desktop
+    # The login screen takes the first name, unless someone chose another
+    grep -h '^Name=' /usr/share/wayland-sessions/*.desktop | sort | head -n1 | grep -x 'Name=COSMIC'
+else
+    # COSMIC has a newer version, and its own window manager stays
+    rpm -V --nomtime cosmic-comp
+fi
+
 ### Homebrew
 systemctl is-enabled brew-setup.service
 for timer in brew-update.timer brew-upgrade.timer; do
