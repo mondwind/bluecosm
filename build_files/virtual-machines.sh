@@ -20,8 +20,3 @@ rpm -qa 'libvirt*' 'swtpm*' \
 # Not libvirt's usual 192.168.122.x: when Bluecosm itself runs in a virtual machine,
 # its own network card is on that one, and libvirt then refuses to start the network.
 sed -i 's/192\.168\.122\./192.168.150./g' /etc/libvirt/qemu/networks/default.xml
-
-# As Bluefin does: these packages can bring a newer SELinux policy, which undoes the
-# change that lets home folders be in /var/home
-sed -i 's|^/var/home[[:space:]]\+/home$|/home /var/home|' \
-    /etc/selinux/targeted/contexts/files/file_contexts.subs_dist

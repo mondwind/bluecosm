@@ -3,7 +3,16 @@
 set -ouex pipefail
 
 rpm -q just uupd cosmic-session cosmic-greeter
-systemctl is-enabled uupd.timer
+# A new installation goes by the preset at its first start, which is the last column
+for unit in uupd.timer brew-setup.service bluecosm-store.timer; do
+    systemctl list-unit-files --no-legend "${unit}" | awk '{print $2, $3}' | grep -x 'enabled enabled'
+done
+for unit in brew-update.timer brew-upgrade.timer; do
+    systemctl list-unit-files --no-legend "${unit}" | awk '{print $2, $3}' | grep -x 'disabled disabled'
+done
+[[ "$(systemctl is-enabled bootc-fetch-apply-updates.timer || true)" == masked ]]
+# Home folders are in /var/home, and get their security labels there
+grep -xE '/home[[:space:]]+/var/home' /etc/selinux/targeted/contexts/files/file_contexts.subs_dist
 systemctl is-enabled cosmic-greeter.service
 ujust --list
 # Flatpak takes both app sources from the image
@@ -11,20 +20,17 @@ flatpak_dir=$(mktemp -d)
 sources=$(FLATPAK_SYSTEM_DIR="${flatpak_dir}/flatpak" flatpak remotes --system --columns=name,url)
 grep -P '^flathub\thttps://dl.flathub.org/repo/$' <<< "${sources}"
 grep -P '^flatpark\thttps://dl.flatpark.org/$' <<< "${sources}"
-# FlatPark's file holds only its published keys, the current one and its successor:
+# Their files hold only the published keys. FlatPark has the current one and its successor:
 # https://github.com/flatpark/flatpark/blob/main/docs/reference/signing-key-rotation.md
-mapfile -t keys < <(sed -n 's/^GPGKey=//p' /usr/share/flatpak/remotes.d/flatpark.flatpakrepo | base64 -d |
-    GNUPGHOME="${flatpak_dir}" gpg --show-keys --with-colons | awk -F: '$1 == "pub" {pub = 1} $1 == "fpr" && pub {print $10; pub = 0}')
-[[ ${#keys[@]} -gt 0 ]]
-for key in "${keys[@]}"; do
-    case "${key}" in
-        A2A6AE245C8B2FC3A5CCCC5487283E7A6DFC22BC | C7907AB1A4C3CF08614A882FCB843F54736642EF) ;;
-        *) echo "Unknown FlatPark signing key ${key}"; exit 1 ;;
-    esac
-done
+keys_of() {
+    sed -n 's/^GPGKey=//p' "/usr/share/flatpak/remotes.d/$1.flatpakrepo" | base64 -d |
+        GNUPGHOME="${flatpak_dir}" gpg --show-keys --with-colons |
+        awk -F: '$1 == "pub" {pub = 1} $1 == "fpr" && pub {print $10; pub = 0}' | sort | paste -sd' '
+}
+[[ "$(keys_of flathub)" == 6E5C05D979C76DAF93C081354184DD4D907A7CAE ]]
+[[ "$(keys_of flatpark)" == "A2A6AE245C8B2FC3A5CCCC5487283E7A6DFC22BC C7907AB1A4C3CF08614A882FCB843F54736642EF" ]]
 rm -rf "${flatpak_dir}"
 # The app store and the terminal
-systemctl is-enabled bluecosm-store.timer
 for app in io.github.kolunmi.Bazaar org.tunaos.blueshell; do
     grep -Fx "[Flatpak Preinstall ${app}]" /usr/share/flatpak/preinstall.d/bluecosm.preinstall
 done
@@ -145,10 +151,6 @@ grep -h '^Name=' /usr/share/wayland-sessions/*.desktop | sort | head -n1 | grep 
 [[ "$(readlink /usr/lib/systemd/system/boot.automount)" == /dev/null ]]
 
 ### Homebrew
-systemctl is-enabled brew-setup.service
-for timer in brew-update.timer brew-upgrade.timer; do
-    [[ "$(systemctl is-enabled "${timer}" || true)" == disabled ]]
-done
 # Unpack it with the same commands as brew-setup.service
 mkdir /tmp/brew
 tar --zstd -xf /usr/share/homebrew.tar.zst -C /tmp/brew
@@ -190,7 +192,8 @@ rpm -qa 'coreutils*' | xargs rpm -ql | grep -E '^/usr/s?bin/' | grep -vE '/(core
     [[ "$(readlink "${file}")" == "uu_${file##*/}" && -x "${file}" ]] || { echo "${file} is not uutils"; exit 1; }
 done
 [[ ! -e /usr/bin/coreutils ]]
-ls --version | grep uutils
+version=$(ls --version)
+grep uutils <<< "${version}"
 for name in cp mv rm; do
     "${name}" --version | grep 'GNU coreutils'
 done
@@ -202,6 +205,8 @@ done
 sudo --version | grep sudo-rs
 [[ "$(stat -c '%a %U' /usr/bin/sudo)" == "4755 root" ]]
 [[ "$(stat -c '%a %U' /usr/bin/su)" == "4755 root" ]]
+su --version 2>&1 | grep su-rs
+sudoedit --version | grep sudo-rs
 visudo -c
 test -x /usr/bin/run0
 # Only a warning, because PAM can behave differently in a build container
@@ -213,9 +218,10 @@ aliases=$(HOME=/etc/skel bash -ic 'alias ll cat; type -t z')
 grep 'eza' <<< "${aliases}"
 grep 'bat' <<< "${aliases}"
 grep 'function' <<< "${aliases}"
-# ls is eza, and still takes the options of the usual ls
-HOME=/etc/skel bash -ic 'type ls; ls -la / && ls -ltr / && ls -lS --color=never /'
-eza --group-directories-first -la /
+# ls stays the usual one, because eza has other meanings for options such as -t
+if HOME=/etc/skel bash -ic 'alias ls' | grep eza; then
+    exit 1
+fi
 
 ### Starship prompt, installed per user by `ujust install-starship`
 bash -n /usr/share/bluecosm/starship/starship.sh

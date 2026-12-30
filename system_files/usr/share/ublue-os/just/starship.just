@@ -6,12 +6,18 @@ install-starship:
     config="${HOME}/.config/starship.toml"
     tmp=$(mktemp -d)
     trap 'rm -rf "${tmp}"' EXIT
-    # The static build, so the same program runs in every toolbox and distrobox
+    # The static build, so the same program runs in every toolbox and distrobox. Its checksums come with the
+    # image, so nobody can change both. For a new version, take them from the release's .sha256 files.
+    version=1.28.1
+    case "$(uname -m)" in
+        x86_64) sum=e37c84a07c3ed34da273934c2474380ddac1f1c67a6593051e8a938b04e3e168 ;;
+        aarch64) sum=d75976c3c9dc52da148657e7615ac04f7aa93ae0c87e5c67cd938e252812bdb4 ;;
+        *) echo "There is no Starship for this processor."; exit 1 ;;
+    esac
     file="starship-$(uname -m)-unknown-linux-musl.tar.gz"
-    url=https://github.com/starship/starship/releases/latest/download
-    curl -fsSL --retry 3 -o "${tmp}/${file}" "${url}/${file}"
-    sum=$(curl -fsSL --retry 3 "${url}/${file}.sha256")
-    echo "${sum%% *}  ${tmp}/${file}" | sha256sum --check --quiet
+    curl -fsSL --retry 3 -o "${tmp}/${file}" \
+        "https://github.com/starship/starship/releases/download/v${version}/${file}"
+    echo "${sum}  ${tmp}/${file}" | sha256sum --check --quiet
     tar -xzf "${tmp}/${file}" -C "${tmp}" starship
     install -Dm755 "${tmp}/starship" "${HOME}/.local/bin/starship"
 

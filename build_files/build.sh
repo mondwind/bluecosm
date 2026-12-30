@@ -87,12 +87,8 @@ jq '
 install -m644 /tmp/policy.json "${policy}"
 
 ### Apps come from Flathub and FlatPark, not Fedora's own Flatpak repository
-# Flatpak adds the sources in this folder to the system by itself
-install -d /usr/share/flatpak/remotes.d
-curl -fsSL --retry 3 -o /usr/share/flatpak/remotes.d/flathub.flatpakrepo \
-    https://dl.flathub.org/repo/flathub.flatpakrepo
-curl -fsSL --retry 3 -o /usr/share/flatpak/remotes.d/flatpark.flatpakrepo \
-    https://dl.flatpark.org/flatpark.flatpakrepo
+# Flatpak adds the sources in /usr/share/flatpak/remotes.d to the system by itself. They are in system_files,
+# so that their signing keys only change when someone looked at it.
 if [[ -f /usr/lib/systemd/system/flatpak-add-fedora-repos.service ]]; then
     systemctl disable flatpak-add-fedora-repos.service
     systemctl mask flatpak-add-fedora-repos.service
@@ -105,13 +101,20 @@ systemctl enable bluecosm-store.timer
 # bootc has written its update, so updates never apply. This doesn't touch a /boot from /etc/fstab.
 ln -s /dev/null /usr/lib/systemd/system/boot.automount
 
-### Automatic updates: uupd replaces rpm-ostree's own timer
+### Automatic updates: uupd replaces the timers of rpm-ostree and bootc
 if [[ -f /usr/lib/systemd/system/rpm-ostreed-automatic.timer ]]; then
     systemctl disable rpm-ostreed-automatic.timer
 fi
+# It would restart the computer by itself
+systemctl mask bootc-fetch-apply-updates.timer
 systemctl enable uupd.timer
 
 # After all other packages
 /ctx/rust.sh
+
+### Home folders in /var/home
+# As Bluefin does. After the last packages, because they can bring a newer SELinux policy, which undoes this.
+sed -i 's|^/var/home[[:space:]]\+/home$|/home /var/home|' \
+    /etc/selinux/targeted/contexts/files/file_contexts.subs_dist
 
 /ctx/tests.sh
