@@ -9,12 +9,6 @@ on:
       - 'tools/**'
       - 'disk_config/**'
       - '.github/workflows/build-disk.yml'
-      - 'app/**'
-      - '.github/workflows/build-app.yml'
-      - 'shell/**'
-      - 'compositor/**'
-      - '.github/workflows/build-compositor.yml'
-      - '.github/workflows/build-shell.yml'
   schedule:
     - cron: '05 10 * * 1'  # Mondays, 10:05 UTC
   push:
@@ -25,18 +19,6 @@ on:
       - 'tools/**'
       - 'disk_config/**'
       - '.github/workflows/build-disk.yml'
-      - 'app/**'
-      - '.github/workflows/build-app.yml'
-      - 'shell/**'
-      - 'compositor/**'
-      - '.github/workflows/build-compositor.yml'
-      - '.github/workflows/build-shell.yml'
-  # A new version of the app or the desktop was published, and the image takes them from there
-  workflow_run:
-    workflows: [Build app, Build shell, Build compositor]
-    types: [completed]
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       allow-cosmic-compositor:
@@ -49,20 +31,126 @@ env:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}-${{ inputs.brand_name}}-${{ inputs.stream_name }}
-  cancel-in-progress: true
+  # On main, stopping between publishing and signing would leave an image that nobody can install
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    name: Find what to build
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    outputs:
+      base: ${{ steps.base.outputs.base }}
+      cosmic: ${{ steps.parts.outputs.cosmic }}
+      missing: ${{ steps.parts.outputs.missing }}
+
+    steps:
+      # These stage versions are pinned by https://github.com/renovatebot/renovate
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.5'
+
+      # Build from the exact image whose signature was checked, not from the moving tag
+      - name: Verify base image
+        id: base
+        run: |
+          set -euo pipefail
+          source image-template.env
+          digest=$(skopeo inspect --format '{{.Digest}}' "docker://${BASE_IMAGE}")
+          pinned="${BASE_IMAGE%:*}@${digest}"
+          cosign verify --new-bundle-format=false \
+            --key system_files/usr/lib/pki/containers/quay.io-fedora-remix-atomic-desktops-preview.pub \
+            "${pinned}" > /dev/null
+          echo "BASE_IMAGE=${pinned}" >> "$GITHUB_ENV"
+          echo "base=${pinned}" >> "$GITHUB_OUTPUT"
+
+      # The window manager is built for the version of COSMIC in the base image, if the patch still fits
+      - name: Find parts
+        id: parts
+        env:
+          ALLOW_COSMIC_COMPOSITOR: ${{ inputs.allow-cosmic-compositor }}
+        run: |
+          set -euo pipefail
+          if [[ "${ALLOW_COSMIC_COMPOSITOR}" == true ]]; then
+            cosmic=$(sed -n 's/^ARG VERSION=//p' compositor/Containerfile)
+          else
+            cosmic=$(podman run --rm "${BASE_IMAGE}" rpm -q --qf '%{VERSION}' cosmic-comp)
+          fi
+          missing=$(.github/parts.sh missing "${cosmic}")
+          echo "cosmic=${cosmic}" | tee -a "$GITHUB_OUTPUT"
+          echo "missing=${missing}" | tee -a "$GITHUB_OUTPUT"
+
+  check_shell:
+    name: Check shell
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.missing), 'shell')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/check-shell.yml
+
+  parts:
+    name: Build part
+    needs: plan
+    if: needs.plan.outputs.missing != '[]'
+    strategy:
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.missing) }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+
+    steps:
+      # These stage versions are pinned by https://github.com/renovatebot/renovate
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Check the start script
+        if: matrix.part == 'comp'
+        run: |
+          shellcheck compositor/cosmic-comp.sh compositor/checks/start.sh
+          compositor/checks/start.sh
+
+      # This also runs the tests of the app and the window manager
+      - name: Build
+        env:
+          PART: ${{ matrix.part }}
+          COSMIC: ${{ needs.plan.outputs.cosmic }}
+        run: |
+          set -euo pipefail
+          args=()
+          [[ "${PART}" != comp ]] || args=(--build-arg "VERSION=${COSMIC}")
+          podman build "${args[@]}" --tag "localhost/bluecosm-${PART}:worktree" "$(.github/parts.sh folder "${PART}")"
+          podman save --format oci-archive --output "${RUNNER_TEMP}/${PART}.tar" "localhost/bluecosm-${PART}:worktree"
+
+      - name: Hand it to the image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: part-${{ matrix.part }}
+          path: ${{ runner.temp }}/${{ matrix.part }}.tar
+          if-no-files-found: error
+          retention-days: 1
+
   build_push:
     name: Build and push image
-    if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
+    needs: [plan, check_shell, parts]
+    # Without anything to build, the jobs before are skipped, and that is fine
+    if: ${{ !failure() && !cancelled() }}
+    env:
+      BASE_IMAGE: ${{ needs.plan.outputs.base }}
+      COSMIC: ${{ needs.plan.outputs.cosmic }}
+      MISSING: ${{ needs.plan.outputs.missing }}
     runs-on: ubuntu-26.04
 
     permissions:
       contents: read
       packages: write
       id-token: write
+      actions: read
 
     steps:
       # These stage versions are pinned by https://github.com/renovatebot/renovate
@@ -105,17 +193,28 @@ jobs:
         with:
           cosign-release: 'v3.1.5'
 
-      # Build from the exact image whose signature was checked, not from the moving tag
-      - name: Verify base image
+      # Those built just now, and the published ones of the same commit
+      - name: Get the parts
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          source image-template.env
-          digest=$(skopeo inspect --format '{{.Digest}}' "docker://${BASE_IMAGE}")
-          pinned="${BASE_IMAGE%:*}@${digest}"
-          cosign verify --new-bundle-format=false \
-            --key system_files/usr/lib/pki/containers/quay.io-fedora-remix-atomic-desktops-preview.pub \
-            "${pinned}" > /dev/null
-          echo "BASE_IMAGE=${pinned}" >> "$GITHUB_ENV"
+          args=()
+          for part in app shell comp; do
+            name="bluecosm-${part}"
+            if jq -e --arg part "${part}" 'index($part)' <<< "${MISSING}" > /dev/null; then
+              # Outside the checkout, which has to stay clean for the labels
+              gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --name "part-${part}" --dir "${RUNNER_TEMP}/parts"
+              podman load --input "${RUNNER_TEMP}/parts/${part}.tar"
+              rm "${RUNNER_TEMP}/parts/${part}.tar"
+            else
+              published="${IMAGE_REGISTRY}/${name}:$(.github/parts.sh tag "${part}" "${COSMIC}")"
+              podman pull "${published}"
+              podman tag "${published}" "localhost/${name}:worktree"
+            fi
+            args+=("--build-context=ghcr.io/mondwind/${name}:latest=container-image://localhost/${name}:worktree")
+          done
+          echo "EXTRA_BUILD_ARGS=${args[*]}" >> "$GITHUB_ENV"
 
       # This actually builds the container image
       - name: Build Image
@@ -165,6 +264,18 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Only now, when the image with them has passed its tests. "latest" is for a build on a PC.
+      - name: Publish the parts
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        run: |
+          set -euo pipefail
+          for part in $(jq -r '.[]' <<< "${MISSING}"); do
+            tag=$(.github/parts.sh tag "${part}" "${COSMIC}")
+            for as in "${tag}" latest; do
+              podman push "localhost/bluecosm-${part}:worktree" "${IMAGE_REGISTRY}/bluecosm-${part}:${as}"
+            done
+          done
 
       - name: Push To GHCR
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
