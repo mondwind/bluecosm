@@ -1,8 +1,10 @@
 //! The song that plays.
 
 use bluecosm_shell::{
+    hub::HubSize,
     kit::{Colors, Icon},
     players::Wish,
+    press::Press,
     song_line::SongLine,
 };
 use iced::{
@@ -10,26 +12,32 @@ use iced::{
     widget::{column, container, image, row},
 };
 
-use super::{Message, nothing, round_button, strong};
+use super::{BODY, Message, nothing, round_button, strong};
 use crate::Bar;
 
-const COVER: f32 = 116.0;
-/// For the names, beside the cover and the buttons
-const NAMES: f32 = 282.0;
+/// Between the cover and what is beside it
+const APART: f32 = 20.0;
+const TITLE: f32 = 16.0;
 
 impl Bar {
     pub fn music(&self, kit: Colors) -> Element<'_, Message> {
         let Some(song) = &self.hub.song else {
             return nothing(kit, "Nothing plays", "Music from any app shows up here.");
         };
+        let size = match self.panel.hub.size {
+            HubSize::Small => 104.0,
+            HubSize::Medium => 116.0,
+            HubSize::Large => 124.0,
+        };
+        let room = self.panel.hub.room().width - size - APART;
         let cover: Element<'_, Message> = match &song.cover {
             Some(cover) => image(cover.clone())
-                .width(COVER)
-                .height(COVER)
+                .width(size)
+                .height(size)
                 .border_radius(14)
                 .into(),
             None => container(kit.sized(Icon::Music, kit.quiet_color(), 32.0))
-                .center(COVER)
+                .center(size)
                 .style(move |_: &Theme| {
                     container::Style::default()
                         .background(kit.hover_color())
@@ -37,11 +45,13 @@ impl Bar {
                 })
                 .into(),
         };
-        let title = kit.fit_in(&song.title, 19.0, NAMES, kit.strong());
-        let artist = kit.fit_in(&song.artist, 14.0, NAMES, kit.font());
+        // It stands back while nothing plays
+        let cover = Press::new(cover, None).sized(if song.is_playing { 1.0 } else { 0.92 });
+        let title = kit.fit_in(&song.title, TITLE, room, kit.strong());
+        let artist = kit.fit_in(&song.artist, BODY, room, kit.font());
         let names = column![
-            strong(kit, title, 19.0),
-            kit.words(artist, 14.0, kit.quiet_color())
+            strong(kit, title, TITLE),
+            kit.words(artist, BODY, kit.quiet_color())
         ];
         let play = if song.is_playing {
             Icon::Pause
@@ -50,32 +60,30 @@ impl Bar {
         };
         let previous = song.has_previous.then_some(Message::Ask(Wish::Previous));
         let next = song.has_next.then_some(Message::Ask(Wish::Next));
-        let top = row![
-            cover,
-            container(names.spacing(4)).width(Length::Fill),
-            row![
-                round_button(kit, Icon::Previous, (38.0, 18.0), previous),
-                round_button(
-                    kit,
-                    play,
-                    (52.0, 26.0),
-                    Some(Message::Ask(Wish::PlayOrPause))
-                ),
-                round_button(kit, Icon::Next, (38.0, 18.0), next),
-            ]
-            .spacing(14)
-            .align_y(Alignment::Center),
+        let buttons = row![
+            round_button(kit, Icon::Previous, (34.0, 18.0), previous),
+            round_button(
+                kit,
+                play,
+                (40.0, 22.0),
+                Some(Message::Ask(Wish::PlayOrPause))
+            ),
+            round_button(kit, Icon::Next, (34.0, 18.0), next),
         ];
+        let buttons = container(buttons.spacing(10).align_y(Alignment::Center));
+        let buttons = buttons.center_x(Length::Fill);
         let line = SongLine {
             kit,
             song,
             go: |place| Message::Ask(Wish::Go(place)),
         };
-        column![
-            top.spacing(22).align_y(Alignment::Center),
-            Element::from(line)
-        ]
-        .spacing(22)
+        let beside = column![names.spacing(1), Element::from(line), buttons].spacing(5);
+        container(
+            row![cover, beside]
+                .spacing(APART)
+                .align_y(Alignment::Center),
+        )
+        .center_y(Length::Fill)
         .into()
     }
 }

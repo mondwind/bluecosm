@@ -341,6 +341,8 @@ pub struct Slide<'a, M> {
     surface: Color,
     /// How far beside its place it starts, if it comes from there and not out of a line
     aside: Option<f32>,
+    /// The corners of what it is in then
+    corners: f32,
     back: Option<Back>,
     /// How far from the sides its veil stays
     clear: f32,
@@ -359,6 +361,15 @@ pub struct Back {
     pub spreads: bool,
 }
 
+/// This with more room at both sides
+fn bounds_with(bounds: Rectangle, more: f32) -> Rectangle {
+    Rectangle {
+        x: bounds.x - more,
+        width: bounds.width + 2.0 * more,
+        ..bounds
+    }
+}
+
 impl<'a, M> Slide<'a, M> {
     pub fn new(content: impl Into<Element<'a, M>>, progress: f32, surface: Color) -> Self {
         Self {
@@ -366,6 +377,7 @@ impl<'a, M> Slide<'a, M> {
             progress,
             surface,
             aside: None,
+            corners: 0.0,
             back: None,
             clear: 0.0,
         }
@@ -382,9 +394,11 @@ impl<'a, M> Slide<'a, M> {
         self
     }
 
-    /// Lets it come from this far beside its place. It has its whole height from the start.
-    pub fn aside(mut self, from: f32) -> Self {
+    /// Lets it come from this far beside its place. It has its whole height from the start, and stays in
+    /// something with these corners.
+    pub fn aside(mut self, from: f32, corners: f32) -> Self {
         self.aside = Some(from);
+        self.corners = corners;
         self
     }
 }
@@ -503,20 +517,34 @@ impl<M> Widget<M, Theme, Renderer> for Slide<'_, M> {
                 &visible,
             );
         };
-        if self.aside.is_some() {
+        if let Some(aside) = self.aside {
             if self.progress >= 1.0 {
                 draw(renderer);
                 return;
             }
-            renderer.with_layer(visible, draw);
-            // A veil in the colour of the surface makes the content fade in. What comes from beside is in
-            // the hub, whose corners are round.
+            // What has no corners to stay in may reach out to the side that it comes from
+            let away = if self.corners > 0.0 { 0.0 } else { aside.abs() };
+            let visible = bounds_with(layout.bounds(), away)
+                .intersection(viewport)
+                .unwrap_or(visible);
+            renderer.with_layer(visible, |renderer| {
+                self.content.as_widget().draw(
+                    &tree.children[0],
+                    renderer,
+                    theme,
+                    style,
+                    content,
+                    cursor,
+                    &visible,
+                );
+            });
+            // A veil in the colour of the surface makes the content fade in
             renderer.with_layer(visible, |renderer| {
                 let cover = (1.0 - self.progress, 0.0);
                 veil(
                     renderer,
                     visible,
-                    24.0.into(),
+                    self.corners.into(),
                     self.surface,
                     cover,
                     Side::Bottom,

@@ -244,6 +244,7 @@ icons! {
     Phone = "smartphone",
     Picture = "image",
     Play = "play",
+    Pin = "pin",
     Plug = "plug",
     Plus = "plus",
     Pointer = "mouse-pointer-2",
@@ -492,6 +493,15 @@ impl Colors {
         let bar = scrollable::Scrollbar::hidden();
         scrollable(content)
             .direction(scrollable::Direction::Vertical(bar))
+            .into()
+    }
+
+    /// The same for a list that has all the room below it, so that its entries can move there
+    pub fn scroll_all<'a, M: 'a>(self, content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+        let bar = scrollable::Scrollbar::hidden();
+        scrollable(content)
+            .direction(scrollable::Direction::Vertical(bar))
+            .height(Length::Fill)
             .into()
     }
 
@@ -961,13 +971,17 @@ pub enum End<'a> {
 impl Colors {
     /// How wide the words are on screen
     pub fn width(self, words: &str, size: f32) -> f32 {
+        self.width_in(words, size, self.font)
+    }
+
+    pub fn width_in(self, words: &str, size: f32, font: Font) -> f32 {
         type Paragraph = <iced::Renderer as advanced_text::Renderer>::Paragraph;
         Paragraph::with_text(advanced_text::Text {
             content: words,
             bounds: Size::INFINITE,
             size: size.into(),
             line_height: advanced_text::LineHeight::default(),
-            font: self.font,
+            font,
             align_x: advanced_text::Alignment::Default,
             align_y: iced::alignment::Vertical::Top,
             shaping: advanced_text::Shaping::Advanced,
@@ -979,6 +993,32 @@ impl Colors {
     /// The same for words in this font
     pub fn fit_in(self, words: &str, size: f32, room: f32, font: Font) -> String {
         Self { font, ..self }.fit(words, size, room)
+    }
+
+    /// Shortens words that take more than this many lines, each as high as this.
+    pub fn fit_lines(self, words: &str, (size, line): (f32, f32), room: f32, lines: u32) -> String {
+        type Paragraph = <iced::Renderer as advanced_text::Renderer>::Paragraph;
+        let fits = |words: &str| {
+            let paragraph = Paragraph::with_text(advanced_text::Text {
+                content: words,
+                bounds: Size::new(room, f32::INFINITY),
+                size: size.into(),
+                line_height: advanced_text::LineHeight::Absolute(line.into()),
+                font: self.font,
+                align_x: advanced_text::Alignment::Default,
+                align_y: iced::alignment::Vertical::Top,
+                shaping: advanced_text::Shaping::Advanced,
+                wrapping: advanced_text::Wrapping::WordOrGlyph,
+            });
+            paragraph.min_height() < line * (lines as f32 + 0.5)
+        };
+        if fits(words) {
+            return words.to_owned();
+        }
+        let ends: Vec<_> = words.char_indices().map(|(index, _)| index).collect();
+        let short = |end: usize| format!("{}…", words[..end].trim_end());
+        let count = ends.partition_point(|end| fits(&short(*end)));
+        short(ends[count.saturating_sub(1)])
     }
 
     /// Shortens words that are wider than there is room for.
@@ -1014,6 +1054,14 @@ mod tests {
         assert!(turned.contains(r#"<g transform="rotate(60.0 12 12)">"#));
         assert!(turned.trim_end().ends_with("</g></svg>"));
         assert!(!words(Icon::Settings.turned(0.0)).contains("rotate"));
+    }
+
+    #[test]
+    fn shortens_what_takes_too_many_lines() {
+        let fit = |words| DARK.fit_lines(words, (12.0, 15.0), 77.0, 2);
+        assert_eq!(fit("Receipts.ods"), "Receipts.ods");
+        let long = fit("The minutes of the meeting about the harbour in autumn.pdf");
+        assert!(long.starts_with("The minutes") && long.ends_with('…'));
     }
 
     #[test]

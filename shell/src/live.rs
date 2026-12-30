@@ -28,17 +28,28 @@ const SWING: u64 = 700;
 
 /// What a button tells the icon in it
 #[derive(Debug, Clone, Copy, Default)]
-struct Beat {
+pub(crate) struct Beat {
     /// How bright it is, and how far it has moved
-    light: f32,
-    moved: f32,
+    pub light: f32,
+    pub moved: f32,
     /// Where a swing is, which starts again each time the pointer comes. None at rest.
-    swing: Option<f32>,
+    pub swing: Option<f32>,
 }
 
 /// Connects the icon to the button that it is in
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Link(Rc<Cell<Beat>>);
+pub struct Link(Rc<Cell<Beat>>);
+
+impl Link {
+    pub(crate) fn set(&self, beat: Beat) {
+        self.0.set(beat);
+    }
+
+    /// How far the pointer shows, from 0 to 1
+    pub(crate) fn light(&self) -> f32 {
+        self.0.get().light
+    }
+}
 
 /// How an icon moves under the pointer
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -63,8 +74,8 @@ impl Way {
             Icon::Dark => Self::Turn(-15.0),
             Icon::Bell | Icon::DoNotDisturb => Self::Swing(14.0),
             Icon::Bin | Icon::Coffee => Self::Swing(8.0),
-            Icon::Back | Icon::ChevronLeft | Icon::Undo => Self::Go(-2.0, 0.0),
-            Icon::ChevronRight | Icon::LogOut => Self::Go(2.0, 0.0),
+            Icon::Back | Icon::ChevronLeft | Icon::Previous | Icon::Undo => Self::Go(-2.0, 0.0),
+            Icon::ChevronRight | Icon::Next | Icon::LogOut => Self::Go(2.0, 0.0),
             Icon::Elsewhere => Self::Go(1.0, -1.0),
             _ => Self::Still,
         }
@@ -393,7 +404,7 @@ impl<M> Widget<M, Theme, Renderer> for Live<'_, M> {
             fill(self.fill.hover, beat.light * (1.0 - on));
         }
         fill(self.fill.on.unwrap_or(state.on_color), on);
-        self.link.0.set(beat);
+        self.link.set(beat);
         if let Some(content) = layout.children().next() {
             self.content.as_widget().draw(
                 &tree.children[0],

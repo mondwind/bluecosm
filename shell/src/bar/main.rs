@@ -128,7 +128,6 @@ struct Bar {
     receiver: ShellReceiver,
     panel: Panel,
     kit: Colors,
-    hub_kit: Colors,
     hub: hub::Hub,
     pointing: pointing::Pointing,
     screens: Vec<Screen>,
@@ -329,7 +328,6 @@ impl Bar {
         let mut bar = Self {
             receiver,
             kit: kit::colors(true),
-            hub_kit: kit::colors(true).on_hub(),
             hub: hub::Hub::new(),
             pointing: pointing::Pointing::default(),
             screens: Vec::new(),
@@ -474,7 +472,8 @@ impl Bar {
             (Part::Networks, self.shows(Applet::Network)),
             (
                 Part::Bluetooth,
-                self.panel.place_of(Applet::Bluetooth).is_some(),
+                self.panel.place_of(Applet::Bluetooth).is_some()
+                    || self.hub.at.is_some() && self.hub.tab == Tab::Bluetooth,
             ),
             (Part::PowerMode, self.shows(Applet::Battery)),
         ];
@@ -515,7 +514,6 @@ impl Bar {
             Appearance::Dark => true,
         };
         self.kit = themes::look(dark).opaque();
-        self.hub_kit = themes::look(true).opaque().on_hub();
     }
 
     fn read_time(&mut self) {
@@ -602,6 +600,9 @@ impl Bar {
             Message::Quick(message) => {
                 let (before, glance) = (self.quick.system.clone(), self.quick.glance());
                 let is_sound = matches!(message, quick_menu::Message::Sound(_));
+                if matches!(message, quick_menu::Message::Changed(_)) {
+                    self.draws |= self.hub.busy.take().is_some();
+                }
                 let task = self.quick.update(message).map(Message::Quick);
                 self.look_at_volume();
                 let in_menu = self.has_open_menu() && (is_sound || before != self.quick.system);

@@ -6,10 +6,12 @@ use std::time::Instant;
 use iced::{
     Color, Element, Event, Length, Point, Rectangle, Renderer, Shadow, Size, Theme, Vector,
     advanced::{
-        Clipboard, Layout, Shell, Widget, layout, mouse, overlay,
+        Clipboard, Layout, Shell, Text, Widget, layout, mouse, overlay,
         renderer::{Quad, Renderer as _, Style},
+        text::{Alignment, LineHeight, Renderer as _, Shaping, Wrapping},
         widget::{Operation, Tree, tree},
     },
+    alignment::Vertical,
     border::Radius,
     touch, window,
 };
@@ -53,12 +55,11 @@ const EDGE: f32 = 2.0;
 pub const APART: f32 = 6.0;
 /// The corners of a menu that is a piece of its own
 const PIECE: f32 = 20.0;
-/// The corners of an island with its menu, which are those of a leaf like in a tile that is on: two
-/// opposite each other are round, and the other two sharp
-const LEAF: f32 = 28.0;
-const SHARP: f32 = 6.0;
-/// The corner inside, where the row stands on its menu
-const INSIDE: f32 = 16.0;
+/// How far what comes in stays clear of the round corners on its way
+const CLEAR: f32 = 28.0;
+/// The name of the open menu, in what is free of the row
+const NAME: f32 = 12.5;
+const NAME_INSET: f32 = 14.0;
 /// How far the shadow of an open menu reaches, downwards.
 const SHADOW: f32 = 48.0;
 
@@ -166,6 +167,8 @@ pub struct Island<'a, M> {
     pub extras: Vec<Item<'a, M>>,
     /// The menu, which one it is, and how wide it wants to be
     pub menu: Option<(Element<'a, M>, MenuId, f32)>,
+    /// What the menu is called. It shows beside the row if both are one box.
+    pub name: &'static str,
     /// How wide the row gets if the menu has something in it as well, beside the applets. The menu then
     /// starts with the row.
     pub shared: Option<f32>,
@@ -284,10 +287,8 @@ impl Refit {
 /// How an island and its menu belong together
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Form {
-    /// The row is as wide as the menu
+    /// The row is as wide as the menu, and both are one box
     Whole,
-    /// The row keeps its width and stands on the menu
-    Tab,
     /// The menu has room around it
     Pieces,
 }
@@ -319,69 +320,9 @@ impl Outline {
     }
 }
 
-/// The corners of something at the edge of the screen. Near are those at that edge, and outer are
-/// those at the side that the row is at.
-struct Corners {
-    near_outer: f32,
-    near_inner: f32,
-    far_outer: f32,
-    far_inner: f32,
-}
-
-impl Corners {
-    fn placed(self, edge: Edge, from_right: bool) -> Radius {
-        let [near_left, near_right, far_left, far_right] = if from_right {
-            [
-                self.near_inner,
-                self.near_outer,
-                self.far_inner,
-                self.far_outer,
-            ]
-        } else {
-            [
-                self.near_outer,
-                self.near_inner,
-                self.far_outer,
-                self.far_inner,
-            ]
-        };
-        match edge {
-            Edge::Top => Radius {
-                top_left: near_left,
-                top_right: near_right,
-                bottom_right: far_right,
-                bottom_left: far_left,
-            },
-            Edge::Bottom => Radius {
-                top_left: far_left,
-                top_right: far_right,
-                bottom_right: near_right,
-                bottom_left: near_left,
-            },
-        }
-    }
-}
-
 /// Whether the row stays at the right side while the island grows
 fn is_from_right(place: Place) -> bool {
     matches!(place, Place::FarRight | Place::LeftOfCentre)
-}
-
-/// Where the round corners of a leaf are. The middle has them like a tile.
-fn is_leaf_from_right(place: Place) -> bool {
-    place == Place::Middle || is_from_right(place)
-}
-
-/// The corner inside and the one beside it, for a menu that is this much wider than its row. In the
-/// middle, half of that is at each side.
-fn shoulder(place: Place, room: f32) -> (f32, f32) {
-    let room = if place == Place::Middle {
-        room / 2.0
-    } else {
-        room
-    };
-    let inside = (room * 0.4).min(INSIDE);
-    (inside, (room - inside).clamp(0.0, LEAF))
 }
 
 struct Drag {
@@ -479,22 +420,16 @@ impl<'a, M> Islands<'a, M> {
     fn form(&self) -> Form {
         match self.setting.menus {
             Menus::Pieces => Form::Pieces,
-            // On the line there is nothing beside the row to leave open
-            Menus::Tab if self.setting.strip > 0.5 => Form::Whole,
-            Menus::Tab => Form::Tab,
+            Menus::Whole => Form::Whole,
         }
     }
 
     /// Where the parts of an island are. None if it is in one part.
     fn outline(&self, island: &Island<'_, M>, area: Rectangle, row: f32) -> Option<Outline> {
-        let form = self.form();
-        if form == Form::Whole || !island.open.is_out() || island.menu.is_none() {
+        if self.form() == Form::Whole || !island.open.is_out() || island.menu.is_none() {
             return None;
         }
-        let gap = match form {
-            Form::Pieces => APART * island.open.tall.min(1.0),
-            _ => 0.0,
-        };
+        let gap = APART * island.open.tall.min(1.0);
         let width = row.min(area.width);
         let x = match island.place {
             Place::Middle => area.x + (area.width - width) / 2.0,
@@ -1053,9 +988,6 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
                 Some(outline) => self.draw_parts(renderer, island, outline),
                 None => self.draw_back(renderer, island, area),
             });
-            if let Some(outline) = outline {
-                self.draw_inside(renderer, island, outline);
-            }
             renderer.with_layer(area, |renderer| {
                 self.draw_content(
                     &tree.children[starts[index]..],
@@ -1291,11 +1223,7 @@ impl<M: Clone> Islands<'_, M> {
         let open = island.open.tall.min(1.0);
         let radius = mix(closed, paint.radius, open);
         // On the line, islands have no background of their own until they open
-        let own = if island.place == Place::Middle {
-            1.0
-        } else {
-            (1.0 - self.setting.strip).max(open)
-        };
+        let own = (1.0 - self.setting.strip).max(open);
         let cover = mix(paint.cover, 1.0, open) * own;
         let quad = Quad {
             bounds: area,
@@ -1333,59 +1261,38 @@ impl<M: Clone> Islands<'_, M> {
         fill(renderer, edge, surface.scale_alpha(self.setting.square));
     }
 
-    /// The corners of a menu that is in a part of its own
+    /// The corners of a menu that is a piece of its own
     fn menu_corners(&self, island: &Island<'_, M>, outline: Outline) -> Radius {
-        let most = outline.menu.height / 2.0;
-        let corners = if self.form() == Form::Pieces {
-            let round = PIECE.min(most);
-            Corners {
-                near_outer: round,
-                near_inner: round,
-                far_outer: round,
-                far_inner: round,
-            }
-        } else {
-            let (_, beside) = shoulder(island.place, outline.menu.width - outline.row.width);
-            Corners {
-                // In the middle there is a corner beside the row here too
-                near_outer: if island.place == Place::Middle {
-                    beside.min(SHARP).min(most)
-                } else {
-                    0.0
-                },
-                near_inner: beside.min(most),
-                far_outer: LEAF.min(most),
-                // It is round like a drop until it has fallen
-                far_inner: mix(LEAF, SHARP, island.open.settled()).min(most),
-            }
-        };
-        let mut corners = corners;
+        let round = PIECE.min(outline.menu.height / 2.0);
         // Notches and the line are square at the sides of the screen
-        if matches!(island.place, Place::FarLeft | Place::FarRight) {
-            let away = 1.0 - self.setting.square;
-            corners.near_outer *= away;
-            corners.far_outer *= away;
+        let at_side = round * (1.0 - self.setting.square);
+        let left = if island.place == Place::FarLeft {
+            at_side
+        } else {
+            round
+        };
+        let right = if island.place == Place::FarRight {
+            at_side
+        } else {
+            round
+        };
+        Radius {
+            top_left: left,
+            top_right: right,
+            bottom_right: right,
+            bottom_left: left,
         }
-        corners.placed(self.setting.edge, is_leaf_from_right(island.place))
     }
 
     /// Draws the back of an open island whose row and menu are two parts.
     fn draw_parts(&self, renderer: &mut Renderer, island: &Island<'_, M>, outline: Outline) {
         let paint = island.paint;
-        let from_right = is_from_right(island.place);
-        let is_tab = self.form() == Form::Tab;
-        let is_top = self.setting.edge == Edge::Top;
         let Outline { row, menu } = outline;
         let closed = HEIGHT / 2.0;
         let open = island.open.tall.min(1.0);
-        let room = menu.width - row.width;
 
         // A row on the line has no background of its own
-        let own = if is_tab || island.place == Place::Middle {
-            1.0
-        } else {
-            1.0 - self.setting.strip
-        };
+        let own = 1.0 - self.setting.strip;
         let cover = mix(paint.cover, 1.0, island.open.wide);
         let surface = paint.surface.scale_alpha(cover);
         let shadow = Shadow {
@@ -1404,32 +1311,6 @@ impl<M: Clone> Islands<'_, M> {
             ..Quad::default()
         };
 
-        // While it opens, the round end of the row is still behind the menu
-        let behind = if is_tab { menu.height.min(closed) } else { 0.0 };
-        let whole_row = Rectangle {
-            y: if is_top { row.y } else { row.y - behind },
-            height: row.height + behind,
-            ..row
-        };
-        let away = 1.0 - self.setting.square;
-        let row_corners = if is_tab {
-            // Without room beside the row, its corner is the round one of the leaf
-            let beside = (room / (LEAF + INSIDE)).clamp(0.0, 1.0);
-            let outer = if island.place == Place::Middle {
-                closed
-            } else {
-                mix(closed, SHARP, island.open.settled())
-            };
-            Corners {
-                near_outer: outer * away,
-                near_inner: mix(LEAF, closed, beside) * away,
-                far_outer: closed,
-                far_inner: closed,
-            }
-            .placed(self.setting.edge, from_right)
-        } else {
-            self.corners(island.place, closed)
-        };
         let menu_corners = self.menu_corners(island, outline);
         if menu.height > 0.0 {
             renderer.fill_quad(part(menu, menu_corners, 1.0, shadow), surface);
@@ -1438,92 +1319,9 @@ impl<M: Clone> Islands<'_, M> {
             color: shadow.color.scale_alpha(own),
             ..shadow
         };
-        let row_quad = part(whole_row, row_corners, own, row_shadow);
+        let row_quad = part(row, self.corners(island.place, closed), own, row_shadow);
         renderer.fill_quad(row_quad, surface.scale_alpha(own));
         self.draw_joint(renderer, row, surface.scale_alpha(own));
-        if !is_tab || menu.height <= 0.0 {
-            return;
-        }
-
-        // Once more, over the shadow and the end of the row
-        renderer.fill_quad(part(menu, menu_corners, 1.0, Shadow::default()), surface);
-        let seam = if is_top { menu.y } else { row.y };
-        let joint = Rectangle {
-            x: row.x.max(menu.x) + 1.0,
-            y: seam - 1.0,
-            width: (row.width.min(menu.width) - 2.0).max(0.0),
-            height: 2.0,
-        };
-        fill(renderer, joint, paint.surface);
-    }
-
-    /// Draws the corners inside, where the row stands on its menu. Each is what a ring leaves out,
-    /// seen through a square.
-    fn draw_inside(&self, renderer: &mut Renderer, island: &Island<'_, M>, outline: Outline) {
-        let Outline { row, menu } = outline;
-        let (inside, _) = shoulder(island.place, menu.width - row.width);
-        if self.form() != Form::Tab || inside < 1.0 || menu.height <= 0.0 {
-            return;
-        }
-        // Whether the menu goes on to the left of the row, or to the right
-        let sides: &[bool] = match island.place {
-            Place::Middle => &[true, false],
-            place if is_from_right(place) => &[true],
-            _ => &[false],
-        };
-        for goes_left in sides {
-            self.draw_inside_at(renderer, island.paint, outline, inside, *goes_left);
-        }
-    }
-
-    fn draw_inside_at(
-        &self,
-        renderer: &mut Renderer,
-        paint: Paint,
-        Outline { row, menu }: Outline,
-        inside: f32,
-        from_right: bool,
-    ) {
-        let is_top = self.setting.edge == Edge::Top;
-        let seam = if is_top { menu.y } else { row.y };
-        let side = if from_right { row.x } else { row.x + row.width };
-        let center = Point::new(
-            if from_right {
-                side - inside
-            } else {
-                side + inside
-            },
-            if is_top { seam - inside } else { seam + inside },
-        );
-        // With the lines of the row and the menu, which end where this starts
-        let window = Rectangle {
-            x: if from_right { center.x } else { side - 1.0 },
-            y: if is_top { center.y } else { seam - 1.0 },
-            width: inside + 1.0,
-            height: inside + 1.0,
-        };
-        let ring = |width: f32, color| {
-            let radius = inside + width;
-            Quad {
-                bounds: Rectangle {
-                    x: center.x - radius,
-                    y: center.y - radius,
-                    width: 2.0 * radius,
-                    height: 2.0 * radius,
-                },
-                border: iced::Border {
-                    color,
-                    width,
-                    radius: radius.into(),
-                },
-                ..Quad::default()
-            }
-        };
-        renderer.with_layer(window, |renderer| {
-            let filling = ring(inside * 0.5 + 2.0, paint.surface);
-            renderer.fill_quad(filling, Color::TRANSPARENT);
-            renderer.fill_quad(ring(1.0, paint.line), Color::TRANSPARENT);
-        });
     }
 
     fn draw_content(
@@ -1625,6 +1423,7 @@ impl<M: Clone> Islands<'_, M> {
                 renderer.with_layer(area, |renderer| fill(renderer, bounds, veil));
             }
         }
+        self.draw_name(renderer, island, layout, row_y);
         self.draw_menu(
             trees,
             renderer,
@@ -1633,6 +1432,55 @@ impl<M: Clone> Islands<'_, M> {
             cursor,
             state,
         );
+    }
+
+    /// Draws the name of the open menu into what is free of the row, if it fits there.
+    fn draw_name(
+        &self,
+        renderer: &mut Renderer,
+        island: &Island<'_, M>,
+        layout: Layout<'_>,
+        row_y: f32,
+    ) {
+        let shown = part(island.open.shown, 0.3, 1.0);
+        if self.form() != Form::Whole || island.menu.is_none() || shown <= 0.0 {
+            return;
+        }
+        let area = layout.bounds();
+        let count = island.items.len() + island.extras.len();
+        let row = layout.children().take(count).map(|item| item.bounds());
+        let Some(row) = row.reduce(|all, item| all.union(&item)) else {
+            return;
+        };
+        let from_right = is_from_right(island.place);
+        let free = if from_right {
+            row.x - area.x
+        } else {
+            area.x + area.width - row.x - row.width
+        };
+        let font = self.colors.strong();
+        let width = self.colors.width_in(island.name, NAME, font).ceil() + 1.0;
+        if width + NAME_INSET + INSET > free {
+            return;
+        }
+        let x = if from_right {
+            area.x + NAME_INSET
+        } else {
+            area.x + area.width - NAME_INSET - width
+        };
+        let name = Text {
+            content: island.name.to_owned(),
+            bounds: Size::new(width, HEIGHT),
+            size: NAME.into(),
+            line_height: LineHeight::default(),
+            font,
+            align_x: Alignment::Left,
+            align_y: Vertical::Center,
+            shaping: Shaping::Advanced,
+            wrapping: Wrapping::None,
+        };
+        let at = Point::new(x, row_y + HEIGHT / 2.0);
+        renderer.fill_text(name, at, self.colors.text().scale_alpha(shown), area);
     }
 
     fn draw_menu(
@@ -1687,16 +1535,16 @@ impl<M: Clone> Islands<'_, M> {
             _ => &[Side::Right],
         };
         // Content can't be cut off along round corners, so it stays clear of them on its way
-        let clear = LEAF / 3.0 * (1.0 - settled);
+        let clear = CLEAR / 3.0 * (1.0 - settled);
         let beside = 1.0 - part(open.wide, 0.8, 1.0);
         let at_side = |side| {
             if sides.contains(&side) {
-                LEAF / 2.0 * beside
+                CLEAR / 2.0 * beside
             } else {
                 0.0
             }
         };
-        let near = LEAF / 6.0 * beside;
+        let near = CLEAR / 6.0 * beside;
         let inside = below.shrink(iced::Padding {
             top: if is_top { near } else { clear },
             right: at_side(Side::Right),
@@ -1896,26 +1744,15 @@ mod tests {
     }
 
     #[test]
-    fn a_row_stands_on_its_menu() {
-        // Wide enough for both corners, too narrow for them, and no room at all
-        assert_eq!(shoulder(Place::FarRight, 200.0), (INSIDE, LEAF));
-        let (inside, beside) = shoulder(Place::FarRight, 20.0);
-        assert_eq!((inside, beside), (8.0, 12.0));
-        assert_eq!(shoulder(Place::FarRight, 0.0), (0.0, 0.0));
-        // Half of the room is at each side of the clock
-        assert_eq!(shoulder(Place::Middle, 40.0), (8.0, 12.0));
-    }
-
-    #[test]
     fn beside_the_row_is_outside() {
         let area = |x, y, width, height| Rectangle::new(Point::new(x, y), Size::new(width, height));
-        let tab = Outline {
+        let below = Outline {
             row: area(300.0, 0.0, 100.0, HEIGHT),
-            menu: area(0.0, HEIGHT, 400.0, 200.0),
+            menu: area(0.0, HEIGHT + APART, 400.0, 200.0),
         };
-        assert!(tab.holds(Point::new(350.0, 10.0)));
-        assert!(tab.holds(Point::new(50.0, 100.0)));
-        assert!(!tab.holds(Point::new(50.0, 10.0)));
+        assert!(below.holds(Point::new(350.0, 10.0)));
+        assert!(below.holds(Point::new(50.0, 100.0)));
+        assert!(!below.holds(Point::new(50.0, 10.0)));
         // A menu above its row, with room between them
         let pieces = Outline {
             row: area(0.0, 206.0, 100.0, HEIGHT),
@@ -1923,20 +1760,6 @@ mod tests {
         };
         assert!(pieces.holds(Point::new(50.0, 203.0)));
         assert!(!pieces.holds(Point::new(200.0, 203.0)));
-    }
-
-    #[test]
-    fn corners_follow_the_side() {
-        let leaf = || Corners {
-            near_outer: 1.0,
-            near_inner: 2.0,
-            far_outer: 3.0,
-            far_inner: 4.0,
-        };
-        let of = |edge, from_right| <[f32; 4]>::from(leaf().placed(edge, from_right));
-        assert_eq!(of(Edge::Top, true), [2.0, 1.0, 3.0, 4.0]);
-        assert_eq!(of(Edge::Top, false), [1.0, 2.0, 4.0, 3.0]);
-        assert_eq!(of(Edge::Bottom, true), [4.0, 3.0, 1.0, 2.0]);
     }
 
     #[test]

@@ -27,17 +27,16 @@ use crate::{
     weather::Place,
 };
 
-/// Its height is the same for every tab, and so is its width unless one side has many.
-pub const HEIGHT: f32 = 244.0;
-const WIDTH: f32 = 640.0;
-/// From the middle to the first tab, between two tabs, and beside the last one
-const CLOCK: f32 = 128.0;
-const TAB: f32 = 40.0;
-const REST: f32 = 16.0;
+/// From the middle to the first tab, and between two tabs
+const CLOCK: f32 = 80.0;
+const TAB: f32 = 36.0;
+/// Beside the last tab, at both ends of the row
+const REST: f32 = 12.0;
 /// From the row to the side of the hub, at least
-const BESIDE: f32 = 44.0;
-/// Behind the symbol of the tab that is open
+const BESIDE: f32 = 4.0;
+/// Behind the symbol of the tab that is open, and behind the clock
 const PILL: Size = Size::new(36.0, 28.0);
+const CLOCK_PILL: f32 = 128.0;
 const ICON: f32 = 16.0;
 /// How the pill goes to another tab
 const SLIDE: Pull = Pull {
@@ -47,6 +46,8 @@ const SLIDE: Pull = Pull {
 /// How long the pointer is on a tab before that opens, and how long if it is on its way down
 const SOON: Duration = Duration::from_millis(90);
 const LATER: Duration = Duration::from_millis(350);
+/// The same for the clock, which is in the way between the two sides
+const PASSES: Duration = Duration::from_millis(220);
 /// How far the pointer moves before its direction counts
 const STEP: f32 = 6.0;
 
@@ -57,17 +58,20 @@ pub enum Tab {
     Timer,
     Todo,
     Shelf,
+    Bluetooth,
+    /// It is behind the clock, so it is always there and has no symbol in the row
     Calendar,
 }
 
 impl Tab {
+    /// Those that can be put at a side of the clock, or taken out
     pub const ALL: [Self; 6] = [
         Self::Music,
         Self::Weather,
         Self::Timer,
         Self::Todo,
         Self::Shelf,
-        Self::Calendar,
+        Self::Bluetooth,
     ];
 
     pub fn name(self) -> &'static str {
@@ -77,6 +81,7 @@ impl Tab {
             Self::Timer => "Timer",
             Self::Todo => "To-do",
             Self::Shelf => "Shelf",
+            Self::Bluetooth => "Bluetooth",
             Self::Calendar => "Calendar",
         }
     }
@@ -88,6 +93,7 @@ impl Tab {
             Self::Timer => Icon::Timer,
             Self::Todo => Icon::Tasks,
             Self::Shelf => Icon::Layers,
+            Self::Bluetooth => Icon::Bluetooth,
             Self::Calendar => Icon::Calendar,
         }
     }
@@ -169,10 +175,50 @@ impl Keep {
     }
 }
 
+/// How large the hub is. It is the same for every tab, and gets wider only if one side has many.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HubSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl HubSize {
+    pub const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Small => "Small",
+            Self::Medium => "Medium",
+            Self::Large => "Large",
+        }
+    }
+
+    /// With the row
+    fn size(self) -> Size {
+        match self {
+            Self::Small => Size::new(480.0, 212.0),
+            Self::Medium => Size::new(540.0, 228.0),
+            Self::Large => Size::new(640.0, 244.0),
+        }
+    }
+
+    /// From the sides of the hub to what is in it, from the row, and from the other edge
+    pub fn insets(self) -> (f32, f32, f32) {
+        match self {
+            Self::Small => (20.0, 10.0, 14.0),
+            Self::Medium => (24.0, 12.0, 18.0),
+            Self::Large => (28.0, 14.0, 22.0),
+        }
+    }
+}
+
 /// How the hub is set up
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Setup {
+    pub size: HubSize,
     /// The tabs on both sides of the clock
     pub left: Vec<Tab>,
     pub right: Vec<Tab>,
@@ -194,8 +240,9 @@ pub struct Setup {
 impl Default for Setup {
     fn default() -> Self {
         Self {
+            size: HubSize::default(),
             left: vec![Tab::Music, Tab::Weather, Tab::Timer],
-            right: vec![Tab::Todo, Tab::Shelf, Tab::Calendar],
+            right: vec![Tab::Todo, Tab::Shelf, Tab::Bluetooth],
             turns_by_pointing: true,
             first: First::default(),
             date: true,
@@ -213,8 +260,16 @@ impl Default for Setup {
 impl Setup {
     /// Makes sure that no tab is there twice.
     pub fn tidy(&mut self) {
+        // The calendar was a tab like the others at first. Bluetooth came when it went behind the clock.
+        let has_new = self.has(Tab::Bluetooth);
         let mut seen = Vec::new();
         for side in [&mut self.left, &mut self.right] {
+            if has_new {
+                side.retain(|tab| *tab != Tab::Calendar);
+            }
+            for tab in side.iter_mut().filter(|tab| **tab == Tab::Calendar) {
+                *tab = Tab::Bluetooth;
+            }
             side.retain(|tab| {
                 let is_new = !seen.contains(tab);
                 seen.push(*tab);
@@ -233,7 +288,8 @@ impl Setup {
 
     /// All tabs in the order that they stand in
     pub fn tabs(&self) -> Vec<Tab> {
-        self.left().chain(self.right()).collect()
+        let clock = [Tab::Calendar].into_iter();
+        self.left().chain(clock).chain(self.right()).collect()
     }
 
     pub fn has(&self, tab: Tab) -> bool {
@@ -247,14 +303,29 @@ impl Setup {
         2.0 * (CLOCK + REST + TAB * most as f32)
     }
 
-    /// How wide the hub is. It always goes on beside the row.
     pub fn width(&self) -> f32 {
-        WIDTH.max(self.row_width() + 2.0 * BESIDE)
+        self.size.size().width.max(self.row_width() + 2.0 * BESIDE)
+    }
+
+    pub fn height(&self) -> f32 {
+        self.size.size().height
+    }
+
+    /// The room for what is in a tab
+    pub fn room(&self) -> Size {
+        let (side, top, bottom) = self.size.insets();
+        Size::new(
+            self.width() - 2.0 * side,
+            self.height() - islands::HEIGHT - top - bottom,
+        )
     }
 
     /// Where a tab starts, from the middle
     fn place(&self, tab: Tab) -> f32 {
         let from_middle = |index: usize| TAB * index as f32;
+        if tab == Tab::Calendar {
+            return -TAB / 2.0;
+        }
         if let Some(index) = self.left().rev().position(|it| it == tab) {
             return -CLOCK - from_middle(index + 1);
         }
@@ -364,18 +435,25 @@ pub enum Action {
     Open(Spot),
 }
 
-/// The row of tabs, as wide as the hub
+/// The row of tabs, as wide as the hub. The clock belongs to it but is drawn elsewhere, so here it only
+/// has its pill.
 pub struct Tabs<'a, M> {
     pub kit: Colors,
     pub setup: &'a Setup,
     pub tab: Tab,
+    /// Whether the row and what is below it are one box
+    pub is_whole: bool,
     /// How far the hub is open
     pub open: f32,
     pub on: fn(Action) -> M,
 }
 
+const CLOCK_SPOT: Spot = Spot::Tab(Tab::Calendar);
+
 struct State {
     pill: Spring,
+    /// How wide the pill is
+    wide: Spring,
     now: Instant,
     pointed: Option<Spot>,
     pressed: Option<Spot>,
@@ -399,9 +477,15 @@ fn goes_down(from: Point, to: Point, reach: f32, width: f32) -> bool {
 
 impl<M> Tabs<'_, M> {
     fn spots(&self) -> impl Iterator<Item = (Spot, f32)> {
-        let tabs = self.setup.tabs().into_iter();
+        let tabs = self.setup.left().chain(self.setup.right());
         let tabs = tabs.map(|tab| (Spot::Tab(tab), self.setup.place(tab)));
-        let settings = self.setup.row_width() / 2.0 - TAB - REST + 4.0;
+        // In one box they are in its corner
+        let end = if self.is_whole {
+            self.setup.width()
+        } else {
+            self.setup.row_width()
+        };
+        let settings = end / 2.0 - TAB - 8.0;
         tabs.chain([(Spot::Settings, settings)])
     }
 
@@ -415,9 +499,24 @@ impl<M> Tabs<'_, M> {
     }
 
     fn spot_at(&self, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Spot> {
+        let clock = Rectangle {
+            x: bounds.center_x() - CLOCK_PILL / 2.0,
+            width: CLOCK_PILL,
+            ..bounds
+        };
         let mut spots = self.spots();
         let found = spots.find(|(_, x)| cursor.is_over(self.area(bounds, *x)));
-        found.map(|(spot, _)| spot)
+        let clock = cursor.is_over(clock).then_some(Spot::Tab(Tab::Calendar));
+        found.map(|(spot, _)| spot).or(clock)
+    }
+
+    /// How wide the pill is behind the open tab
+    fn pill(&self) -> f32 {
+        if self.tab == Tab::Calendar {
+            CLOCK_PILL
+        } else {
+            PILL.width
+        }
     }
 }
 
@@ -429,8 +528,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tabs<'_, M> {
     fn state(&self) -> tree::State {
         tree::State::new(State {
             pill: Spring::new(self.setup.place(self.tab), SLIDE),
+            wide: Spring::new(self.pill(), SLIDE),
             now: Instant::now(),
-            pointed: None,
+            // A pointer on the clock has only opened the hub so far
+            pointed: Some(CLOCK_SPOT),
             pressed: None,
             opens: None,
             trail: None,
@@ -463,7 +564,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tabs<'_, M> {
             Event::Window(window::Event::RedrawRequested(now)) => {
                 state.now = *now;
                 state.pill.go(self.setup.place(self.tab), *now);
-                if state.pill.is_moving(*now) {
+                state.wide.go(self.pill(), *now);
+                if state.pill.is_moving(*now) || state.wide.is_moving(*now) {
                     shell.request_redraw();
                 }
                 // The tabs came to the pointer while the hub opened
@@ -484,7 +586,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tabs<'_, M> {
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
             | Event::Touch(touch::Event::FingerPressed { .. })
-                if spot.is_some() =>
+                // A click on the clock is heard there
+                if spot.is_some_and(|spot| spot != CLOCK_SPOT) =>
             {
                 state.pressed = spot;
                 shell.capture_event();
@@ -513,7 +616,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tabs<'_, M> {
             goes_down(from, to, bounds.height, bounds.width)
         });
         if state.pointed != spot {
-            let opens = now + if is_down { LATER } else { SOON };
+            let soon = if spot == Some(CLOCK_SPOT) {
+                PASSES
+            } else {
+                SOON
+            };
+            let opens = now + if is_down { LATER } else { soon };
             self.point(state, spot, opens, shell);
         } else if state.opens.is_some() && is_down {
             // It waits for as long as the pointer goes on
@@ -550,11 +658,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tabs<'_, M> {
         let shows = ((self.open - 0.45) / 0.55).clamp(0.0, 1.0);
         let pill = state.pill.at(state.now);
         let area = self.area(bounds, pill);
+        let wide = state.wide.at(state.now);
         let quad = Quad {
             bounds: Rectangle {
-                x: area.center_x() - PILL.width / 2.0,
+                x: area.center_x() - wide / 2.0,
                 y: area.center_y() - PILL.height / 2.0,
-                width: PILL.width,
+                width: wide,
                 height: PILL.height,
             },
             border: border::rounded(PILL.height / 2.0),
@@ -650,18 +759,35 @@ mod tests {
     #[test]
     fn it_grows_only_for_many_tabs() {
         let mut setup = Setup::default();
-        assert_eq!(setup.width(), setup.row_width() + 2.0 * BESIDE);
-        assert!(setup.width() > WIDTH);
-        setup.right = vec![Tab::Todo, Tab::Calendar];
-        setup.left = vec![Tab::Music, Tab::Timer];
-        assert_eq!(setup.width(), WIDTH);
-        setup.left = vec![Tab::Music, Tab::Timer, Tab::Todo, Tab::Calendar];
+        for size in HubSize::ALL {
+            setup.size = size;
+            assert_eq!(setup.width(), size.size().width);
+        }
+        setup.size = HubSize::Small;
+        setup.left = vec![Tab::Music, Tab::Timer, Tab::Todo, Tab::Shelf, Tab::Weather];
         setup.right = vec![Tab::Music];
         setup.tidy();
         assert!(setup.right.is_empty(), "it is on the left already");
-        assert!(setup.width() >= WIDTH);
-        assert_eq!(setup.beside(Tab::Music, false), Tab::Music);
-        assert_eq!(setup.beside(Tab::Music, true), Tab::Timer);
+        assert_eq!(setup.width(), setup.row_width() + 2.0 * BESIDE);
+        assert!(setup.width() > setup.size.size().width);
+    }
+
+    #[test]
+    fn the_calendar_is_behind_the_clock() {
+        let mut setup = Setup {
+            left: vec![Tab::Timer],
+            right: vec![Tab::Calendar, Tab::Todo],
+            ..Setup::default()
+        };
+        setup.tidy();
+        assert_eq!(setup.right, [Tab::Bluetooth, Tab::Todo], "from before");
+        assert!(setup.has(Tab::Calendar));
+        assert!(!setup.at(Side::Out).contains(&Tab::Calendar));
+        assert_eq!(setup.beside(Tab::Timer, false), Tab::Timer);
+        assert_eq!(setup.beside(Tab::Timer, true), Tab::Calendar);
+        assert_eq!(setup.beside(Tab::Calendar, true), Tab::Bluetooth);
+        assert!(setup.is_after(Tab::Bluetooth, Tab::Calendar));
+        assert!(setup.is_after(Tab::Calendar, Tab::Timer));
     }
 
     #[test]
@@ -692,7 +818,7 @@ mod tests {
     fn tabs_stand_beside_the_clock() {
         let setup = Setup {
             left: vec![Tab::Music, Tab::Timer],
-            right: vec![Tab::Todo, Tab::Calendar],
+            right: vec![Tab::Todo, Tab::Shelf],
             ..Setup::default()
         };
         assert_eq!(setup.place(Tab::Timer), -CLOCK - TAB);
