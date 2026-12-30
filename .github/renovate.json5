@@ -6,6 +6,16 @@
 
   "rebaseWhen": "never",
 
+  // The tool that splits the image, which the Justfile runs
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^Justfile$/"],
+      "matchStrings": ["(?<depName>quay\\.io/coreos/chunkah):(?<currentValue>v[\\d.]+)@(?<currentDigest>sha256:[a-f0-9]+)"],
+      "datasourceTemplate": "docker"
+    }
+  ],
+
   "packageRules": [
     {
       "automerge": true,

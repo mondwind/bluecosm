@@ -18,6 +18,10 @@ COPY --from=ghcr.io/ublue-os/brew:latest@sha256:f125ff47eccf26582d808605a6ec432e
 
 FROM ${BASE_IMAGE}
 
+# "true" builds an image with COSMIC's own window manager if Bluecosm's is for another version of COSMIC.
+# Otherwise that stops the build. See compositor/README.md.
+ARG ALLOW_COSMIC_COMPOSITOR=""
+
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \

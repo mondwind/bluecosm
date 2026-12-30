@@ -68,13 +68,14 @@ warn_if_behind() {
     ((behind == 0)) || echo "vm: this branch lacks ${behind} commits that are on GitHub's main" >&2
 }
 
-# The image normally takes the app and the desktop from GitHub, as published from
-# main. The VM should show the worktree's. Unchanged ones come from podman's cache.
+# The image normally takes the app, the desktop and the window manager from GitHub, as
+# published from main. The VM should show the worktree's. Unchanged ones come from
+# podman's cache.
 build_part() {
     local ignore
     ignore=$(mktemp)
     echo target >"${ignore}"
-    podman build --ignorefile "${ignore}" --tag "localhost/bluecosm-$1:worktree" "$1"
+    podman build --ignorefile "${ignore}" --tag "localhost/bluecosm-$1:worktree" "$2"
     rm -f "${ignore}"
 }
 
@@ -84,16 +85,15 @@ make_disk() {
     revision >"${dir}/revision.new"
     warn_if_behind
     local parts=() part
-    for part in app shell; do
-        build_part "${part}"
+    # The names of the published images, and their folders
+    local -A folders=([app]=app [shell]=shell [comp]=compositor)
+    for part in app shell comp; do
+        build_part "${part}" "${folders[${part}]}"
         parts+=("--build-context=ghcr.io/mondwind/bluecosm-${part}:latest=container-image://localhost/bluecosm-${part}:worktree")
     done
     toolbox run -c bluecosm env EXTRA_BUILD_ARGS="${parts[*]}" just build
     rm -f "${base}.new"
-    # Without gpt_auto=0, systemd puts an automount over /boot. It takes /boot away
-    # at shutdown before bootc has written its update, so updates never apply.
-    bcvk to-disk --format qcow2 --filesystem btrfs --disk-size 30G \
-        --karg systemd.gpt_auto=0 "${image}" "${base}.new"
+    bcvk to-disk --format qcow2 --filesystem btrfs --disk-size 30G "${image}" "${base}.new"
     # Only now drop the old VM, so a failed build leaves it usable
     remove
     rm -f "${disk}"

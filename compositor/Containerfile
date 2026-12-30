@@ -4,7 +4,7 @@ FROM registry.fedoraproject.org/fedora:45 AS build
 RUN dnf5 install -y cargo rustfmt gcc git-core pkgconf-pkg-config \
     libxkbcommon-devel wayland-devel libseat-devel libinput-devel mesa-libgbm-devel mesa-libEGL-devel \
     systemd-devel libdisplay-info-devel pixman-devel
-# The version of the base image's cosmic-comp package. With another one there, the image keeps COSMIC's own.
+# The version of the base image's cosmic-comp package. With another one there, the image isn't built.
 ARG VERSION=1.12.0
 RUN git clone --depth 1 --branch "epoch-${VERSION}" https://github.com/pop-os/cosmic-comp /src
 WORKDIR /src

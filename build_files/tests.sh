@@ -76,6 +76,12 @@ test -s /etc/geoclue/conf.d/90-bluecosm.conf
 for name in panel saver; do
     [[ "$(systemctl --global is-enabled "bluecosm-${name}.service" || true)" == disabled ]]
 done
+# COSMIC's panel and dock come back when a session ends, so that an older version of the system has them
+steps=(hide show)
+if [[ -e /usr/lib/systemd/user/bluecosm-hand-back.service ]]; then
+    grep -x 'Wants=bluecosm-hand-back.service' /usr/lib/systemd/user/bluecosm-panel.service
+    steps+=(hide leave)
+fi
 # Its settings take the place of COSMIC's by the name of this file, so COSMIC has to keep it
 entry=com.system76.CosmicSettings.desktop
 test -s "/usr/share/applications/${entry}"
@@ -93,7 +99,7 @@ ujust --summary | grep -w uninstall-bluecosm-desktop
 # COSMIC's panel goes and comes back, and the dock stays
 home=$(mktemp -d)
 entries="${home}/.config/cosmic/com.system76.CosmicPanel/v1/entries"
-for step in hide show; do
+for step in "${steps[@]}"; do
     HOME="${home}" /usr/libexec/bluecosm/cosmic-panel "${step}"
     cat "${entries}"
     grep '"Dock"' "${entries}"
@@ -126,13 +132,17 @@ if [[ -e /usr/libexec/bluecosm/cosmic-comp ]]; then
     bash -n /usr/bin/cosmic-comp
     libraries=$(ldd /usr/libexec/bluecosm/cosmic-comp)
     [[ "${libraries}" != *"not found"* ]] || { echo "${libraries}"; exit 1; }
-    test -s /usr/share/wayland-sessions/cosmic-original.desktop
-    # The login screen takes the first name, unless someone chose another
-    grep -h '^Name=' /usr/share/wayland-sessions/*.desktop | sort | head -n1 | grep -x 'Name=COSMIC'
 else
-    # COSMIC has a newer version, and its own window manager stays
+    # COSMIC has another version, and its own window manager stays
     rpm -V --nomtime cosmic-comp
 fi
+# The login screen crashes for someone whose last session is gone, so this one stays in any case
+test -s /usr/share/wayland-sessions/cosmic-original.desktop
+# The login screen takes the first name, unless someone chose another
+grep -h '^Name=' /usr/share/wayland-sessions/*.desktop | sort | head -n1 | grep -x 'Name=COSMIC'
+
+### Updates
+[[ "$(readlink /usr/lib/systemd/system/boot.automount)" == /dev/null ]]
 
 ### Homebrew
 systemctl is-enabled brew-setup.service
@@ -175,13 +185,15 @@ systemd-sysusers --dry-run
 grep '192.168.150.1' /etc/libvirt/qemu/networks/autostart/default.xml
 
 ### Rust tools
-# GNU coreutils' commands all lead to uutils, except cp; rust.sh says why
-rpm -qa 'coreutils*' | xargs rpm -ql | grep -E '^/usr/s?bin/' | grep -vE '/(coreutils|cp)$' | while read -r file; do
+# GNU coreutils' commands all lead to uutils, except cp, mv and rm; rust.sh says why
+rpm -qa 'coreutils*' | xargs rpm -ql | grep -E '^/usr/s?bin/' | grep -vE '/(coreutils|cp|mv|rm)$' | while read -r file; do
     [[ "$(readlink "${file}")" == "uu_${file##*/}" && -x "${file}" ]] || { echo "${file} is not uutils"; exit 1; }
 done
 [[ ! -e /usr/bin/coreutils ]]
 ls --version | grep uutils
-cp --version | grep 'GNU coreutils'
+for name in cp mv rm; do
+    "${name}" --version | grep 'GNU coreutils'
+done
 [[ "$(printf 'b\na\n' | sort | head -n1)" == a ]]
 [[ "$(stdbuf -oL echo works)" == works ]]
 [[ "$(date -u -d @0 +%Y-%m-%d)" == 1970-01-01 ]]
@@ -197,10 +209,13 @@ test -x /usr/bin/run0
 
 command -v eza bat rg fd zoxide
 # As a new user's terminal starts: ~/.bashrc loads /etc/bashrc, which loads profile.d
-aliases=$(HOME=/etc/skel bash -ic 'alias ls cat; type -t z')
+aliases=$(HOME=/etc/skel bash -ic 'alias ll cat; type -t z')
 grep 'eza' <<< "${aliases}"
 grep 'bat' <<< "${aliases}"
 grep 'function' <<< "${aliases}"
+# ls is eza, and still takes the options of the usual ls
+HOME=/etc/skel bash -ic 'type ls; ls -la / && ls -ltr / && ls -lS --color=never /'
+eza --group-directories-first -la /
 
 ### Starship prompt, installed per user by `ujust install-starship`
 bash -n /usr/share/bluecosm/starship/starship.sh

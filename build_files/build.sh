@@ -48,7 +48,12 @@ if [[ "${ours}" == "${theirs}" ]]; then
     mv /usr/bin/cosmic-comp /usr/libexec/bluecosm/original/cosmic-comp
     mv /usr/libexec/bluecosm/start-compositor /usr/bin/cosmic-comp
 else
-    echo "WARNING: No title bars from Bluecosm: they are for COSMIC ${ours}, and this is ${theirs}. See compositor/README.md"
+    echo "Bluecosm's window manager is for COSMIC ${ours}, and this is ${theirs}. See compositor/README.md"
+    # Everybody would get this image by themselves, without the title bars and with the volume shown twice
+    [[ "${ALLOW_COSMIC_COMPOSITOR:-}" == true ]] || exit 1
+    echo "WARNING: This image has COSMIC's own window manager, as asked"
+    # The login screen crashes for someone whose last session is gone
+    cp -av /ctx/comp/usr/share/wayland-sessions/. /usr/share/wayland-sessions/
 fi
 
 ### Homebrew
@@ -94,6 +99,11 @@ if [[ -f /usr/lib/systemd/system/flatpak-add-fedora-repos.service ]]; then
 fi
 # Bazaar and Blueshell come from there too, soon after the first start. The image can't hold Flatpaks.
 systemctl enable bluecosm-store.timer
+
+### Updates need /boot at shutdown
+# On some disk layouts, systemd puts an automount over /boot. It takes /boot away at shutdown before
+# bootc has written its update, so updates never apply. This doesn't touch a /boot from /etc/fstab.
+ln -s /dev/null /usr/lib/systemd/system/boot.automount
 
 ### Automatic updates: uupd replaces rpm-ostree's own timer
 if [[ -f /usr/lib/systemd/system/rpm-ostreed-automatic.timer ]]; then
