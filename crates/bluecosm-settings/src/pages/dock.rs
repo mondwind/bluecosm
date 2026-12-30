@@ -1,12 +1,12 @@
 //! The Dock tab: whether the dock shows, where it is, how it looks and what is in it. The picture
-//! above shows it on all displays. Applets only go into COSMIC's own dock.
+//! above shows it on all displays.
 
 use std::{
     io,
     time::{Duration, Instant},
 };
 
-use bluecosm_core::desktop::dock::{self, APP_TRAY, Background, Dock, Edge, Output, Segment, Size};
+use bluecosm_core::desktop::dock::{self, Background, Dock, Edge, Output, Size};
 use bluecosm_core::desktop::panel::Panel;
 use bluecosm_core::hardware::wallpapers::{self, Display};
 use bluecosm_ui::apps::{self, App};
@@ -16,7 +16,6 @@ use bluecosm_ui::widgets::gallery::Offer;
 use bluecosm_ui::widgets::lanes::{Act, Chip, Lane, Sign};
 use bluecosm_ui::widgets::miniature::{DockPicture, Screen};
 use bluecosm_ui::widgets::page::Group;
-use bluecosm_ui::widgets::reveal::reveal;
 use bluecosm_ui::widgets::stage::Pointer;
 use iced::{Element, Task, widget::column};
 
@@ -32,10 +31,8 @@ const EXTEND: &str = "Extend dock to screen edges";
 const APPEARANCE: &str = "Appearance";
 const SIZE: &str = "Size";
 const OPACITY: &str = "Background opacity";
-const ADD: &str = "Add applet";
 const PINNED: &str = "Pinned apps";
 const PIN: &str = "Pin another app";
-const NOTHING: &str = "Place applets here";
 /// How long the pill at the bottom stays
 const PILL: Duration = Duration::from_secs(6);
 
@@ -49,7 +46,6 @@ pub const SETTINGS: &[Found] = &[
     Found(HERE, GAP),
     Found(HERE, EXTEND),
     Found(HERE, "Size of the dock"),
-    Found(HERE, "Applets in the dock"),
     Found(HERE, PINNED),
 ];
 
@@ -65,14 +61,6 @@ const LOOKS: [(Background, &str); 3] = [
     (Background::Dark, "Dark"),
 ];
 
-fn name(segment: Segment) -> &'static str {
-    match segment {
-        Segment::Start => "Start segment",
-        Segment::Center => "Center segment",
-        Segment::End => "End segment",
-    }
-}
-
 const GONE: &str = ", not installed";
 
 /// What to call something that isn't installed
@@ -84,7 +72,7 @@ fn gone(id: &str) -> String {
 #[derive(Debug, Clone)]
 pub enum Message {
     Displays(Vec<Display>),
-    Apps(Vec<apps::Applet>, Vec<App>),
+    Apps(Vec<App>),
     Point(Pointer),
     Toggle(Fold),
     Turn,
@@ -92,10 +80,7 @@ pub enum Message {
     Set(Change),
     /// The line for the size is let go
     UseSize,
-    Act(String, Act<Segment>),
-    Put(String, Segment),
     Search(String),
-    Add(String),
     Pin(String, Act<()>),
     AddPin(String),
     Restore,
@@ -120,9 +105,7 @@ pub enum Change {
 /// What can be open on the page
 #[derive(Debug, Clone, PartialEq)]
 pub enum Fold {
-    Applet(String),
     App(String),
-    Add,
     Pin,
     Edge,
     Output,
@@ -144,8 +127,6 @@ enum Before {
 pub struct State {
     is_here: bool,
     is_on: bool,
-    /// Whether it is Bluecosm's dock, not COSMIC's
-    is_own: bool,
     follows: bool,
     /// None if COSMIC has no settings for it
     dock: Option<Dock>,
@@ -157,7 +138,6 @@ pub struct State {
 
     screens: Vec<Screen>,
     peek: Option<usize>,
-    applets: Vec<apps::Applet>,
     apps: Vec<App>,
     open: Shown<Fold>,
     query: String,
@@ -174,7 +154,6 @@ impl State {
         Self {
             is_here: false,
             is_on: false,
-            is_own: false,
             follows: false,
             dock: None,
             usual: Dock::default(),
@@ -183,7 +162,6 @@ impl State {
             sizes: false,
             screens: Vec::new(),
             peek: None,
-            applets: Vec::new(),
             apps: Vec::new(),
             open: Shown::new(240),
             query: String::new(),
@@ -203,11 +181,8 @@ impl State {
         }
         self.read();
         let displays = Task::perform(wallpapers::displays(), Message::Displays);
-        let apps = tokio::task::spawn_blocking(|| (apps::applets(), apps::all()));
-        let apps = Task::perform(apps, |apps| {
-            let (applets, apps) = apps.unwrap_or_default();
-            Message::Apps(applets, apps)
-        });
+        let apps = tokio::task::spawn_blocking(apps::all);
+        let apps = Task::perform(apps, |apps| Message::Apps(apps.unwrap_or_default()));
         Task::batch([displays, apps])
     }
 
@@ -220,7 +195,6 @@ impl State {
 
     fn read(&mut self) {
         self.is_on = dock::is_on();
-        self.is_own = dock::is_own();
         self.follows = dock::follows_panel();
         self.dock = Dock::read();
         self.usual = Dock::usual();
@@ -301,8 +275,7 @@ impl State {
                 });
                 self.screens = screens.collect();
             }
-            Message::Apps(applets, apps) => {
-                self.applets = applets;
+            Message::Apps(apps) => {
                 self.apps = apps;
             }
             Message::Point(pointer) => {
@@ -346,35 +319,7 @@ impl State {
                 self.peek = None;
                 self.change(|dock| change.apply(dock));
             }
-            Message::Act(applet, Act::Press) => {
-                return self.update(Message::Toggle(Fold::Applet(applet)), now);
-            }
-            Message::Act(applet, Act::Drop(segment, index)) => {
-                self.change(|dock| dock.put(&applet, segment, index));
-            }
-            Message::Act(applet, Act::Shift(on)) => self.change(|dock| dock.shift(&applet, on)),
-            Message::Act(applet, Act::Remove) => {
-                let before = self.as_is();
-                self.open.show(None, now);
-                self.change(|dock| dock.remove(&applet));
-                let note = format!("{} removed", self.applet(&applet).0.replace(GONE, ""));
-                return self.tell(note, before, now);
-            }
-            Message::Put(applet, segment) => {
-                let place = self.dock.as_ref().and_then(|dock| dock.place_of(&applet));
-                if place.is_some_and(|(place, _)| place == segment) {
-                    return Task::none();
-                }
-                self.change(|dock| dock.put(&applet, segment, usize::MAX));
-                return reveal();
-            }
             Message::Search(words) => self.query = words,
-            Message::Add(applet) => {
-                let before = self.as_is();
-                self.change(|dock| dock.put(&applet, Segment::End, usize::MAX));
-                let note = format!("{} is in the end segment", self.applet(&applet).0);
-                return self.tell(note, before, now);
-            }
             Message::Pin(app, Act::Press) => {
                 return self.update(Message::Toggle(Fold::App(app)), now);
             }
@@ -447,16 +392,6 @@ impl State {
 
     // What shows
 
-    /// The name and the icon of an applet
-    fn applet(&self, id: &str) -> (String, Sign) {
-        match self.applets.iter().find(|applet| applet.id == id) {
-            Some(applet) => (applet.name.clone(), sign(applet)),
-            // Until they are read
-            None if self.applets.is_empty() => (String::new(), Sign::App(None, true)),
-            None => (gone(id), Sign::App(None, true)),
-        }
-    }
-
     fn app(&self, id: &str) -> (String, Sign) {
         let found = self.apps.iter().find(|app| app.id.eq_ignore_ascii_case(id));
         match found {
@@ -504,13 +439,8 @@ impl State {
             group(None, first),
             group(Some("Behavior and position"), place),
             group(Some("Style"), self.view_style(kit, dock, now)),
+            group(Some(PINNED), self.view_pinned(kit, now)),
         ];
-        if !self.is_own {
-            groups.push(group(Some("Applets"), self.view_applets(kit, dock, now)));
-        }
-        if self.is_own || dock.place_of(APP_TRAY).is_some() {
-            groups.push(group(Some(PINNED), self.view_pinned(kit, now)));
-        }
         if *dock != self.usual || self.follows {
             let reset = kit.reset_row("Reset to default", Message::Reset.into());
             groups.push(group(None, vec![reset]));
@@ -567,82 +497,6 @@ impl State {
         rows
     }
 
-    fn view_applets(
-        &self,
-        kit: Colors,
-        dock: &Dock,
-        now: Instant,
-    ) -> Vec<Element<'_, crate::Message>> {
-        let lanes = Segment::ALL.map(|segment| {
-            let applets = dock.at(segment);
-            let chips = applets.iter().map(|id| {
-                let (name, sign) = self.applet(id);
-                Chip {
-                    it: id.clone(),
-                    name,
-                    sign,
-                    is_fixed: false,
-                }
-            });
-            let folds = applets.iter().filter_map(|id| {
-                let content = || self.view_applet(kit, id, segment);
-                self.fold(kit, &Fold::Applet(id.clone()), now, content)
-            });
-            Lane {
-                place: segment,
-                name: name(segment),
-                chips: chips.collect(),
-                empty: NOTHING,
-                takes_after: Some(0),
-                more: together(folds),
-            }
-        });
-        let chosen = match self.open.current() {
-            Some(Fold::Applet(applet)) => Some(applet.clone()),
-            _ => None,
-        };
-        let on_act = |applet, act| Message::Act(applet, act).into();
-        let mut rows = vec![
-            kit.lanes(lanes.into(), chosen, on_act),
-            kit.add_row(ADD, Message::Toggle(Fold::Add).into()),
-        ];
-        rows.extend(self.fold(kit, &Fold::Add, now, || {
-            let spare = self.applets.iter().filter(|applet| {
-                dock.place_of(&applet.id).is_none() && self.is_found(&applet.name)
-            });
-            let spare = spare.map(|applet| {
-                let add = Message::Add(applet.id.clone()).into();
-                (sign(applet), applet.name.clone(), add)
-            });
-            let field = self.field(kit, "Search applets");
-            kit.new_applets(field, ("Add", "No applets found"), spare)
-        }));
-        rows
-    }
-
-    fn view_applet(
-        &self,
-        kit: Colors,
-        id: &str,
-        segment: Segment,
-    ) -> Element<'static, crate::Message> {
-        let places = [
-            (Segment::Start, "Start"),
-            (Segment::Center, "Center"),
-            (Segment::End, "End"),
-        ];
-        let places = places.map(|(place, name)| {
-            let put = Message::Put(id.to_owned(), place);
-            (name, place == segment, put.into())
-        });
-        let remove = Message::Act(id.to_owned(), Act::Remove);
-        column![
-            kit.places(places),
-            kit.applet_end(None, Some(("Remove", remove.into())))
-        ]
-        .into()
-    }
-
     fn view_pinned(&self, kit: Colors, now: Instant) -> Vec<Element<'_, crate::Message>> {
         let chips = self.pinned.iter().map(|id| {
             let (name, sign) = self.app(id);
@@ -666,11 +520,7 @@ impl State {
         });
         let lane = Lane {
             place: (),
-            name: if self.is_own {
-                "In the dock"
-            } else {
-                "In the app tray"
-            },
+            name: "In the dock",
             chips: chips.collect(),
             empty: "Nothing pinned",
             takes_after: Some(0),
@@ -787,10 +637,6 @@ fn report(done: io::Result<()>) {
     if let Err(why) = done {
         eprintln!("The dock wasn't saved: {why}");
     }
-}
-
-fn sign(applet: &apps::Applet) -> Sign {
-    Sign::App(applet.icon.clone(), applet.is_plain)
 }
 
 pub fn label(display: &Display) -> String {

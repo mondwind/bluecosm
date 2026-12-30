@@ -1,0 +1,5 @@
+[Unit]
+Description=Bluecosm Session Target
+PartOf=cosmic-session.target
+After=cosmic-session.target
+Wants=bluecosm-dock.service bluecosm-saver.service

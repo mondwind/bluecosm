@@ -1,7 +1,7 @@
 //! The dock and the launcher.
 //!
 //! It runs for as long as the session. `bluecosm-dock launcher` opens the launcher of the one that
-//! runs, or closes it. `bluecosm-dock give-back` brings COSMIC's dock and launcher back.
+//! runs, or closes it.
 
 mod bar;
 mod glimpse;
@@ -57,7 +57,6 @@ use peek::Peek;
 const NAME: &str = "bluecosm-dock";
 /// What a second start can ask for
 const LAUNCHER: &str = "launcher";
-const GIVE_BACK: &str = "give-back";
 /// The room beside the dock for what it shows next to an app
 const BESIDE: f32 = 232.0;
 /// How long the pointer rests on an app before its windows show, and how long it may be gone
@@ -197,26 +196,14 @@ fn main() -> Result<(), iced_exwlshell::Error> {
             }
             return Ok(());
         }
-        Some(GIVE_BACK) => {
-            if let Err(why) = dock::give_back() {
-                eprintln!("COSMIC's dock isn't back: {why}");
-                std::process::exit(1);
-            }
-            return Ok(());
-        }
         Some(_) => {
-            eprintln!(
-                "`{NAME} {LAUNCHER}` opens the launcher, `{NAME} {GIVE_BACK}` brings COSMIC's back."
-            );
+            eprintln!("`{NAME} {LAUNCHER}` opens the launcher.");
             return Ok(());
         }
         None => {}
     }
     if single::close_running(NAME) {
         return Ok(());
-    }
-    if let Err(why) = dock::take_over() {
-        eprintln!("COSMIC's dock stays: {why}");
     }
     let (sender, receiver) = shell::channel();
     daemon(

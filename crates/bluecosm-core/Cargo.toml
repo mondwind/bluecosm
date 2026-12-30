@@ -11,7 +11,6 @@ bluecosm-helpers.workspace = true
 chrono.workspace = true
 cosmic-bg-config.workspace = true
 cosmic-config.workspace = true
-cosmic-settings-config.workspace = true
 cosmic-theme.workspace = true
 cosmic-theme-bundle-config.workspace = true
 futures.workspace = true

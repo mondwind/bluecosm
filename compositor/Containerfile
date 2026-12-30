@@ -14,8 +14,7 @@ RUN rustfmt --edition 2024 --check src/title_bars.rs src/pop_ups.rs src/steady.r
 RUN cargo test --release --locked --lib -- title_bars pop_ups
 RUN cargo build --release --locked
 RUN install -Dm755 target/release/cosmic-comp /out/usr/libexec/bluecosm/cosmic-comp && \
-    install -m755 /bluecosm/cosmic-comp.sh /out/usr/libexec/bluecosm/start-compositor && \
-    install -Dm644 /bluecosm/cosmic-original.desktop -t /out/usr/share/wayland-sessions && \
+    install -Dm755 /bluecosm/cosmic-comp.sh /out/usr/libexec/bluecosm/session-bin/cosmic-comp && \
     install -Dm644 LICENSE /out/usr/share/licenses/bluecosm-comp/LICENSE && \
     echo "${VERSION}" > /out/usr/libexec/bluecosm/cosmic-comp.version
 
