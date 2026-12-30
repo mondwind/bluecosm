@@ -36,29 +36,25 @@ impl Bar {
                     _ => index == 1 && place == Place::FarLeft,
                 };
             }
-            // What is always there has no need to come along
+            // They come along with the quick menu, so the other island has room for a name
+            let quick_menu = self.panel.place_of(Applet::QuickMenu);
+            let quick_menu = quick_menu.filter(|place| *place != Place::WithMenu);
+            let has_extras =
+                place != Place::Middle && quick_menu.is_none_or(|quick_menu| quick_menu == place);
             let extras = match menu {
-                Some(_) if place != Place::Middle => self.items(screen, Place::WithMenu, place),
+                Some(_) if has_extras => self.items(screen, Place::WithMenu, place),
                 _ => Vec::new(),
             };
-            let kit = if place == Place::Middle {
-                self.hub_kit()
-            } else {
-                self.kit
+            let name = match menu {
+                Some(menu) if place != Place::Middle => menu.applet.label(),
+                _ => "",
             };
-            let cover = if place == Place::Middle {
-                1.0
-            } else {
-                self.panel.opacity as f32 / 100.0
-            };
-            let radius = if place == Place::Middle { 24.0 } else { 17.0 };
-            let mut paint = kit.paint(cover, radius);
-            if place == Place::Middle {
-                // It has no line around it
-                paint.line = paint.surface;
-            }
+            let cover = self.panel.opacity as f32 / 100.0;
+            let radius = if place == Place::Middle { 22.0 } else { 20.0 };
+            let paint = self.kit.paint(cover, radius);
             Island {
                 place,
+                name,
                 items,
                 extras,
                 menu: menu.and_then(|menu| {
@@ -324,7 +320,7 @@ impl Bar {
     /// What the closed hub shows. While it opens, all but the date and the time goes. The volume shows
     /// here for a moment when it changes.
     fn clock(&self, screen: &Screen) -> Element<'_, Message> {
-        let kit = self.hub_kit();
+        let kit = self.kit;
         let hub = &self.hub;
         let setup = &self.panel.hub;
         let menu = screen.menu_at(Place::Middle, self.now);
@@ -348,11 +344,14 @@ impl Bar {
                 if self.extras.weekday {
                     date = format!("{}  {date}", self.formats.short_weekday(time));
                 }
-                let name = hub.spot.filter(|_| open > 0.0).map(Spot::name);
-                let date = kit.hub_date(date, name, (setup.date, open));
+                // The clock itself opens the calendar, and has no need to say so
+                let spot = hub.spot.filter(|spot| *spot != Spot::Tab(Tab::Calendar));
+                let name = spot.filter(|_| open > 0.0).map(Spot::name);
+                let chosen = open * hub.shows(Tab::Calendar, self.now);
+                let date = kit.hub_date(date, name, (setup.date, open, chosen));
                 let shows_time = setup.time || !has_other || open > 0.0;
                 let time = self.formats.time(time, self.extras.seconds);
-                let time = shows_time.then(|| kit.hub_time(time));
+                let time = shows_time.then(|| kit.hub_time(time, chosen));
                 row![]
                     .push(song)
                     .push(date)

@@ -615,7 +615,7 @@ impl Colors {
     }
 
     /// For words of warning. Amber is hard to read on a light surface, so it is darker there.
-    pub(crate) fn amber(self) -> Color {
+    pub fn amber(self) -> Color {
         if self.text.relative_luminance() > 0.5 {
             LOW
         } else {

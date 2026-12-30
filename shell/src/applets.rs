@@ -3,7 +3,7 @@
 use std::f32::consts::PI;
 
 use iced::{
-    Alignment, Border, Color, Element, Length, Theme, border, color,
+    Alignment, Border, Color, Element, Length, Theme, border,
     widget::{button, column, container, mouse_area, row, space, stack, text},
 };
 
@@ -62,22 +62,7 @@ pub enum Sign<'a> {
 }
 
 impl Colors {
-    /// The colours of the hub, which is black in every look. These are those of the dark one.
-    pub fn on_hub(self) -> Self {
-        let surface = color!(0x0c0c0e);
-        Self {
-            surface,
-            line: color!(0x29292b),
-            hover: color!(0x1f1f21),
-            tint: between(surface, self.accent, 0.19),
-            off: color!(0x2c2c31),
-            track: color!(0x3c3c42),
-            shadow: color!(0x000000, 0.42),
-            ..self
-        }
-    }
-
-    /// The same, for an island
+    /// The colours of an island
     pub fn paint(self, cover: f32, radius: f32) -> Paint {
         Paint {
             surface: self.surface,
@@ -170,7 +155,10 @@ impl Colors {
             );
             return container(stack![content, ring]).padding([0, 2]).into();
         }
-        let ring = crate::dotted::Dotted { color: self.dots };
+        let ring = crate::dotted::Dotted {
+            color: self.dots,
+            radius: f32::INFINITY,
+        };
         container(stack![content, ring]).padding([0, 2]).into()
     }
 
@@ -483,15 +471,16 @@ impl Colors {
         Self::leaving(content, width, shows)
     }
 
-    /// The date in the hub, or the name of what the pointer is on. `open` is how far the hub is open.
+    /// The date in the hub, or the name of what the pointer is on. `open` is how far the hub is open, and
+    /// `chosen` how far it shows the calendar.
     pub fn hub_date<'a, M: 'a>(
         self,
         date: String,
         name: Option<&'static str>,
-        (is_shown, open): (bool, f32),
+        (is_shown, open, chosen): (bool, f32, f32),
     ) -> Element<'a, M> {
         /// Room for every name, so that the time stays where it is
-        const NAMES: f32 = 62.0;
+        const NAMES: f32 = 60.0;
         const GAP: f32 = 9.0;
         let own = self.width(&date, WORDS) + 2.0;
         let closed = if is_shown { own + GAP } else { 0.0 };
@@ -499,7 +488,10 @@ impl Colors {
         let alpha = if is_shown { 1.0 } else { open };
         let words = match name {
             Some(name) => self.words(name, WORDS, self.accent),
-            None => self.words(date, WORDS, self.quiet.scale_alpha(alpha)),
+            None => {
+                let ink = between(self.quiet, self.accent, chosen);
+                self.words(date, WORDS, ink.scale_alpha(alpha))
+            }
         };
         container(words)
             .align_right(width)
@@ -508,11 +500,11 @@ impl Colors {
             .into()
     }
 
-    pub fn hub_time<'a, M: 'a>(self, time: String) -> Element<'a, M> {
+    pub fn hub_time<'a, M: 'a>(self, time: String, chosen: f32) -> Element<'a, M> {
         text(time)
             .size(BODY)
             .font(self.strong())
-            .color(self.text)
+            .color(between(self.text, self.accent, chosen))
             .wrapping(text::Wrapping::None)
             .into()
     }

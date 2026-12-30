@@ -1,6 +1,9 @@
 //! The system's own window for choosing a file.
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use futures::StreamExt as _;
 use zbus::{Connection, OwnedVariant, Proxy, Variant};
@@ -86,6 +89,20 @@ pub(crate) fn path_of(address: &str) -> Option<PathBuf> {
     Some(std::ffi::OsString::from_vec(path).into())
 }
 
+/// The address of a file, for lists of them
+pub(crate) fn address_of(path: &Path) -> String {
+    use std::{fmt::Write as _, os::unix::ffi::OsStrExt as _};
+    let mut address = "file://".to_owned();
+    for byte in path.as_os_str().as_bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-_.~".contains(byte) {
+            address.push(char::from(*byte));
+        } else {
+            let _ = write!(address, "%{byte:02X}");
+        }
+    }
+    address
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +111,7 @@ mod tests {
     fn reads_file_addresses() {
         let path = path_of("file:///home/jo/My%20VPN%C3%A9.conf").unwrap();
         assert_eq!(path, PathBuf::from("/home/jo/My VPNé.conf"));
+        assert_eq!(address_of(&path), "file:///home/jo/My%20VPN%C3%A9.conf");
         assert_eq!(path_of("https://example.com/a.conf"), None);
     }
 }
