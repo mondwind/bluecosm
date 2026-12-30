@@ -1,5 +1,5 @@
-//! The line for the password. Every letter fills a dot, so it shows how much was typed and nothing
-//! else.
+//! A line of dots that fill up: one for every letter of a password, or a bar for how much there is of
+//! something.
 
 use iced::{
     Color, Element, Length, Rectangle, Renderer, Size, Theme,

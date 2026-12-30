@@ -13,6 +13,7 @@ RUN install -d /out/usr/libexec/bluecosm && \
     mv /out/usr/bin/bluecosm-auto-login /out/usr/libexec/ && \
     install -m755 system/cosmic-panel.sh /out/usr/libexec/bluecosm/cosmic-panel && \
     install -m755 system/cosmic-greeter.sh /out/usr/libexec/bluecosm/lock-screen && \
+    install -m755 system/cosmic-notifications.sh /out/usr/libexec/bluecosm/notifications && \
     install -Dm644 -t /out/usr/lib/systemd/user system/*.service && \
     install -Dm644 system/settings.desktop \
         /out/usr/share/bluecosm/desktop/com.system76.CosmicSettings.desktop && \

@@ -302,6 +302,7 @@ impl Bar {
             place: Place::Middle,
             applet: Applet::Centre,
         };
+        self.pops.opened = None;
         self.unfold(window, opened);
         self.hub.tab = tab;
         self.hub.turn.jump(1.0);
