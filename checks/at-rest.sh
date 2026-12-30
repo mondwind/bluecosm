@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Measures what bluecosm-panel, bluecosm-dock, bluecosm-lock and bluecosm-saver do while nobody uses the computer: how often they wake
-# up, and how often they draw. Fails if that is more than PERFORMANCE.md allows.
+# up, how often they draw, and how much CPU time they spend. Fails if that is more than PERFORMANCE.md allows.
 #
 #   checks/at-rest.sh [folder with them]
 #
@@ -14,6 +14,9 @@ length=60
 # One new minute on the clock is in that time, which takes about 35, or 70 on a busy machine
 most_wakeups=120
 most_pictures=6
+# Guard against busy-spin loops that consume CPU without voluntary context switches
+most_cpu_ms=5000
+clk_tck=$(getconf CLK_TCK)
 
 if [[ -z "${INSIDE:-}" ]]; then
     INSIDE=1 exec dbus-run-session -- "$0" "${programs}"
@@ -47,7 +50,7 @@ fi
 names=(bluecosm-panel bluecosm-dock bluecosm-lock bluecosm-saver)
 # These show nothing until somebody needs them, or never
 hidden=(bluecosm-lock bluecosm-saver)
-declare -A ids wakeups pictures
+declare -A ids wakeups pictures cpu_before
 for name in "${names[@]}"; do
     WAYLAND_DISPLAY="${socket}" WAYLAND_DEBUG=client ICED_BACKEND=tiny-skia \
         "${programs}/${name}" >"${root}/${name}.log" 2>&1 &
@@ -55,10 +58,24 @@ for name in "${names[@]}"; do
 done
 
 wakeups() {
-    cat "/proc/${ids[$1]}"/task/*/status | awk '/^voluntary_ctxt_switches/ { all += $2 } END { print all }'
+    local pid=${ids[$1]} total=0 f v
+    for f in "/proc/${pid}"/task/*/status; do
+        [[ -r "${f}" ]] || continue
+        v=$(awk '/^voluntary_ctxt_switches:/ { print $2; exit }' "${f}" 2>/dev/null || true)
+        total=$((total + ${v:-0}))
+    done
+    echo "${total}"
+}
+cpu_ticks() {
+    awk '{ sub(/^.*\) /, ""); print $12 + $13 }' "/proc/${ids[$1]}/stat"
 }
 pictures() {
     grep -c -- '-> wl_surface[#@][0-9]*\.commit' "${root}/$1.log" || true
+}
+print_logs() {
+    local name=$1
+    grep -v '^\[' "${root}/${name}.log" || true
+    tail -n 40 "${root}/${name}.log" || true
 }
 
 sleep "${start}"
@@ -67,25 +84,35 @@ for name in "${names[@]}"; do
     [[ " ${hidden[*]} " != *" ${name} "* ]] || is_hidden=yes
     if ! kill -0 "${ids[${name}]}" 2>/dev/null ||
         [[ -z "${is_hidden}" && "$(pictures "${name}")" == 0 ]]; then
-        grep -v '^\[' "${root}/${name}.log" || true
+        print_logs "${name}"
         echo "${name} didn't show up"
         exit 1
     fi
     wakeups[${name}]=$(wakeups "${name}")
     pictures[${name}]=$(pictures "${name}")
+    cpu_before[${name}]=$(cpu_ticks "${name}")
 done
 sleep "${length}"
 failed=0
 for name in "${names[@]}"; do
+    if ! kill -0 "${ids[${name}]}" 2>/dev/null; then
+        echo "${name} crashed during the rest period."
+        echo "What it said, and the last it told the compositor:"
+        print_logs "${name}"
+        failed=1
+        continue
+    fi
     woke=$(($(wakeups "${name}") - wakeups[${name}]))
     drew=$(($(pictures "${name}") - pictures[${name}]))
-    echo "In ${length} seconds at rest, ${name} woke up ${woke} times (at most ${most_wakeups})" \
-        "and drew ${drew} pictures (at most ${most_pictures})."
-    if ((woke > most_wakeups || drew > most_pictures)); then
+    cpu_now=$(cpu_ticks "${name}")
+    cpu_ms=$(((cpu_now - cpu_before[${name}]) * 1000 / clk_tck))
+    echo "In ${length} seconds at rest, ${name} woke up ${woke} times (at most ${most_wakeups})," \
+        "drew ${drew} pictures (at most ${most_pictures})," \
+        "and used ${cpu_ms} ms CPU (at most ${most_cpu_ms})."
+    if ((woke > most_wakeups || drew > most_pictures || cpu_ms > most_cpu_ms)); then
         echo "Something in it doesn't rest. PERFORMANCE.md says what to do instead."
         echo "What it said, and the last it told the compositor:"
-        grep -v '^\[' "${root}/${name}.log" || true
-        tail -n 40 "${root}/${name}.log"
+        print_logs "${name}"
         failed=1
     fi
 done

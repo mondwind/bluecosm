@@ -12,13 +12,14 @@
 
 mod drawn;
 mod pam;
+mod pam_proto;
 mod scene;
 mod sitting;
 
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    sync::{Arc, mpsc},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -28,7 +29,6 @@ use bluecosm_core::desktop::panel::{Edge, Panel};
 use bluecosm_core::hardware::keyboard::Typing;
 use bluecosm_core::hardware::power::{self, Batteries};
 use bluecosm_core::hardware::system::{self, Details, System};
-use bluecosm_core::locale::calendars;
 use bluecosm_core::locale::clock;
 use bluecosm_core::locale::day::Day;
 use bluecosm_core::locale::quiet;
@@ -43,7 +43,7 @@ use bluecosm_ui::services::players::{self, Song};
 use bluecosm_ui::services::seat;
 use bluecosm_ui::themes;
 use bluecosm_ui::widgets::field::{Dots, Field, PLACES};
-use futures::{Stream, StreamExt, channel::mpsc as told};
+use futures::{Stream, StreamExt};
 use iced::{
     Alignment, Border, Color, ContentFit, Element, Length, Shadow, Size, Subscription, Task, Theme,
     Vector, border, keyboard as keys, padding,
@@ -82,8 +82,6 @@ const WRONG_TIME: Duration = Duration::from_millis(1800);
 /// After this many wrong ones in a row, nobody can type for a while
 const TRIES: u32 = 5;
 const PAUSE: u32 = 30;
-/// How often calendars on the web are asked
-const CALENDARS: Duration = Duration::from_mins(30);
 
 /// How tall the screen is in the design, and where things are on it
 const DESIGN: f32 = 810.0;
@@ -135,7 +133,7 @@ enum Look {
 /// The questions of PAM that are open now
 struct Talk {
     number: u32,
-    answers: mpsc::Sender<Secret>,
+    worker: pam::WorkerHandle,
     /// What it waits for now
     asks: Option<Prompt>,
     /// Whether anybody had to do anything
@@ -189,9 +187,6 @@ struct Program {
     batteries: Batteries,
     layouts: Vec<String>,
     layout: usize,
-    /// When something in the calendars starts
-    coming: Vec<jiff::civil::DateTime>,
-    asked_calendars: Option<Instant>,
 }
 
 #[to_exwlshell_message]
@@ -224,7 +219,6 @@ enum Message {
     System(Box<System>),
     Batteries(Batteries),
     Layout(usize),
-    Coming(Vec<jiff::civil::DateTime>),
     Sleep,
     Nothing,
 }
@@ -321,8 +315,6 @@ impl Program {
             batteries: Batteries::default(),
             layouts: Vec::new(),
             layout: 0,
-            coming: Vec::new(),
-            asked_calendars: None,
         };
         program.read();
         let languages = Task::perform(Languages::read(), |it| Message::Languages(Box::new(it)));
@@ -498,9 +490,6 @@ impl Program {
             Message::System(system) => self.system = *system,
             Message::Batteries(batteries) => self.batteries = batteries,
             Message::Layout(layout) => self.layout = layout,
-            Message::Coming(coming) => {
-                self.coming = coming;
-            }
             Message::Sleep => return Task::perform(sitting::sleep(), |()| Message::Nothing),
             _ => {}
         }
@@ -662,7 +651,6 @@ impl Program {
         Task::batch([
             self.start_talk(),
             self.let_go(),
-            self.ask_calendars(),
             Task::perform(read, Message::System),
             Task::perform(sitting::tell(true), |()| Message::Nothing),
         ])
@@ -766,21 +754,18 @@ impl Program {
         };
         self.talks += 1;
         let number = self.talks;
-        let (answers, get) = mpsc::channel();
+        let (worker, events) = pam::spawn(SERVICE, &user);
         self.talk = Some(Talk {
             number,
-            answers,
+            worker,
             asks: None,
             was_needed: false,
         });
-        let (send, heard) = told::unbounded();
-        std::thread::spawn(move || {
-            // If nobody listens any more, it doesn't matter
-            let says = |it| drop(send.unbounded_send(Message::Pam(number, it)));
-            let answer = pam::check(SERVICE, &user, says, &get);
-            drop(send.unbounded_send(Message::Decided(number, answer)));
+        let events = events.map(move |event| match event {
+            pam::Event::Says(says) => Message::Pam(number, says),
+            pam::Event::Decided(answer) => Message::Decided(number, answer),
         });
-        Task::stream(heard)
+        Task::stream(events)
     }
 
     fn end_talk(&mut self) {
@@ -1013,34 +998,6 @@ impl Program {
         Task::none()
     }
 
-    fn ask_calendars(&mut self) -> Task<Message> {
-        let was = self.asked_calendars;
-        if was.is_some_and(|at| self.now - at < CALENDARS) {
-            return Task::none();
-        }
-        self.asked_calendars = Some(self.now);
-        self.coming.clear();
-        Task::perform(calendars::ask_what_comes(), |found| {
-            Message::Coming(found.unwrap_or_else(|why| {
-                eprintln!("The calendars don't show: {why}");
-                Vec::new()
-            }))
-        })
-    }
-
-    /// What comes next today, as parts of the day, and the time of the first
-    fn next(&self) -> (Vec<f32>, Option<String>) {
-        let now = jiff::ZonedDateTime::now().datetime();
-        let later = self.coming.iter();
-        let later = later.filter(|start| **start > now && start.date() == now.date());
-        let starts: Vec<_> = later.copied().collect();
-        let first = starts.first().map(|start| self.formats.time(*start, false));
-        let part = |start: &jiff::civil::DateTime| {
-            (f32::from(start.hour()) * 60.0 + f32::from(start.minute())) / 1440.0
-        };
-        (starts.iter().map(part).collect(), first)
-    }
-
     // The picture
 
     fn view(&self, window: window::Id) -> Element<'_, Message> {
@@ -1135,14 +1092,13 @@ impl Program {
         }
     }
 
-    /// The day from midnight to midnight, up to now, with what is still to come
+    /// The day from midnight to midnight, up to now
     fn view_day(&self, shown: f32) -> Element<'static, Message> {
         let Some(day) = self.day else {
             return space().into();
         };
         let white = Color::WHITE.scale_alpha(shown);
         let now = day.now / 1440.0;
-        let (marks, next) = self.next();
         let line = Field {
             bar: Color::WHITE,
             empty: Color::from_rgba(1.0, 1.0, 1.0, 0.75),
@@ -1161,27 +1117,11 @@ impl Program {
                 border: border::rounded(8),
                 ..container::Style::from(white)
             });
-        let mut all = stack![container(line).padding(padding::top(3))];
-        let gold = Color::from_rgb8(0xff, 0xd5, 0x8a).scale_alpha(shown);
-        for mark in marks {
-            let mark_line = container(space())
-                .width(4)
-                .height(12)
-                .style(move |_: &Theme| container::Style {
-                    border: border::rounded(2),
-                    ..container::Style::from(gold)
-                });
-            all = all.push(pin(mark_line).x(mark * DAY_WIDTH - 2.0).y(2));
-        }
-        all = all.push(pin(knob).x(now * DAY_WIDTH - 8.0).y(0));
-        let next = next.map_or_else(String::new, |time| format!("Next at {time}"));
-        column![
-            all.width(DAY_WIDTH).height(16),
-            self.kit.words(next, 14.0, white)
-        ]
-        .spacing(12)
-        .align_x(Alignment::Center)
-        .into()
+        let all = stack![
+            container(line).padding(padding::top(3)),
+            pin(knob).x(now * DAY_WIDTH - 8.0).y(0),
+        ];
+        container(all.width(DAY_WIDTH).height(16)).into()
     }
 
     fn view_field(&self, shown: f32) -> Element<'_, Message> {
@@ -1411,8 +1351,7 @@ impl Talk {
     fn answer(&mut self, secret: Secret) {
         self.asks = None;
         self.was_needed = true;
-        // If it is gone, it says so itself
-        let _ = self.answers.send(secret);
+        self.worker.answer(secret);
     }
 }
 
@@ -1469,10 +1408,10 @@ mod tests {
     fn a_second_question_gets_its_own_answer() {
         let (_, receiver) = shell::channel();
         let (mut lock, _) = Program::new(receiver, None);
-        let (answers, get) = mpsc::channel();
+        let (worker, mut get) = pam::WorkerHandle::disconnected();
         lock.talk = Some(Talk {
             number: 1,
-            answers,
+            worker,
             asks: None,
             was_needed: false,
         });

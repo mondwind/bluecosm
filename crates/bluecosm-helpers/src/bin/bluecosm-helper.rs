@@ -66,16 +66,20 @@ const VIRTUAL_MACHINES_OFF: &[&str] = &[
     "virtlockd-admin.socket",
 ];
 
-fn command_for(action: HelperAction) -> (&'static str, &'static [&'static str]) {
+fn commands_for(action: HelperAction) -> &'static [(&'static str, &'static [&'static str])] {
     match action {
-        HelperAction::Status => (BOOTC, &["status", "--format=json", "--format-version=1"]),
-        HelperAction::Check => (BOOTC, &["upgrade", "--check"]),
-        HelperAction::Rollback => (BOOTC, &["rollback"]),
-        HelperAction::UpdatesOn => (SYSTEMCTL, &["enable", "--now", "uupd.timer"]),
-        HelperAction::UpdatesOff => (SYSTEMCTL, &["disable", "--now", "uupd.timer"]),
-        HelperAction::VirtualMachinesOn => (SYSTEMCTL, VIRTUAL_MACHINES_ON),
-        HelperAction::VirtualMachinesOff => (SYSTEMCTL, VIRTUAL_MACHINES_OFF),
-        HelperAction::BluetoothOn => (SYSTEMCTL, &["enable", "--now", "bluetooth.service"]),
+        HelperAction::Status => &[(BOOTC, &["status", "--format=json", "--format-version=1"])],
+        HelperAction::Check => &[(BOOTC, &["upgrade", "--check"])],
+        HelperAction::Rollback => &[(BOOTC, &["rollback"])],
+        HelperAction::RollbackAndPause => &[
+            (BOOTC, &["rollback"]),
+            (SYSTEMCTL, &["disable", "--now", "uupd.timer"]),
+        ],
+        HelperAction::UpdatesOn => &[(SYSTEMCTL, &["enable", "--now", "uupd.timer"])],
+        HelperAction::UpdatesOff => &[(SYSTEMCTL, &["disable", "--now", "uupd.timer"])],
+        HelperAction::VirtualMachinesOn => &[(SYSTEMCTL, VIRTUAL_MACHINES_ON)],
+        HelperAction::VirtualMachinesOff => &[(SYSTEMCTL, VIRTUAL_MACHINES_OFF)],
+        HelperAction::BluetoothOn => &[(SYSTEMCTL, &["enable", "--now", "bluetooth.service"])],
     }
 }
 
@@ -89,16 +93,33 @@ fn main() -> ExitCode {
         eprintln!("bluecosm-helper doesn't know the action {name:?}");
         return ExitCode::from(2);
     };
-    let (program, arguments) = command_for(action);
+    let commands = commands_for(action);
+    let Some((last, prior)) = commands.split_last() else {
+        return ExitCode::FAILURE;
+    };
+    for (program, arguments) in prior {
+        match Command::new(program).args(*arguments).status() {
+            Ok(status) if status.success() => {}
+            Ok(status) => {
+                eprintln!("{program}: exited with {status}");
+                return ExitCode::from(status.code().unwrap_or(1) as u8);
+            }
+            Err(error) => {
+                eprintln!("{program}: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let (program, arguments) = last;
     // Only returns when the program could not be started
-    let error = Command::new(program).args(arguments).exec();
+    let error = Command::new(program).args(*arguments).exec();
     eprintln!("{program}: {error}");
     ExitCode::FAILURE
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{HelperAction, VIRTUAL_MACHINES_OFF, VIRTUAL_MACHINES_ON, command_for};
+    use super::{HelperAction, VIRTUAL_MACHINES_OFF, VIRTUAL_MACHINES_ON, commands_for};
 
     #[test]
     fn refuses_anything_else() {
@@ -109,14 +130,18 @@ mod tests {
             );
         }
         assert!(HelperAction::from_arg("rollback").is_some());
+        assert!(HelperAction::from_arg("rollback-and-pause").is_some());
     }
 
     #[test]
     fn handles_every_action() {
         for action in HelperAction::ALL {
-            let (program, args) = command_for(action);
-            assert!(!program.is_empty());
-            assert!(!args.is_empty());
+            let commands = commands_for(action);
+            assert!(!commands.is_empty());
+            for (program, args) in commands {
+                assert!(!program.is_empty());
+                assert!(!args.is_empty());
+            }
         }
     }
 

@@ -49,7 +49,7 @@ pub fn with_user(file: &str, user: Option<&str>) -> Result<String, TomlError> {
         return Ok(format!("{kept}\n"));
     };
     let mut session = Table::new();
-    session["command"] = value("start-cosmic");
+    session["command"] = value("/usr/libexec/bluecosm/bluecosm-session");
     session["user"] = value(user);
     session["service"] = value("cosmic-greeter");
     Ok(format!("{kept}\n\n[{SECTION}]\n{session}"))
@@ -66,6 +66,7 @@ mod tests {
         assert_eq!(user_in(USUAL), None);
         let one = with_user(USUAL, Some("jo")).unwrap();
         assert!(one.starts_with(USUAL));
+        assert!(one.contains("/usr/libexec/bluecosm/bluecosm-session"));
         assert_eq!(user_in(&one).as_deref(), Some("jo"));
         let other = with_user(&one, Some("sam")).unwrap();
         assert_eq!(user_in(&other).as_deref(), Some("sam"));

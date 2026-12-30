@@ -6,8 +6,11 @@
 #![forbid(unsafe_code)]
 
 use std::{
-    env, fs,
+    env,
+    fs::{self, OpenOptions},
     io::{self, Write as _},
+    os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _},
+    path::Path,
     process::{Command, ExitCode},
 };
 
@@ -32,14 +35,30 @@ fn choose(user: Option<&str>) -> io::Result<()> {
         )));
     }
     let file = with_user(&fs::read_to_string(FILE)?, user).map_err(io::Error::other)?;
-    // Under another name until it is whole, since nobody could log in with half of it
-    let new = format!("{FILE}.new");
-    let mut whole = fs::File::create(&new)?;
-    whole.set_permissions(fs::metadata(FILE)?.permissions())?;
-    whole.write_all(file.as_bytes())?;
+    write_atomic(Path::new(FILE), &file)
+}
+
+/// Atomically writes `content` with mode `0644`, syncing both the file and its parent directory.
+fn write_atomic(path: &Path, content: &str) -> io::Result<()> {
+    let temp = path.with_extension("toml.new");
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o644)
+        .open(&temp)?;
+    file.set_permissions(fs::Permissions::from_mode(0o644))?;
+    file.write_all(content.as_bytes())?;
     // On the disk before it has its name, in case the power goes
-    whole.sync_all()?;
-    fs::rename(new, FILE)
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&temp, path)?;
+    if let Some(parent) = path.parent()
+        && let Ok(dir) = fs::File::open(parent)
+    {
+        dir.sync_all()?;
+    }
+    Ok(())
 }
 
 /// Whether there is such an account, and it isn't one of the system's own
@@ -51,4 +70,24 @@ fn is_person(user: &str) -> io::Result<bool> {
         .output()?;
     let id = String::from_utf8_lossy(&found.stdout).trim().parse();
     Ok(id.is_ok_and(|id: u32| id >= FIRST && id != NOBODY))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writes_atomically_with_0644_mode() {
+        let dir = std::env::temp_dir().join(format!("bluecosm-autologin-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cosmic-greeter.toml");
+        write_atomic(&path, "first").unwrap();
+        write_atomic(&path, "second").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "second");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

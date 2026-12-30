@@ -171,44 +171,93 @@ fn read(message: &Message) -> Option<Note> {
     Some(note(&message.body().deserialize().ok()?)).filter(|note| !note.is_brief)
 }
 
-/// What an app sent, without a number yet. It may take a moment, since it looks for the picture.
-pub(crate) fn note(sent: &Sent<'_>) -> Note {
+/// Owned representation extracted from a D-Bus `Notify` call without disk I/O.
+pub(crate) struct RawNote {
+    app: String,
+    icon: String,
+    title: String,
+    words: String,
+    actions: Vec<(String, String)>,
+    shows: i32,
+    desktop: Option<String>,
+    image_path: Option<String>,
+    drawn_pixels: Option<Picture>,
+    rank: Rank,
+    is_brief: bool,
+    stays: bool,
+}
+
+/// Extracts owned fields from `sent` without touching the filesystem.
+pub(crate) fn extract_raw(sent: &Sent<'_>) -> RawNote {
     let (app, _, icon, title, words, actions, hints, shows) = sent;
-    let (icon, title, words): (&str, &str, &str) = (icon, title, words);
     let is = |name| matches!(hints.get(name), Some(Variant::Bool(true)));
     let said = |name| match hints.get(name) {
         Some(Variant::Str(words)) if !words.is_empty() => Some(words.as_str()),
         _ => None,
     };
     let desktop = said("desktop-entry").map(|name| name.trim_end_matches(".desktop").to_owned());
-    let drawn = ["image-data", "image_data", "icon_data"];
-    let drawn = drawn.iter().find_map(|name| pixels(hints.get(name)?));
-    let picture = drawn
-        .or_else(|| named(said("image-path").or_else(|| said("image_path"))?))
-        .or_else(|| named(icon))
-        .or_else(|| apps::icon(std::slice::from_ref(desktop.as_ref()?)));
+    let image_path = said("image-path")
+        .or_else(|| said("image_path"))
+        .map(str::to_owned);
+    let drawn_pixels = ["image-data", "image_data", "icon_data"]
+        .iter()
+        .find_map(|name| pixels(hints.get(name)?));
     let (pairs, _) = actions.as_chunks();
     let actions = pairs
         .iter()
-        .map(|[id, name]| ((*id).to_owned(), plain(name)));
-    Note {
-        id: 0,
+        .map(|[id, name]| ((*id).to_owned(), (*name).to_owned()))
+        .collect();
+    RawNote {
         app: (*app).to_owned(),
+        icon: (*icon).to_owned(),
+        title: (*title).to_owned(),
+        words: (*words).to_owned(),
+        actions,
+        shows: *shows,
         desktop,
-        title: plain(title.lines().next().unwrap_or_default()),
-        words: plain(words),
-        picture,
-        time: SystemTime::now(),
-        actions: actions.collect(),
+        image_path,
+        drawn_pixels,
         rank: match hints.get("urgency") {
             Some(Variant::U8(0)) => Rank::Low,
             Some(Variant::U8(2)) => Rank::Urgent,
             _ => Rank::Normal,
         },
-        shows: *shows,
         is_brief: is("transient"),
         stays: is("resident"),
     }
+}
+
+/// Finishes building a [`Note`] (icon lookup + markup stripping). Safe to run inside `spawn_blocking`.
+pub(crate) fn finish_note(raw: RawNote) -> Note {
+    let picture = raw
+        .drawn_pixels
+        .or_else(|| raw.image_path.as_deref().and_then(named))
+        .or_else(|| named(&raw.icon))
+        .or_else(|| apps::icon(std::slice::from_ref(raw.desktop.as_ref()?)));
+    let actions = raw
+        .actions
+        .into_iter()
+        .map(|(id, name)| (id, plain(&name)))
+        .collect();
+    Note {
+        id: 0,
+        app: raw.app,
+        desktop: raw.desktop,
+        title: plain(raw.title.lines().next().unwrap_or_default()),
+        words: plain(&raw.words),
+        picture,
+        time: SystemTime::now(),
+        actions,
+        rank: raw.rank,
+        shows: raw.shows,
+        is_brief: raw.is_brief,
+        stays: raw.stays,
+    }
+}
+
+/// What an app sent, without a number yet. It may take a moment, since it looks for the picture.
+pub(crate) fn note(sent: &Sent<'_>) -> Note {
+    finish_note(extract_raw(sent))
 }
 
 /// An icon by its name, or by where its file is

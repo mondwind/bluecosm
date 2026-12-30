@@ -389,6 +389,8 @@ dependencies = [
  "jiff 1.1.1",
  "libc",
  "rustix 1.1.7",
+ "serde",
+ "serde_json",
  "tokio",
  "wayland-client",
  "wayland-protocols",

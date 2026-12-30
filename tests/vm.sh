@@ -38,5 +38,24 @@ check "network and DNS work" curl -fsSI --retry 3 --max-time 15 https://dl.flath
 check "nothing blocks bootc updates at shutdown" bash -c '! systemctl is-active boot.automount'
 check "sudo and su have their security labels" bash -c \
     '[[ $(matchpathcon -V /usr/bin/sudo /usr/bin/su | grep -c verified) == 2 ]] && matchpathcon /usr/bin/sudo | grep sudo_exec_t'
+zed_homebrew_cask() {
+    local user home
+    # Wait briefly if brew-setup.service is still unpacking on first boot
+    timeout 30 bash -c \
+        'while [[ "$(systemctl show -p ActiveState --value brew-setup.service)" == activating ]]; do sleep 1; done'
+    user=$(awk -F: '$3 >= 1000 && $3 != 65534 { print $1; exit }' /etc/passwd)
+    [[ -n "${user}" ]] || { echo "no regular user found"; return 1; }
+    home=$(getent passwd "${user}" | cut -d: -f6)
+    cleanup_zed() {
+        su - "${user}" -c '/home/linuxbrew/.linuxbrew/bin/brew uninstall --cask zed' >/dev/null 2>&1 || true
+    }
+    trap cleanup_zed RETURN
+    su - "${user}" -c '/home/linuxbrew/.linuxbrew/bin/brew install --cask zed'
+    find /home/linuxbrew/.linuxbrew/Caskroom/zed -mindepth 1 -maxdepth 1 -type d ! -name '.*' | grep -q .
+    /home/linuxbrew/.linuxbrew/bin/zed --version
+    test -s "${home}/.local/share/applications/dev.zed.Zed.desktop"
+}
+
 check "SELinux is enforcing" bash -c '[[ $(getenforce) == Enforcing ]]'
+check "Zed installs via Homebrew cask on Linux" zed_homebrew_cask
 exit "${failed}"

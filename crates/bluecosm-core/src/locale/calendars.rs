@@ -9,7 +9,7 @@ use std::{
     os::unix::fs::OpenOptionsExt as _,
     path::PathBuf,
     process::Stdio,
-    time::{Duration, SystemTime},
+    time::SystemTime,
 };
 
 use jiff::{
@@ -18,11 +18,7 @@ use jiff::{
     tz::TimeZone,
 };
 use serde::{Deserialize, Serialize};
-use tokio::{
-    io::{AsyncReadExt as _, AsyncWriteExt as _},
-    process::Command,
-    time::timeout,
-};
+use tokio::{io::AsyncWriteExt as _, process::Command};
 
 use crate::config;
 
@@ -185,64 +181,6 @@ pub async fn look(address: String) -> Result<(Option<String>, Vec<Happening>), S
         Ok((book.name.clone(), book.between(from, to)))
     });
     look.await.map_err(|why| why.to_string())?
-}
-
-/// How `bluecosm-saver` is asked for what comes next
-pub const COMING: &str = "--coming";
-/// How far ahead that is, in days, and how much of it
-const SOON: i32 = 14;
-const FEW: usize = 200;
-/// How long the calendars may take in all
-const WAIT: Duration = Duration::from_secs(40);
-
-/// When something in the calendars starts, in the next days
-pub async fn what_comes() -> Vec<DateTime> {
-    let looks = read().into_iter().map(|calendar| look(calendar.address));
-    let found = futures::future::join_all(looks).await;
-    let all = found.into_iter().filter_map(|found| match found {
-        Ok((_, happenings)) => Some(happenings),
-        Err(why) => {
-            // Not which one, since its address is as good as a password
-            eprintln!("A calendar can't be read: {why}");
-            None
-        }
-    });
-    let now = ZonedDateTime::now().datetime();
-    let end = now.checked_add(SOON.days()).unwrap_or(now);
-    let coming = all.flatten().filter(|it| !it.is_all_day);
-    let mut starts: Vec<_> = coming.map(|it| it.start).collect();
-    starts.retain(|start| (now..end).contains(start));
-    starts.sort_unstable();
-    starts.truncate(FEW);
-    starts
-}
-
-/// The same, from another program. The lock screen has the password in its memory, so it never touches
-/// what comes from the web. It only gets times.
-pub async fn ask_what_comes() -> io::Result<Vec<DateTime>> {
-    if read().is_empty() {
-        return Ok(Vec::new());
-    }
-    /// More than all of the times take, in bytes
-    const MOST: u64 = 16 * 1024;
-    // It is where this program is, also while someone tries them
-    let program = std::env::current_exe()?.with_file_name("bluecosm-saver");
-    let mut asked = Command::new(program)
-        .arg(COMING)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()?;
-    let mut words = String::new();
-    if let Some(output) = asked.stdout.take() {
-        timeout(WAIT, output.take(MOST).read_to_string(&mut words)).await??;
-    }
-    Ok(starts_in(&words))
-}
-
-fn starts_in(words: &str) -> Vec<DateTime> {
-    let starts = words.lines().filter_map(|line| line.parse().ok());
-    starts.take(FEW).collect()
 }
 
 /// What to call a calendar that has no name for itself
@@ -920,14 +858,6 @@ mod tests {
     use jiff::civil::date;
 
     use super::*;
-
-    #[test]
-    fn only_times_come_from_another_program() {
-        let start = date(2026, 12, 30).at(9, 30, 0, 0);
-        let words = format!("{start}\nBEGIN:VCALENDAR\n\n{start}\n");
-        assert_eq!(starts_in(&words), [start, start]);
-        assert_eq!(starts_in(&words.repeat(500)).len(), FEW);
-    }
 
     fn book(events: &str) -> Book {
         let words =

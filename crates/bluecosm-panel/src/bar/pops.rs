@@ -142,6 +142,7 @@ pub struct Pops {
 #[derive(Debug, Clone)]
 pub enum Message {
     Serves(Service),
+    Lost,
     Level(Level),
     /// Does what a pop-up offers
     Take,
@@ -354,6 +355,7 @@ impl Bar {
         let now = self.now;
         match message {
             Message::Serves(service) => self.pops.service = Some(service),
+            Message::Lost => self.pops.service = None,
             Message::Level(level) => self.look_at_level(level),
             Message::Take => {
                 if self.pops.has_offer() {

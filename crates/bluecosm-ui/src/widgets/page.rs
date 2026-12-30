@@ -1114,7 +1114,7 @@ impl Colors {
 
     pub fn pill<'a, M: Clone + 'a>(
         self,
-        words: &'a str,
+        words: impl text::IntoFragment<'a>,
         look: Pill,
         message: Option<M>,
     ) -> Element<'a, M> {
@@ -1184,7 +1184,7 @@ impl Colors {
     }
 
     /// Something that went wrong, in what is open under a row
-    pub fn complaint<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
+    pub fn complaint<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
         text(words)
             .size(MEDIUM)
             .font(self.font)

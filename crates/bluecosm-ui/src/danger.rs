@@ -59,10 +59,11 @@ impl Colors {
     /// Its words, with a symbol if red isn't enough
     pub(crate) fn danger_words<'a, M: 'a>(
         self,
-        words: &'a str,
+        words: impl iced::widget::text::IntoFragment<'a>,
         size: f32,
         ink: Color,
     ) -> Element<'a, M> {
+        let words = words.into_fragment();
         let icon = if words == "Disconnect" {
             Icon::Unplugged
         } else {

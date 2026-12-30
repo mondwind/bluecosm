@@ -14,6 +14,7 @@ use std::{
 mod bars;
 
 use futures::StreamExt as _;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     config::{self, Setting},
@@ -76,25 +77,96 @@ pub async fn keep() {
     }
 }
 
-/// Takes the look away from GNOME's apps, as if Bluecosm had never been there. Whether it was on stays
-/// known, for when Bluecosm's desktop comes back.
-pub fn take_away() -> io::Result<()> {
-    for folder in ["gtk-4.0", "gtk-3.0"] {
-        give_back(&config::user_folder().join(folder))?;
+/// Values last written by Bluecosm so `take_away()` only reverts what Bluecosm changed.
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Applied {
+    button_layout: Option<String>,
+    color_scheme: Option<String>,
+    stopped_cosmic_css: bool,
+}
+
+fn state_file() -> PathBuf {
+    config::state_folder().join("bluecosm/gnome-state.ron")
+}
+
+fn read_applied(path: &Path) -> Applied {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| ron::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_applied(path: &Path, applied: &Applied) -> io::Result<()> {
+    let text = ron::ser::to_string_pretty(applied, ron::ser::PrettyConfig::default())
+        .map_err(io::Error::other)?;
+    config::write_whole(path.to_path_buf(), &text)
+}
+
+fn run_step<E: std::fmt::Display>(errors: &mut Vec<String>, result: Result<(), E>) {
+    if let Err(why) = result {
+        errors.push(why.to_string());
     }
-    undress_terminal(&terminal())?;
-    let started = started();
-    if started.exists() {
-        fs::remove_file(started)?;
+}
+
+fn should_reset_color_scheme(current: Option<&str>, applied: &Applied) -> bool {
+    let Some(current) = current else {
+        return false;
+    };
+    match applied.color_scheme.as_deref() {
+        Some(expected) => current == expected,
+        None => matches!(current, "prefer-dark" | "prefer-light"),
+    }
+}
+
+fn should_reset_button_layout(current: Option<&str>, applied: &Applied, fallback: &str) -> bool {
+    let expected = applied.button_layout.as_deref().unwrap_or(fallback);
+    current == Some(expected)
+}
+
+/// Takes the look away from GNOME's apps, as if Bluecosm had never been there. Whether it was on stays
+/// known, for when Bluecosm's desktop comes back. Collects every error instead of stopping at the first.
+pub fn take_away() -> io::Result<()> {
+    let mut errors = Vec::new();
+    for folder in ["gtk-4.0", "gtk-3.0"] {
+        run_step(&mut errors, give_back(&config::user_folder().join(folder)));
+    }
+    run_step(&mut errors, undress_terminal(&terminal()));
+    let state_path = state_file();
+    let applied = read_applied(&state_path);
+    for path in [started(), state_path] {
+        if path.exists() {
+            run_step(&mut errors, fs::remove_file(path));
+        }
     }
     if setting(INTERFACE, "gtk-theme").is_some_and(|name| name.starts_with("adw-gtk3")) {
-        gsettings(&["reset", INTERFACE, "gtk-theme"])?;
+        run_step(&mut errors, gsettings(&["reset", INTERFACE, "gtk-theme"]));
     }
-    if setting(WINDOWS, BUTTONS).is_some_and(|now| now == bars::layout(TitleBar::read())) {
-        gsettings(&["reset", WINDOWS, BUTTONS])?;
+    if should_reset_color_scheme(setting(INTERFACE, "color-scheme").as_deref(), &applied) {
+        run_step(
+            &mut errors,
+            gsettings(&["reset", INTERFACE, "color-scheme"]),
+        );
     }
-    crate::theme::palette::swap_stock([ICONS[1], ICONS[0]], [FONTS[1], FONTS[0]])
-        .map_err(io::Error::other)
+    let fallback_layout = bars::layout(TitleBar::read());
+    if should_reset_button_layout(
+        setting(WINDOWS, BUTTONS).as_deref(),
+        &applied,
+        &fallback_layout,
+    ) {
+        run_step(&mut errors, gsettings(&["reset", WINDOWS, BUTTONS]));
+    }
+    if applied.stopped_cosmic_css {
+        run_step(&mut errors, crate::theme::palette::restore_cosmic_css());
+    }
+    run_step(
+        &mut errors,
+        crate::theme::palette::swap_stock([ICONS[1], ICONS[0]], [FONTS[1], FONTS[0]]),
+    );
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(io::Error::other(errors.join("; ")))
+    }
 }
 
 /// Gives COSMIC's themes the icons and the font of Bluecosm, unless someone has chosen others.
@@ -117,7 +189,16 @@ fn started() -> PathBuf {
 
 /// Writes the stylesheets for the themes in use, if they differ from the files.
 fn update() -> io::Result<()> {
-    crate::theme::palette::stop_cosmic_css()?;
+    let state_path = state_file();
+    let before = read_applied(&state_path);
+    let mut applied = Applied {
+        button_layout: before.button_layout.clone(),
+        color_scheme: before.color_scheme.clone(),
+        stopped_cosmic_css: before.stopped_cosmic_css,
+    };
+    if crate::theme::palette::stop_cosmic_css()? {
+        applied.stopped_cosmic_css = true;
+    }
     let dark = config::DARK_MODE.read();
     let looks = [false, true].map(crate::theme::palette::palette);
     let bar = TitleBar::read();
@@ -131,10 +212,16 @@ fn update() -> io::Result<()> {
 
     let mode = if dark { "prefer-dark" } else { "prefer-light" };
     set(INTERFACE, "color-scheme", mode)?;
-    set(WINDOWS, BUTTONS, &bars::layout(bar))?;
+    applied.color_scheme = Some(mode.to_owned());
+    let layout = bars::layout(bar);
+    set(WINDOWS, BUTTONS, &layout)?;
+    applied.button_layout = Some(layout);
     let theme = if dark { "adw-gtk3-dark" } else { "adw-gtk3" };
     if Path::new("/usr/share/themes").join(theme).is_dir() {
         set(INTERFACE, "gtk-theme", theme)?;
+    }
+    if applied != before {
+        write_applied(&state_path, &applied)?;
     }
     open_to_flatpaks()
 }
@@ -476,5 +563,42 @@ mod tests {
         give_back(&folder).unwrap();
         assert!(link.symlink_metadata().is_err());
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn remembers_applied_gnome_state_and_collects_errors() {
+        let dir = folder("state");
+        let path = dir.join("gnome-state.ron");
+        let applied = Applied {
+            button_layout: Some("close:".to_owned()),
+            color_scheme: Some("prefer-dark".to_owned()),
+            stopped_cosmic_css: true,
+        };
+        write_applied(&path, &applied).unwrap();
+        let read = read_applied(&path);
+        assert_eq!(read, applied);
+        assert!(should_reset_button_layout(
+            Some("close:"),
+            &read,
+            ":minimize,maximize,close"
+        ));
+        assert!(!should_reset_button_layout(
+            Some(":minimize,maximize,close"),
+            &read,
+            ":minimize,maximize,close"
+        ));
+        assert!(should_reset_color_scheme(Some("prefer-dark"), &read));
+        assert!(!should_reset_color_scheme(Some("default"), &read));
+        assert!(should_reset_color_scheme(
+            Some("prefer-light"),
+            &Applied::default()
+        ));
+
+        let mut errors = Vec::new();
+        run_step(&mut errors, Err::<(), _>("first"));
+        run_step(&mut errors, Ok::<(), &str>(()));
+        run_step(&mut errors, Err::<(), _>("second"));
+        assert_eq!(errors, vec!["first", "second"]);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

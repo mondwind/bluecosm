@@ -28,6 +28,7 @@ RUN install -d /out/usr/bin /out/usr/libexec/bluecosm /out/usr/libexec/bluecosm/
         install -m755 "target/release/${bin}" "/out/usr/bin/${bin}"; \
     done && \
     install -m755 target/release/bluecosm-helper /out/usr/libexec/bluecosm/bluecosm-helper && \
+    install -m755 target/release/bluecosm-pam-worker /out/usr/libexec/bluecosm/bluecosm-pam-worker && \
     install -m755 target/release/bluecosm-auto-login /out/usr/libexec/bluecosm-auto-login && \
     install -m755 shell/system/bluecosm-session.sh /out/usr/libexec/bluecosm/bluecosm-session && \
     install -m755 shell/system/session-panel.sh /out/usr/libexec/bluecosm/session-bin/cosmic-panel && \
