@@ -30,6 +30,13 @@ if [[ -x /usr/libexec/bluecosm/lock-screen ]]; then
     ln -s ../libexec/bluecosm/lock-screen /usr/bin/cosmic-greeter
 fi
 
+### Notifications
+# In the same way, COSMIC's own step back while Bluecosm's panel receives them
+if [[ -x /usr/libexec/bluecosm/notifications ]]; then
+    mv /usr/bin/cosmic-notifications /usr/libexec/bluecosm/cosmic-notifications
+    ln -s ../libexec/bluecosm/notifications /usr/bin/cosmic-notifications
+fi
+
 ### Window manager
 # Bluecosm's draws the title bars. It goes beside COSMIC's own, and a script starts one of them. It has to
 # be made from the version that COSMIC has here, or the two may not understand each other.

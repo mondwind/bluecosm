@@ -167,8 +167,14 @@ impl Bar {
         wait: u32,
     ) -> Task<super::Message> {
         match applet {
+            // What it offers could not be clicked if the hub opened
+            Applet::Centre if self.pops.has_offer() => Task::none(),
             Applet::Centre => {
-                self.open_hub(window, None);
+                if self.pops.has_note() {
+                    self.open_note(window);
+                } else {
+                    self.open_hub(window, None);
+                }
                 self.pointing.is_fresh = true;
                 Task::none()
             }
@@ -193,6 +199,18 @@ impl Bar {
         applet: Applet,
     ) -> Task<super::Message> {
         let opened = Opened { place, applet };
+        if applet == Applet::Centre && self.pops.has_note() {
+            // The first click opens it if pointing doesn't
+            if self.panel.opens_on_hover || self.pops.opened.is_some() {
+                if self.pops.opened.is_none() {
+                    self.open_note(window);
+                }
+                return self.update_pops(super::pops::Message::Show);
+            }
+            self.open_note(window);
+            self.pointing.hold();
+            return Task::none();
+        }
         if self.pointing.open == Some((window, opened)) {
             // The clock is also the tab of the calendar
             let turns = applet == Applet::Centre && self.hub.tab != Tab::Calendar;

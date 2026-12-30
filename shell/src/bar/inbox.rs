@@ -3,11 +3,12 @@
 use std::{collections::HashMap, time::Instant};
 
 use bluecosm_shell::{
-    apps, banners,
+    apps,
     desk::Wish,
     inbox::{self, Inbox, Note},
     kit::Icon,
     motion::{Slide, Spring},
+    notify::Why,
     panel::Applet,
 };
 use iced::{
@@ -49,14 +50,22 @@ impl Bar {
     pub fn update_inbox(&mut self, message: Message) -> Task<super::Message> {
         let inbox = &mut self.notes.inbox;
         match message {
-            Message::Update(update) => inbox.update(update),
+            Message::Update(update) => {
+                match &update {
+                    inbox::Update::Arrived(note) => self.note_arrived(note.as_ref().clone()),
+                    inbox::Update::Gone(id) => self.note_gone(*id),
+                }
+                // What is only for a moment isn't kept
+                if !matches!(&update, inbox::Update::Arrived(note) if note.is_brief) {
+                    self.notes.inbox.update(update);
+                }
+            }
             Message::Show(id) => {
                 let Some(note) = inbox.take(id) else {
                     return Task::none();
                 };
                 self.close();
-                let gone = Task::perform(banners::close(vec![id]), |()| super::Message::Nothing);
-                return Task::batch([gone, self.show_app(note)]);
+                return self.answer(note);
             }
             Message::Clear(id) => inbox.clear(|note| note.id == id),
             Message::ClearApp(app) => inbox.clear(|note| note.app == app),
@@ -79,14 +88,11 @@ impl Bar {
         }
         self.notes.more.clear();
         let gone = self.notes.inbox.forget();
-        if gone.is_empty() {
-            return Task::none();
-        }
-        Task::perform(banners::close(gone), |()| super::Message::Nothing)
+        self.end_notes(gone, Why::Dismissed)
     }
 
     /// Brings the window of an app to the front, or starts it if it has none.
-    fn show_app(&self, note: Note) -> Task<super::Message> {
+    pub fn show_app(&self, note: Note) -> Task<super::Message> {
         let names: Vec<String> = note.desktop.into_iter().chain([note.app]).collect();
         let is_its = |app: &str| names.iter().any(|name| name.eq_ignore_ascii_case(app));
         let window = self.desk.windows.iter().find(|window| is_its(&window.app));

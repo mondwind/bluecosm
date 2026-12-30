@@ -31,6 +31,9 @@ dock, the lock screen and `bluecosm-saver`. They follow the example of [Isle](ht
   about through the panel's own connection to the compositor, which says nothing while nobody drags anything.
 - The dock takes pictures of an app's windows when the pointer rests on it, once each time. The launcher looks
   for apps and files when it opens, not before.
+- What takes the place of the clock moves only when it comes and goes. While it rests there, nothing draws, and
+  one timer waits for its end. Changes that come one after another, such as a key held down, take the place of
+  each other.
 - The lock screen reads the wallpaper again each time it locks, and keeps nothing of it in memory while the
   screen is open. The wallpaper in the display's size is a file in the cache.
 - The unlock animation moves pictures that are finished: the wallpaper, and the clock in a few sizes. The

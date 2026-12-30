@@ -38,17 +38,36 @@ pub struct Note {
     pub words: String,
     pub picture: Option<Picture>,
     pub time: SystemTime,
+    /// What its app can do about it: what to say to the app, and what to call that
+    pub actions: Vec<(String, String)>,
+    pub rank: Rank,
+    /// How long its app wants it to show, in milliseconds. 0 is until somebody has seen it, and less is
+    /// no wish.
+    pub shows: i32,
+    /// It isn't meant to be kept once it has shown
+    pub is_brief: bool,
+    /// It stays when one of its actions is chosen
+    pub stays: bool,
+}
+
+/// How much it matters
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Rank {
+    Low,
+    #[default]
+    Normal,
+    Urgent,
 }
 
 #[derive(Debug, Clone)]
 pub enum Update {
-    Arrived(Note),
+    Arrived(Box<Note>),
     /// It was dismissed, or its app took it back. One whose banner only ran out stays.
     Gone(u32),
 }
 
 /// What an app says to send a notification. The number is of the one it takes the place of.
-type Sent<'a> = (
+pub(crate) type Sent<'a> = (
     &'a str,
     u32,
     &'a str,
@@ -109,7 +128,9 @@ async fn listen(sender: mpsc::UnboundedSender<Update>) -> zbus::Result<()> {
                 }
                 None
             }
-            Type::MethodReturn => numbered(&message, &mut waiting).map(Update::Arrived),
+            Type::MethodReturn => numbered(&message, &mut waiting)
+                .map(Box::new)
+                .map(Update::Arrived),
             Type::Signal => {
                 let closed = message.body().deserialize::<(u32, u32)>();
                 closed.ok().map(|(id, _)| Update::Gone(id))
@@ -149,11 +170,14 @@ fn read(message: &Message) -> Option<Note> {
     if message.header().member()?.as_str() != "Notify" {
         return None;
     }
-    let body = message.body();
-    let (app, _, icon, title, words, _, hints, _): Sent<'_> = body.deserialize().ok()?;
-    if matches!(hints.get("transient"), Some(Variant::Bool(true))) {
-        return None;
-    }
+    Some(note(&message.body().deserialize().ok()?)).filter(|note| !note.is_brief)
+}
+
+/// What an app sent, without a number yet. It may take a moment, since it looks for the picture.
+pub(crate) fn note(sent: &Sent<'_>) -> Note {
+    let (app, _, icon, title, words, actions, hints, shows) = sent;
+    let (icon, title, words): (&str, &str, &str) = (icon, title, words);
+    let is = |name| matches!(hints.get(name), Some(Variant::Bool(true)));
     let said = |name| match hints.get(name) {
         Some(Variant::Str(words)) if !words.is_empty() => Some(words.as_str()),
         _ => None,
@@ -165,15 +189,28 @@ fn read(message: &Message) -> Option<Note> {
         .or_else(|| named(said("image-path").or_else(|| said("image_path"))?))
         .or_else(|| named(icon))
         .or_else(|| apps::icon(std::slice::from_ref(desktop.as_ref()?)));
-    Some(Note {
+    let (pairs, _) = actions.as_chunks();
+    let actions = pairs
+        .iter()
+        .map(|[id, name]| ((*id).to_owned(), plain(name)));
+    Note {
         id: 0,
-        app: app.to_owned(),
+        app: (*app).to_owned(),
         desktop,
         title: plain(title.lines().next().unwrap_or_default()),
         words: plain(words),
         picture,
         time: SystemTime::now(),
-    })
+        actions: actions.collect(),
+        rank: match hints.get("urgency") {
+            Some(Variant::U8(0)) => Rank::Low,
+            Some(Variant::U8(2)) => Rank::Urgent,
+            _ => Rank::Normal,
+        },
+        shows: *shows,
+        is_brief: is("transient"),
+        stays: is("resident"),
+    }
 }
 
 /// An icon by its name, or by where its file is
@@ -295,7 +332,7 @@ impl Inbox {
         self.notes.retain(|note| note.id != gone);
         self.cleared.retain(|note| note.id != gone);
         if let Update::Arrived(note) = update {
-            self.notes.insert(0, note);
+            self.notes.insert(0, *note);
             self.notes.truncate(MOST);
         }
     }
@@ -367,13 +404,18 @@ mod tests {
             words: String::new(),
             picture: None,
             time: SystemTime::UNIX_EPOCH + Duration::from_secs(id.into()),
+            actions: Vec::new(),
+            rank: Rank::Normal,
+            shows: -1,
+            is_brief: false,
+            stays: false,
         }
     }
 
     fn inbox() -> Inbox {
         let mut inbox = Inbox::default();
         for (id, app) in [(1, "Mail"), (2, "Files"), (3, "Mail")] {
-            inbox.update(Update::Arrived(note(id, app)));
+            inbox.update(Update::Arrived(Box::new(note(id, app))));
         }
         inbox
     }
@@ -407,7 +449,7 @@ mod tests {
     #[test]
     fn a_new_one_takes_the_place_of_the_old() {
         let mut inbox = inbox();
-        inbox.update(Update::Arrived(note(1, "Mail")));
+        inbox.update(Update::Arrived(Box::new(note(1, "Mail"))));
         assert_eq!(ids(&inbox), [1, 3, 2]);
         inbox.update(Update::Gone(3));
         assert_eq!(ids(&inbox), [1, 2]);

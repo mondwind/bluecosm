@@ -13,9 +13,9 @@ use crate::config::{self, COMPOSITOR, Setting};
 const MOUSE: &str = "input_default";
 const TOUCHPAD: &str = "input_touchpad";
 const DEVICES: &str = "input_devices";
+const TOUCHPAD_FILE: &str = "input_touchpad_override";
 /// A key on many laptops turns the touchpad off with this, whatever else is set.
-const TOUCHPAD_KEY: Setting<Override> =
-    Setting::new(COMPOSITOR, "input_touchpad_override", Override::None);
+const TOUCHPAD_KEY: Setting<Override> = Setting::new(COMPOSITOR, TOUCHPAD_FILE, Override::None);
 const WORKSPACES: &str = "workspaces";
 /// What libwacom knows about tablets, which libinput goes by
 const TABLETS: &str = "/usr/share/libwacom";
@@ -28,6 +28,16 @@ pub const SCROLL_SPEED: u32 = 50;
 enum Override {
     None,
     ForceDisable,
+}
+
+/// The folder and the file that say so
+pub(crate) fn key_place() -> (PathBuf, Option<&'static str>) {
+    (TOUCHPAD_KEY.folder(), Some(TOUCHPAD_FILE))
+}
+
+/// Whether the key for that turned the touchpad off
+pub fn touchpad_is_off() -> bool {
+    TOUCHPAD_KEY.read() == Override::ForceDisable
 }
 
 /// How a device is set up. The names are those in COSMIC's files, and None is for what the system

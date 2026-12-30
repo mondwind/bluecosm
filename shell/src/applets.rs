@@ -416,19 +416,7 @@ impl Colors {
             .into()
     }
 
-    /// A volume that shows for a moment, next to its symbol
-    pub fn amount_in_hub<'a, M: 'a>(self, icon: Icon, percent: u32) -> Element<'a, M> {
-        let line = self.under_amount(percent.min(100) as f32 / 100.0);
-        row![
-            self.sized(icon, self.text, SYMBOL),
-            container(line).width(112),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center)
-        .into()
-    }
-
-    /// The button of the hub, which has no background of its own
+    /// The button of the hub, which has no background of its own, nor room at its ends
     pub fn hub_clock<'a, M: Clone + 'a>(
         self,
         content: impl Into<Element<'a, M>>,
@@ -436,7 +424,7 @@ impl Colors {
     ) -> Element<'a, M> {
         button(container(content).center_y(Length::Fill))
             .on_press(message)
-            .padding([0, 12])
+            .padding(0)
             .height(HEIGHT)
             .style(|_: &Theme, _| button::Style::default())
             .into()
@@ -635,6 +623,22 @@ pub(crate) fn shown<'a, M: 'a>(picture: &Picture, size: f32, ink: Option<Color>)
         Picture::Image(handle) => iced::widget::image(handle.clone())
             .width(size)
             .height(size)
+            .into(),
+    }
+}
+
+/// The same, but only this much of it shows
+pub(crate) fn shown_part<'a, M: 'a>(picture: &Picture, size: f32, shows: f32) -> Element<'a, M> {
+    match picture {
+        Picture::Svg(handle) => iced::widget::svg(handle.clone())
+            .width(size)
+            .height(size)
+            .opacity(shows)
+            .into(),
+        Picture::Image(handle) => iced::widget::image(handle.clone())
+            .width(size)
+            .height(size)
+            .opacity(shows)
             .into(),
     }
 }

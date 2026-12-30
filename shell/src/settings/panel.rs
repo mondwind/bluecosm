@@ -31,7 +31,7 @@ const APPEARANCE: &str = "Appearance";
 const SIZE: &str = "Size";
 const OPACITY: &str = "Background opacity";
 const GAP: &str = "Gap to the screen edge";
-const VOLUME: &str = "Show volume in the panel";
+const VOLUME: &str = "Show volume and other news in the clock";
 const KEYS: &str = "Show keys while Super is held";
 const ALL: &str = "All displays";
 /// How long the pill at the bottom stays
@@ -394,7 +394,7 @@ impl State {
         let work = vec![
             kit.toggle(
                 VOLUME,
-                Some("Off shows it in the middle of the screen"),
+                Some("Also brightness, the battery and what else changes, for a moment"),
                 panel.shows_volume,
                 set(Change::Volume),
             ),

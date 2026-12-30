@@ -376,7 +376,7 @@ async fn join_or_leave(bus: &Connection, network: &Network) -> zbus::Result<()> 
     Ok(())
 }
 
-async fn keyboard_light(bus: &Connection) -> zbus::Result<Proxy<'static>> {
+pub(crate) async fn keyboard_light(bus: &Connection) -> zbus::Result<Proxy<'static>> {
     let interface = "org.freedesktop.UPower.KbdBacklight";
     Proxy::new(bus, UPOWER, KEYBOARD_PATH, interface).await
 }
@@ -391,14 +391,19 @@ async fn read_keyboard(bus: &Connection) -> zbus::Result<Option<KeyboardLight>> 
     }))
 }
 
+/// COSMIC's settings daemon, which changes the brightness of the screen
+pub(crate) async fn daemon(bus: &Connection) -> zbus::Result<Proxy<'static>> {
+    Proxy::new(bus, DAEMON, DAEMON_PATH, DAEMON).await
+}
+
 async fn read_brightness(bus: &Connection) -> zbus::Result<Option<u32>> {
-    let daemon = Proxy::new(bus, DAEMON, DAEMON_PATH, DAEMON).await?;
+    let daemon = daemon(bus).await?;
     let max: i32 = daemon.get_property("MaxDisplayBrightness").await?;
     let now: i32 = daemon.get_property("DisplayBrightness").await?;
     Ok(to_percent(now, max))
 }
 
-fn to_percent(now: i32, max: i32) -> Option<u32> {
+pub(crate) fn to_percent(now: i32, max: i32) -> Option<u32> {
     (max > 0 && now >= 0).then(|| (f64::from(now) * 100.0 / f64::from(max)).round() as u32)
 }
 
