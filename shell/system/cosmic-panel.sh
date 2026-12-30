@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Hides COSMIC's own panel while Bluecosm's is in use, or shows it again: `cosmic-panel hide`.
-# COSMIC's dock stays. Its notifications come and go with the panel. It goes to /usr/libexec/bluecosm/cosmic-panel.
+# COSMIC's dock stays. Its notifications come and go with the panel. `leave` is for the end of the session:
+# the panel is there the next time, and nothing starts now. It goes to /usr/libexec/bluecosm/cosmic-panel.
 set -euo pipefail
 
 file="cosmic/com.system76.CosmicPanel/v1/entries"
@@ -51,8 +52,8 @@ case "${1:-}" in
         touch "${hidden}"
         { grep -vx '"Panel"' <<< "${now}" || true; } | write
         ;;
-    show)
-        show_notifications
+    show | leave)
+        [[ "$1" == leave ]] || show_notifications
         [[ -e "${hidden}" ]] || exit 0
         now=$(names)
         if ! grep -qx '"Panel"' <<< "${now}"; then
@@ -62,7 +63,7 @@ case "${1:-}" in
         rm "${hidden}"
         ;;
     *)
-        echo "Say hide or show" >&2
+        echo "Say hide, show or leave" >&2
         exit 2
         ;;
 esac
