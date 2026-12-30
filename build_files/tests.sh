@@ -148,7 +148,7 @@ test -s /usr/share/wayland-sessions/cosmic-original.desktop
 grep -h '^Name=' /usr/share/wayland-sessions/*.desktop | sort | head -n1 | grep -x 'Name=COSMIC'
 
 ### Updates
-[[ "$(readlink /usr/lib/systemd/system/boot.automount)" == /dev/null ]]
+[[ "$(readlink /etc/systemd/system/boot.automount)" == /dev/null ]]
 
 ### Homebrew
 # Unpack it with the same commands as brew-setup.service

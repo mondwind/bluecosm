@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The parts of the image that are built on their own: the app, the desktop and the window manager. Each one is
-# published under the hash of its folder, so the image always gets those of its own commit, and only a folder that
+# published under the hash of what it is made from, so the image always gets those of its own commit, and only one that
 # changed is built again.
 #
 #   parts.sh tag <part> <version of COSMIC>    the tag that this commit's part has
@@ -20,9 +20,18 @@ folder() {
     esac
 }
 
+# Everything that a part is made from. What several parts share goes here too, such as a workspace's Cargo.lock.
+inputs() {
+    folder "$1"
+}
+
 tag() {
-    local hash
-    hash=$(git rev-parse "HEAD:$(folder "$1")")
+    local hash path paths
+    mapfile -t paths < <(inputs "$1")
+    [[ ${#paths[@]} -gt 0 ]] || return 2
+    # A path that isn't there would leave the hash as it is, so it stops
+    for path in "${paths[@]}"; do git rev-parse --verify --quiet "HEAD:${path}" > /dev/null || return; done
+    hash=$(git ls-tree HEAD -- "${paths[@]}" | git hash-object --stdin)
     # The window manager is a different one for each version of COSMIC
     if [[ "$1" == comp ]]; then
         [[ "$2" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "COSMIC has no version like $2" >&2; return 2; }
@@ -33,10 +42,12 @@ tag() {
 
 digest() {
     # Bash doesn't stop at errors in here when it is part of a condition, so each one does it by hand
-    local image signed exact
+    local image this exact
     image="${registry,,}/bluecosm-$1"
-    signed=$(cosign verify --new-bundle-format=false --key cosign.pub "${image}:$(tag "$1" "$2")" 2> /dev/null) || return
-    exact=$(jq -er '.[0].critical.image["docker-manifest-digest"]' <<< "${signed}") || return
+    this=$(tag "$1" "$2") || return
+    exact=$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://${image}:${this}" 2> /dev/null) || return
+    # The exact image and not the tag, which could move in between
+    cosign verify --new-bundle-format=false --key cosign.pub "${image}@${exact}" > /dev/null 2>&1 || return
     echo "${image}@${exact}"
 }
 

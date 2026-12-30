@@ -99,7 +99,8 @@ systemctl enable bluecosm-store.timer
 ### Updates need /boot at shutdown
 # On some disk layouts, systemd puts an automount over /boot. It takes /boot away at shutdown before
 # bootc has written its update, so updates never apply. This doesn't touch a /boot from /etc/fstab.
-ln -s /dev/null /usr/lib/systemd/system/boot.automount
+# In /etc, because that comes before whatever systemd generates.
+ln -s /dev/null /etc/systemd/system/boot.automount
 
 ### Automatic updates: uupd replaces the timers of rpm-ostree and bootc
 if [[ -f /usr/lib/systemd/system/rpm-ostreed-automatic.timer ]]; then
