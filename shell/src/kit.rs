@@ -5,7 +5,7 @@
 
 use std::{
     collections::BTreeSet,
-    sync::Mutex,
+    sync::{Mutex, Once},
     time::{Duration, Instant},
 };
 
@@ -24,10 +24,12 @@ use crate::{
     motion::{Back, Slide},
     switch::between,
     symbol::{self, Symbol},
+    weights,
 };
 
 /// Fedora's interface font, a version of Inter
-pub const FONT: Font = Font::with_name("Adwaita Sans");
+const FONT_NAME: &str = "Adwaita Sans";
+pub const FONT: Font = Font::with_name(FONT_NAME);
 
 const BODY: f32 = 13.0;
 const SMALL: f32 = 12.0;
@@ -129,6 +131,7 @@ pub(crate) fn font(name: &str) -> Font {
     let mut names = NAMES.lock().expect("nothing fails while it holds this");
     let name = names.get(name).copied().unwrap_or_else(|| {
         let name: &'static str = name.to_owned().leak();
+        weights::fill(name);
         names.insert(name);
         name
     });
@@ -145,6 +148,8 @@ fn see_through(color: Color, surface: Color, cover: f32) -> Color {
 
 /// Bluecosm's own look
 pub fn colors(dark: bool) -> Colors {
+    static WEIGHTS: Once = Once::new();
+    WEIGHTS.call_once(|| weights::fill(FONT_NAME));
     if dark { DARK } else { LIGHT }
 }
 
@@ -155,6 +160,11 @@ macro_rules! icons {
         pub enum Icon { $($name),* }
 
         impl Icon {
+            /// For what draws pictures itself
+            pub fn picture(self) -> svg::Handle {
+                svg::Handle::from_memory(self.bytes())
+            }
+
             pub(crate) fn bytes(self) -> &'static [u8] {
                 match self {
                     $(Self::$name => include_bytes!(concat!("../icons/", $file, ".svg"))),*
@@ -207,6 +217,7 @@ icons! {
     DoNotDisturb = "bell-off",
     Document = "file-text",
     Elsewhere = "external-link",
+    Enter = "corner-down-left",
     Ethernet = "ethernet-port",
     Eye = "eye",
     EyeOff = "eye-off",
@@ -243,6 +254,8 @@ icons! {
     Pencil = "pencil",
     Phone = "smartphone",
     Picture = "image",
+    Pin = "pin",
+    PinOff = "pin-off",
     Play = "play",
     Plug = "plug",
     Plus = "plus",

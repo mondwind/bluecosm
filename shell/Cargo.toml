@@ -30,6 +30,10 @@ path = "src/saver/main.rs"
 name = "bluecosm-auto-login"
 path = "src/auto_login/main.rs"
 
+[[bin]]
+name = "bluecosm-dock"
+path = "src/dock_bar/main.rs"
+
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 futures = "0.3"
@@ -42,7 +46,7 @@ qrcode = { version = "0.14", default-features = false }
 raw-window-handle = "0.6"
 resvg = "0.45"
 ron = "0.12"
-rustix = { version = "1", features = ["time"] }
+rustix = { version = "1", features = ["event", "fs", "time"] }
 notify = { version = "8", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

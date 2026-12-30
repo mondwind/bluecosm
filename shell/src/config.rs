@@ -211,6 +211,16 @@ pub(crate) fn read<T: DeserializeOwned>(program: &str, name: &str) -> Option<T> 
     read_first(folders.map(|folder| folder.join("cosmic").join(program).join("v1").join(name)))
 }
 
+/// What the user has changed. None if that is nothing, an error if it can't be read.
+pub(crate) fn read_own<T: DeserializeOwned>(program: &str, name: &str) -> io::Result<Option<T>> {
+    let folder = user_folder().join("cosmic").join(program).join("v1");
+    match fs::read_to_string(folder.join(name)) {
+        Ok(words) => ron::from_str(&words).map(Some).map_err(io::Error::other),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
 /// What the system sets up, whatever the user has changed
 pub(crate) fn read_system<T: DeserializeOwned>(program: &str, name: &str) -> Option<T> {
     read_first([PathBuf::from("/usr/share/cosmic")

@@ -1,11 +1,13 @@
-//! COSMIC's dock, which its panel program shows. It follows these files right away.
+//! How the dock is set up. COSMIC's panel program shows one, and Bluecosm's own takes its place. Both
+//! follow the same files right away.
 
 use std::{io, path::PathBuf};
 
+use cosmic_settings_config::shortcuts::{SystemActions, action::System as Does};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
-    config,
+    config::{self, user_folder},
     panel::{Appearance, Panel, Shape},
 };
 
@@ -324,10 +326,28 @@ fn panels() -> Vec<String> {
 }
 
 pub fn is_on() -> bool {
+    let own = own();
+    own.replaces && !own.is_off || !own.replaces && cosmic_is_on()
+}
+
+/// Whether Bluecosm's dock is there in place of COSMIC's
+pub fn is_own() -> bool {
+    own().replaces
+}
+
+fn cosmic_is_on() -> bool {
     panels().iter().any(|name| name == NAME)
 }
 
 pub fn turn(on: bool) -> io::Result<()> {
+    let own = own();
+    if own.replaces {
+        return Own { is_off: !on, ..own }.write();
+    }
+    turn_cosmic(on)
+}
+
+fn turn_cosmic(on: bool) -> io::Result<()> {
     let mut panels = panels();
     panels.retain(|name| name != NAME);
     if on {
@@ -347,25 +367,105 @@ pub fn restore() -> io::Result<()> {
 #[serde(default)]
 struct Own {
     looks_like_panel: bool,
+    /// Whether Bluecosm's dock took the place of COSMIC's, and is turned off itself
+    replaces: bool,
+    is_off: bool,
+}
+
+impl Own {
+    fn write(&self) -> io::Result<()> {
+        let words = ron::to_string(self).map_err(io::Error::other)?;
+        config::write_whole(own_file(), &words)
+    }
+}
+
+fn own() -> Own {
+    let words = std::fs::read_to_string(own_file()).ok();
+    words
+        .and_then(|words| ron::from_str(&words).ok())
+        .unwrap_or_default()
+}
+
+/// Where everything is that a dock follows
+pub(crate) fn folders() -> Vec<PathBuf> {
+    let cosmic = user_folder().join("cosmic");
+    let names = [DOCK, APP_TRAY];
+    let folders = names.map(|name| cosmic.join(name).join("v1"));
+    folders
+        .into_iter()
+        .chain([user_folder().join("bluecosm")])
+        .collect()
+}
+
+/// What COSMIC runs for the key that opens the launcher
+const SHORTCUTS: &str = "com.system76.CosmicSettings.Shortcuts";
+const ACTIONS: &str = "system_actions";
+const LAUNCHER: &str = "bluecosm-dock launcher";
+
+/// Puts Bluecosm's dock and launcher in the place of COSMIC's. A dock that was off stays off.
+pub fn take_over() -> io::Result<()> {
+    let own = own();
+    let was_on = cosmic_is_on();
+    if was_on {
+        turn_cosmic(false)?;
+    }
+    if was_on || !own.replaces {
+        let own = Own {
+            replaces: true,
+            is_off: !was_on,
+            ..own
+        };
+        own.write()?;
+    }
+    // The rest stays what the system says
+    let mut actions: SystemActions = config::read_own(SHORTCUTS, ACTIONS)?.unwrap_or_default();
+    // Someone who chose another launcher keeps it
+    let is_usual = |launcher: &String| launcher == "cosmic-launcher";
+    if actions.get(&Does::Launcher).is_none_or(is_usual) {
+        actions.insert(Does::Launcher, LAUNCHER.to_owned());
+        config::write(SHORTCUTS, ACTIONS, &actions)?;
+    }
+    Ok(())
+}
+
+/// Brings COSMIC's own back.
+pub fn give_back() -> io::Result<()> {
+    let own = own();
+    if own.replaces {
+        turn_cosmic(!own.is_off)?;
+        let own = Own {
+            replaces: false,
+            is_off: false,
+            ..own
+        };
+        own.write()?;
+    }
+    let mut actions: SystemActions = config::read_own(SHORTCUTS, ACTIONS)?.unwrap_or_default();
+    if actions
+        .get(&Does::Launcher)
+        .is_some_and(|it| it == LAUNCHER)
+    {
+        actions.remove(&Does::Launcher);
+        config::write(SHORTCUTS, ACTIONS, &actions)?;
+    }
+    Ok(())
 }
 
 fn own_file() -> PathBuf {
-    config::user_folder().join("bluecosm/dock.ron")
+    user_folder().join("bluecosm/dock.ron")
 }
 
 /// Whether the dock looks as the panel does, also when that changes
 pub fn follows_panel() -> bool {
-    let words = std::fs::read_to_string(own_file());
-    let own: Option<Own> = words.ok().and_then(|words| ron::from_str(&words).ok());
-    own.unwrap_or_default().looks_like_panel
+    own().looks_like_panel
 }
 
 pub fn follow_panel(on: bool) -> io::Result<()> {
     let own = Own {
         looks_like_panel: on,
+        ..own()
     };
-    let words = ron::to_string(&own).map_err(io::Error::other)?;
-    config::write_whole(own_file(), &words)?;
+    own.write()?;
     follow(&Panel::read())
 }
 

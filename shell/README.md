@@ -6,15 +6,15 @@ see of COSMIC, and keeps COSMIC's window manager and background services underne
 It is a prototype. The system image includes it, switched off:
 
 - `ujust install-bluecosm-desktop` turns all of it on for your account: the panel with its quick menu,
-  `bluecosm-saver` in the background, and the settings, which "Settings" in the app library and the
-  dock then opens. COSMIC's own panel goes, and its dock stays.
-- `ujust uninstall-bluecosm-desktop` turns all of it off again and brings COSMIC's panel and settings back.
+  the dock and the launcher, `bluecosm-saver` in the background, and the settings, which "Settings" in the
+  app library and the dock then opens. COSMIC's own panel, dock and launcher go.
+- `ujust uninstall-bluecosm-desktop` turns all of it off again and brings COSMIC's own back.
 
 [PERFORMANCE.md](PERFORMANCE.md) has the rules that keep the shell light, and how they are checked.
 
-If the panel keeps crashing, COSMIC's own comes back by itself until you log in again.
+If the panel or the dock keeps crashing, COSMIC's own comes back by itself until you log in again.
 
-Going back to a system version without these programs doesn't bring COSMIC's panel back, so turn the
+Going back to a system version without these programs doesn't bring COSMIC's panel and dock back, so turn the
 desktop off first.
 
 ## Quick settings
@@ -102,6 +102,22 @@ The on-screen keyboard is COSMIC's own. Its applet shows and hides it.
 
 COSMIC's own panel should not run at the same edge. "Show keys while Super is held" has no effect yet.
 
+## Dock and launcher
+
+`bluecosm-dock` is both, and runs for as long as the session. Bluecosm's panel starts it.
+
+- The dock has your pinned apps, and those that run. The lines under an app are its windows, and the one in
+  use is blue. The line also fills up while an app starts, or while it copies or downloads something, if it
+  tells. New notifications show as a number.
+- Click an app to start it or go to its window, and again to put the window away. With more windows, each click
+  goes to the next. A middle click opens a new window, and a right click shows what else there is.
+- Rest the pointer on an app to see its windows, and go along the dock to see those of the others.
+- Hold files over the dock, and the apps that can't open them turn pale. Drop them on one that can.
+- The Super key opens the launcher, or `bluecosm-dock launcher` does. It finds apps, open windows, files in your
+  home folder, settings and switches such as Wi-Fi and dark mode, and works out sums. What you open often
+  comes first. The last line searches the web with DuckDuckGo. Nothing goes out before you choose it.
+- `bluecosm-dock give-back` brings COSMIC's dock and launcher back.
+
 ## Settings
 
 One window with every page in a quiet sidebar. So far it has these pages:
@@ -142,8 +158,9 @@ One window with every page in a quiet sidebar. So far it has these pages:
   which language comes second, so this page writes the order to `~/.i18n`, which Fedora reads at login.
 - Panel & dock: the shape of `bluecosm-panel`, its applets and where they are, and how it looks. Drag an applet to
   another place, or move it with the arrow keys. A click shows what else it can do. The Dock
-  tab does the same for COSMIC's dock, and shows it on all displays as it will look. Its app tray's pinned
-  apps are there too. The dock can take over how the panel looks, which `~/.config/bluecosm/dock.ron` keeps.
+  tab sets up where the dock is, how it looks and which apps are pinned, and shows it on all displays as it
+  will look. The dock can take over how the panel looks, which `~/.config/bluecosm/dock.ron` keeps. With
+  COSMIC's own dock, its applets are there too.
 - Windows & workspaces: how workspaces lie next to each other on one or more displays, what Super does by itself,
   the headers and buttons of windows, and how windows get the focus. The pictures above can be tried.
 - Displays: where the displays are next to each other, and the resolution, refresh rate, scale and orientation

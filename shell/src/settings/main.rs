@@ -558,6 +558,7 @@ impl Window {
             Some("sound") => Page::Sound,
             Some("power") => Page::Power,
             Some("keyboard") => Page::Keyboard,
+            Some("shortcuts") => Page::Shortcuts,
             Some("mouse") => Page::Mouse(Tab::Mouse),
             Some("touchpad") => Page::Mouse(Tab::Touchpad),
             Some("tablet") => Page::Mouse(Tab::Tablet),
