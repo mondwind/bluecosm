@@ -193,6 +193,7 @@ fn main() -> Result<(), iced_exwlshell::Error> {
         Some(LAUNCHER) => {
             if !single::ask(NAME, LAUNCHER) {
                 eprintln!("The dock doesn't run, so there is no launcher to open.");
+                std::process::exit(1);
             }
             return Ok(());
         }

@@ -20,6 +20,10 @@ fi
 export PATH="/usr/libexec/bluecosm/session-bin:${orig_path}"
 export XDG_DATA_DIRS="/usr/share/bluecosm/session:${orig_xdg_data_dirs:-/usr/local/share:/usr/share}"
 export BLUECOSM_SESSION=1
+# Ensure start-cosmic execs cosmic-session directly instead of wrapping in dbus-run-session.
+if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" && -S "/run/user/${UID}/bus" ]]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${UID}/bus"
+fi
 
 if command -v systemctl > /dev/null; then
     while IFS= read -r unit; do
@@ -49,10 +53,22 @@ cleanup() {
     fi
 }
 
+# shellcheck disable=SC2329 # invoked by on_signal trap handler
+signal_tree() {
+    local pid=$1 sig=$2 child_pid children_file
+    for children_file in "/proc/${pid}/task/"*/children; do
+        [[ -r "${children_file}" ]] || continue
+        for child_pid in $(<"${children_file}"); do
+            signal_tree "${child_pid}" "${sig}"
+        done
+    done
+    kill "-${sig}" "${pid}" 2> /dev/null || true
+}
+
 # shellcheck disable=SC2329 # invoked via trap
 on_signal() {
     if [[ -n "${child}" ]]; then
-        kill -TERM "${child}" 2> /dev/null || true
+        signal_tree "${child}" TERM
         wait "${child}" 2> /dev/null || true
     fi
     cleanup

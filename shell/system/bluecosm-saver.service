@@ -2,6 +2,7 @@
 Description=Bluecosm's power saving, quiet hours, time zone and look of GNOME's apps
 PartOf=bluecosm-session.target
 After=cosmic-session.target
+ConditionEnvironment=BLUECOSM_SESSION=1
 
 [Service]
 ExecStart=/usr/bin/bluecosm-saver

@@ -26,6 +26,21 @@ reviews:
     - "!cosign.pub"
 
   path_instructions:
+    - path: "**/*"
+      instructions: |
+        Locked product and architecture decisions for Bluecosm:
+        - Pre-release with zero external users: do not ask for upgrade
+          migration bridges, legacy user-config or systemd enablement
+          importers, stale `last_session` shims, logout-restore band-aids, or
+          recovery docs for older pre-release images. Clean breaking changes
+          are intentional to build the long-term architecture directly.
+        - Moving on from stock COSMIC: Bluecosm is the default Wayland session
+          (`Name=Bluecosm`) and moves away from stock COSMIC wherever possible.
+          Stock `COSMIC` stays in the greeter as an untouched fallback session;
+          do not ask to restore binary shadowing, `~/.config/cosmic/`
+          mutations, or fragile mid-session stock-COSMIC wrappers (such as
+          `cosmic-notifications` fd-hoarding, `pkill`, or `SIGUSR1` loops).
+
     - path: "crates/bluecosm-helpers/**"
       instructions: |
         Privileged helper binaries (`bluecosm-helper`, `bluecosm-auto-login`)
@@ -46,10 +61,11 @@ reviews:
           inside `view()`, ensure closed menus do not poll or subscribe, use
           `window::frames` / `motion::Spring` for animations that stop at rest,
           and back off on repeated failures.
-        - In `bluecosm-lock`, keep PAM password buffers zeroized (`zeroize`),
-          never open network connections or calendars directly (delegate to
-          `bluecosm-saver --coming`), and never expose notification body text
-          on the lock screen.
+        - In `bluecosm-lock`, keep PAM execution isolated in
+          `bluecosm-pam-worker` (never link `libpam` into `bluecosm-lock`),
+          keep password buffers zeroized (`zeroize`), never download online
+          calendars or open network connections from `bluecosm-lock`, and never
+          expose notification body text on the lock screen.
         - Format dates, times, weekdays, months, and numbers with
           `bluecosm_core::locale::region::Formats` (ICU4X), not Fluent
           catalogs. Keep `stderr` logs in English.
@@ -90,6 +106,9 @@ reviews:
         - Ensure ShellCheck compliance, `set -euo pipefail`, safe quoting,
           safe temp-file cleanup, and idempotent behavior in bootc/ostree
           builds.
+        - Crash-fallback session wrappers (`shell/system/session-*.sh`)
+          intentionally use `set -uo pipefail` (omitting `-e`) so they can
+          inspect child exit codes in restart loops.
 
     - path: "{Containerfile,**/Containerfile}"
       instructions: |

@@ -19,6 +19,9 @@ while true; do
     crashes+=("${now}")
     if ((${#crashes[@]} >= 4 && now - crashes[-4] < 60)); then
         echo "Bluecosm's panel keeps crashing, so COSMIC's takes over." >&2
+        if command -v systemctl > /dev/null; then
+            systemctl --user stop --no-block bluecosm-dock.service 2> /dev/null || true
+        fi
         exec /usr/bin/cosmic-panel "$@"
     fi
     sleep 1
