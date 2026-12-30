@@ -108,7 +108,7 @@ impl Bar {
         }
         if cleared > 0 {
             let end = Some(kit.menu_end(format!("{cleared} cleared")));
-            rows.push(kit.menu_row(Icon::Restart, "Undo", end, send(Message::Undo)));
+            rows.push(kit.menu_row(Icon::Undo, "Undo", end, send(Message::Undo)));
         }
         if !clips.is_empty() {
             let clear = send(Message::Clear(None));

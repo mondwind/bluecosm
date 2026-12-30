@@ -62,7 +62,7 @@ const SHAPES: [(Shape, &str); 3] = [
     (Shape::OneLine, "One line"),
 ];
 const EDGES: [(Edge, &str); 2] = [(Edge::Top, "Top"), (Edge::Bottom, "Bottom")];
-const JOINTS: [(Menus, &str); 2] = [(Menus::Tab, "Tab"), (Menus::Pieces, "Two pieces")];
+const JOINTS: [(Menus, &str); 2] = [(Menus::Whole, "One box"), (Menus::Pieces, "Two pieces")];
 const OPENINGS: [(bool, &str); 2] = [(true, "On hover"), (false, "On click")];
 /// Between two choices for the delay, in milliseconds
 const DELAY_STEP: u32 = 50;

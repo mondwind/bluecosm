@@ -10,7 +10,7 @@ use bluecosm_shell::{
     calendars::{self, Calendar},
     clock,
     gallery::Offer,
-    hub::{Bell, First, Keep, Setup, Side, Tab},
+    hub::{Bell, First, HubSize, Keep, Setup, Side, Tab},
     kit::Colors,
     lanes::{Act, Chip, Lane, Sign},
     motion::{Motion, Shown},
@@ -24,6 +24,7 @@ use iced::{Element, Task, widget::column};
 
 use crate::{Found, Page, panel, time::DAYS};
 
+const SIZE: &str = "Size";
 const POINTING: &str = "Change tabs by pointing at them";
 const OPENS: &str = "Open the hub with";
 const PLACE: &str = "Place";
@@ -37,11 +38,13 @@ const PILL: Duration = Duration::from_secs(6);
 
 const HERE: Page = Page::Panel(panel::Tab::Hub);
 pub const SETTINGS: &[Found] = &[
+    Found(HERE, "Size of the hub"),
     Found(HERE, "Tabs of the hub"),
     Found(HERE, "Place for the weather"),
     Found(HERE, "Celsius or Fahrenheit"),
     Found(HERE, "Sound of the timer"),
     Found(HERE, "Keep things on the shelf"),
+    Found(HERE, WEEK),
     Found(HERE, CALENDARS),
     Found(HERE, "Date, time, song and timer in the panel"),
     Found(HERE, POINTING),
@@ -89,6 +92,7 @@ pub enum Message {
 /// A setting that has a new value
 #[derive(Debug, Clone)]
 pub enum Change {
+    Size(HubSize),
     Date,
     Time,
     Song,
@@ -438,7 +442,14 @@ impl State {
         // A tab that was taken out can't open
         let (used, value) = used.copied().unwrap_or(firsts[0]);
         let open = self.open.at(&Fold::First, now);
+        let size = HubSize::ALL.iter().position(|size| *size == hub.size);
+        let places = [size.unwrap_or_default(), HubSize::ALL.len() - 1].map(|at| at as u32);
+        let size = kit.amount(SIZE, hub.size.name().to_owned(), places, None, |at| {
+            let size = HubSize::ALL.get(at as usize).copied();
+            Message::Set(Change::Size(size.unwrap_or_default())).into()
+        });
         let mut opening = vec![
+            size,
             kit.toggle(POINTING, None, hub.turns_by_pointing, set(Change::Pointing)),
             kit.unfold(OPENS, value, open, Message::Toggle(Fold::First).into()),
         ];
@@ -465,7 +476,8 @@ impl State {
         kit.groups([
             group(Some("Tabs"), tabs),
             group(Some("In the panel, while the hub is closed"), shows),
-            group(Some("Opening"), opening),
+            group(Some("The open hub"), opening),
+            group(Some("Calendar"), self.view_calendars(kit)),
             group(None, end),
         ])
     }
@@ -548,15 +560,8 @@ impl State {
                     KEEPS.map(|(keep, name)| (name, keep == hub.keep, set(Change::Keep(keep))));
                 rows.push(kit.steps(KEEP, "", keeps));
             }
-            Tab::Calendar => {
-                let days = [4, 5, 6, 0].map(|day| {
-                    let choose = Message::FirstDay(day).into();
-                    (&DAYS[day][..3], self.first_day == day, choose)
-                });
-                rows.push(kit.steps(WEEK, "", days));
-                rows.extend(self.view_calendars(kit));
-            }
-            Tab::Music | Tab::Todo => {}
+            // The calendar isn't among them
+            Tab::Music | Tab::Todo | Tab::Bluetooth | Tab::Calendar => {}
         }
         if hub.has(tab) {
             let remove = ("Remove tab", Message::Act(tab, Act::Remove).into());
@@ -599,14 +604,21 @@ impl State {
         rows
     }
 
-    /// The calendars that the hub shows, and a field to add one
+    /// The day that weeks start on, the calendars that the hub shows, and a field to add one
     fn view_calendars(&self, kit: Colors) -> Vec<Element<'_, crate::Message>> {
+        let days = [4, 5, 6, 0].map(|day| {
+            let choose = Message::FirstDay(day).into();
+            (&DAYS[day][..3], self.first_day == day, choose)
+        });
         let calendars = self.calendars.iter().enumerate();
         let rows = calendars.map(|(index, calendar)| {
             let remove = Message::RemoveCalendar(index).into();
             kit.named_end(&calendar.name, ("Remove", remove))
         });
-        let mut rows: Vec<_> = rows.collect();
+        let mut rows: Vec<_> = [kit.steps(WEEK, "", days)]
+            .into_iter()
+            .chain(rows)
+            .collect();
         let field = kit
             .field("https://… or ~/file.ics", &self.new.address)
             .on_change(|words| Message::TypeAddress(words).into())
@@ -643,6 +655,7 @@ impl State {
 impl Change {
     fn apply(self, hub: &mut Setup) {
         match self {
+            Self::Size(size) => hub.size = size,
             Self::Date => hub.date = !hub.date,
             Self::Time => hub.time = !hub.time,
             Self::Song => hub.song = !hub.song,

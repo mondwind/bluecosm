@@ -17,7 +17,8 @@ use iced::{
 
 use crate::{
     kit::Colors,
-    motion::Motion,
+    motion::{Motion, mix},
+    switch::between,
     weather::{Moment, is_rain},
 };
 
@@ -185,7 +186,9 @@ impl<M> Widget<M, Theme, Renderer> for HourLine<'_, M> {
                 let height = (hour.rain * MILLIMETRE).clamp(STROKE, TALLEST);
                 let y = bounds.y + HEIGHT - FLOOR - height;
                 let size = Size::new(STROKE, height);
-                let color = kit.accent_color().scale_alpha(0.5);
+                // The one that the mark is above stands out
+                let near = 1.0 - (state.x.at(state.now) - index as f32).abs().min(1.0);
+                let color = kit.accent_color().scale_alpha(mix(0.5, 1.0, near));
                 round(x(index as f32) - STROKE / 2.0, y, size, color);
             }
         }
@@ -205,11 +208,8 @@ impl<M> Widget<M, Theme, Renderer> for HourLine<'_, M> {
                 shaping: text::Shaping::Basic,
                 wrapping: text::Wrapping::None,
             };
-            let color = if index == self.chosen {
-                kit.text()
-            } else {
-                kit.quiet_color()
-            };
+            let near = 1.0 - (state.x.at(state.now) - index as f32).abs().min(1.0);
+            let color = between(kit.quiet_color(), kit.text(), near);
             let at = Point::new(x(index as f32), bounds.y + HEIGHT);
             renderer.fill_text(words, at, color, visible);
         }

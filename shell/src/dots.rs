@@ -669,6 +669,100 @@ impl<M> Widget<M, Theme, Renderer> for Progress {
     }
 }
 
+/// How full something is that can only be read: a line for what is there, and dashes for the rest. It fills
+/// up when it is new.
+pub struct Level {
+    pub filled: f32,
+    pub full: Color,
+    pub empty: Color,
+}
+
+struct LevelState {
+    filled: Motion,
+    now: Instant,
+}
+
+impl Level {
+    /// How long it takes to another level, in milliseconds
+    const FILL: u64 = 700;
+}
+
+impl<M> Widget<M, Theme, Renderer> for Level {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<LevelState>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(LevelState {
+            filled: Motion::new(0.0, Self::FILL),
+            now: Instant::now(),
+        })
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        _: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Renderer,
+        _: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        _: &Rectangle,
+    ) {
+        if let Event::Window(window::Event::RedrawRequested(now)) = event {
+            let state = tree.state.downcast_mut::<LevelState>();
+            state.now = *now;
+            state.filled.go(self.filled, *now);
+            if state.filled.is_moving(*now) {
+                shell.request_redraw();
+            }
+        }
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fixed(Progress::HEIGHT))
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::atomic(limits, Length::Fill, Progress::HEIGHT)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        _: &Theme,
+        _: &Style,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        let state = tree.state.downcast_ref::<LevelState>();
+        let filled = state.filled.at(state.now);
+        // Something that is almost empty is still there
+        let full = (filled * bounds.width).clamp(Progress::HEIGHT, bounds.width);
+        let size = Size::new(full, Progress::HEIGHT);
+        pill(renderer, bounds, 0.0, size, self.full);
+        let (count, dash) = Progress::dashes(bounds.width);
+        for index in 0..count {
+            let x = index as f32 * (dash + Progress::GAP);
+            let start = x.max(full + Progress::GAP);
+            let size = Size::new(x + dash - start, Progress::HEIGHT);
+            if size.width >= Progress::HEIGHT {
+                pill(renderer, bounds, start, size, self.empty);
+            }
+        }
+    }
+}
+
+impl<'a, M: 'a> From<Level> for Element<'a, M> {
+    fn from(level: Level) -> Self {
+        Element::new(level)
+    }
+}
+
 impl<'a, M: 'a> From<Progress> for Element<'a, M> {
     fn from(progress: Progress) -> Self {
         Element::new(progress)

@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use bluecosm_shell::{
+    hub::Tab,
     islands::Pointed,
     panel::{Applet, Place},
 };
@@ -110,6 +111,8 @@ impl Bar {
                     return self.leave();
                 }
             }
+            // While something is dragged, the pointer belongs to nobody
+            Message::Pointed(_, Pointed::Away) if self.hub.shelf.carries => {}
             Message::Pointed(_, Pointed::Away) => {
                 self.pointing.waits += 1;
                 return self.leave();
@@ -191,7 +194,12 @@ impl Bar {
     ) -> Task<super::Message> {
         let opened = Opened { place, applet };
         if self.pointing.open == Some((window, opened)) {
-            if self.pointing.is_fresh {
+            // The clock is also the tab of the calendar
+            let turns = applet == Applet::Centre && self.hub.tab != Tab::Calendar;
+            if turns {
+                self.turn_to(Tab::Calendar);
+            }
+            if turns || self.pointing.is_fresh {
                 self.pointing.hold();
             } else {
                 self.close();

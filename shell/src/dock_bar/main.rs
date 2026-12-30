@@ -21,7 +21,7 @@ use bluecosm_shell::{
     defaults::Defaults,
     desk::{self, Asking, Desk, Window, Wish},
     dock::{self, Background, Dock, Edge, Hide, Output, Size as DockSize},
-    drops::{self, Held},
+    drops::{self, Event as Held},
     entries::{self, Entry},
     finder,
     inbox::{self, Update as News},
@@ -1053,6 +1053,8 @@ impl Program {
                     return self.start(&key, files);
                 }
             }
+            // Nothing is dragged out of the dock to other windows
+            Held::Ready(_) | Held::Carries(_) | Held::Carried(_) => {}
         }
         Task::none()
     }

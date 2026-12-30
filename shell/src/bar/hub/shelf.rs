@@ -3,34 +3,58 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use bluecosm_shell::{
+    applets::with_wheel,
+    apps,
     clips::Clip,
+    dotted::Dotted,
     drops, files,
+    flow::{self, Flow},
     kept::Kept,
     kit::{Colors, Icon},
+    motion::{Motion, mix},
     pictures::{self, Picture},
+    press::Press,
+    switch::between,
 };
 use iced::{
-    Alignment, Element, Length, Task, Theme, border,
-    widget::{button, column, container, image, mouse_area, row, space, stack, text},
+    Alignment, Color, Element, Length, Task, Theme, border,
+    border::Radius,
+    widget::{
+        column, container, image, mouse_area, operation, operation::AbsoluteOffset, row,
+        scrollable, space, stack, text,
+    },
 };
 use jiff::Timestamp;
 
-use super::{BODY, Message, SMALL, Tab, strong, word_button};
-use crate::{Bar, pointing};
+use super::{BODY, HEAD, Message, SMALL, Tab, head, word_button};
+use crate::{Bar, clips, pointing};
 
-/// How wide the files are, all together
-const FILES: f32 = 264.0;
-const TILE: f32 = 80.0;
-const SPACING: f32 = 12.0;
-const HEAD: f32 = 28.0;
-const ROW: f32 = 32.0;
+/// The line around the hub, which the rows stop at
+pub const EDGE: f32 = 1.0;
+const RADIUS: f32 = 12.0;
+/// The tiles of pictures, of other files, and of what was copied
+const PICTURE: f32 = 82.0;
+const FILE: f32 = 126.0;
+const CLIP: f32 = 134.0;
+/// The one that takes files, usually and while it says so
+const PLUS: f32 = 44.0;
+const DROP: f32 = 122.0;
+const SPACING: f32 = 8.0;
+/// Under a title, and at both sides of the words in a tile
+const GAP: f32 = 4.0;
+const INSET: f32 = 10.0;
+const LINE: f32 = 15.0;
+/// The buttons in the corner of a tile
+const SMALL_BUTTON: f32 = 20.0;
+/// How far a row goes for each step of the wheel
+const STEP: f32 = 60.0;
 /// How long it says that something was copied
 const SAYS: Duration = Duration::from_millis(1600);
-const BUTTON: (f32, f32) = (24.0, 8.0);
+const BUTTON: (f32, f32) = (20.0, 8.0);
 /// How far from its middle files can be held to open the hub
 const REACH: f32 = 120.0;
 
@@ -44,6 +68,12 @@ pub struct Shelf {
     clip: Option<usize>,
     file: Option<PathBuf>,
     says_copied: bool,
+    /// How far the first tile says that files can be dropped
+    invites: Motion,
+    /// Drags things out, once the compositor lets it
+    hand: Option<Box<drops::Hand>>,
+    /// Whether it does so now
+    pub carries: bool,
 }
 
 impl Shelf {
@@ -55,14 +85,30 @@ impl Shelf {
             clip: None,
             file: None,
             says_copied: false,
+            invites: Motion::new(0.0, 220),
+            hand: None,
+            carries: false,
         }
+    }
+
+    pub fn is_moving(&self, now: Instant) -> bool {
+        self.invites.is_moving(now)
+    }
+
+    /// Files may have changed since it was open the last time.
+    pub fn opened(&mut self) {
+        self.small.clear();
+    }
+
+    fn hold(&mut self, holds: bool, now: Instant) {
+        self.holds = holds;
+        self.invites.go(f32::from(u8::from(holds)), now);
     }
 
     pub fn closed(&mut self) {
         self.kept.forget();
-        // The pictures would only take room
-        self.small.clear();
         self.holds = false;
+        self.invites.jump(0.0);
         self.clip = None;
         self.file = None;
         self.says_copied = false;
@@ -83,7 +129,14 @@ pub enum Do {
     PointClip(Option<usize>),
     Copy(usize),
     Copied,
+    Pin(usize),
+    ClearClip(usize),
     ClearClips,
+    /// Drags a file or something copied to another window
+    TakeFile(PathBuf),
+    TakeClip(usize),
+    /// The wheel was turned over one of the rows
+    Roll(&'static str, f32),
 }
 
 /// What a file looks like
@@ -167,9 +220,60 @@ impl Bar {
                 });
             }
             Do::Copied => shelf.says_copied = false,
+            Do::Pin(index) => self.copied.clips.pin(index),
+            Do::ClearClip(index) => self.update_clips(clips::Message::Clear(Some(index))),
             Do::ClearClips => self.clear_or_undo_clips(),
+            Do::TakeFile(file) => {
+                let picture = shelf.picture(&file);
+                let look = self.look_of(picture, Icon::Document);
+                let hand = self.hub.shelf.hand.as_ref();
+                if hand.is_some_and(|hand| hand.carry_files(vec![file], &look)) {
+                    self.carry();
+                }
+            }
+            Do::TakeClip(index) => {
+                let Some(clip) = self.copied.clips.get(index) else {
+                    return Task::none();
+                };
+                let picture = match &clip.picture {
+                    Some(apps::Picture::Image(picture)) => Some(picture.clone()),
+                    _ => None,
+                };
+                let look = self.look_of(picture, Kind::of(clip).icon());
+                let hand = self.hub.shelf.hand.as_ref();
+                if hand.is_some_and(|hand| hand.carry_forms(clip.forms.clone(), &look)) {
+                    self.carry();
+                }
+            }
+            Do::Roll(row, by) => {
+                let offset = AbsoluteOffset {
+                    x: by * -STEP,
+                    y: 0.0,
+                };
+                return operation::scroll_by(row, offset);
+            }
         }
         Task::none()
+    }
+
+    /// What shows at the pointer while something is dragged
+    fn look_of(&self, picture: Option<image::Handle>, icon: Icon) -> drops::Look {
+        drops::Look {
+            picture,
+            icon,
+            surface: self.kit.surface_color(),
+            ink: self.kit.accent_color(),
+        }
+    }
+
+    /// Something is dragged out now. The hub closes once that leaves it, to show what is below.
+    fn carry(&mut self) {
+        let shelf = &mut self.hub.shelf;
+        shelf.carries = true;
+        (shelf.file, shelf.clip) = (None, None);
+        self.pointing.is_held = false;
+        self.pointing.stay();
+        self.draws = true;
     }
 
     fn write_shelf(&self) {
@@ -180,6 +284,10 @@ impl Bar {
 
     /// Loses what was on the shelf for long enough.
     pub fn tidy_shelf(&mut self) {
+        if self.hub.at.is_none() {
+            // The pictures would only take room. They stay while the hub closes, since they can be seen then.
+            self.hub.shelf.small.clear();
+        }
         let (keep, now) = (self.panel.hub.keep, Timestamp::now());
         if self.hub.shelf.kept.tidy(keep, now) {
             self.write_shelf();
@@ -215,7 +323,19 @@ impl Bar {
     fn drag_files(&mut self, event: drops::Event) -> Task<crate::Message> {
         let was_held = self.hub.shelf.holds;
         match event {
-            drops::Event::Over(x) => {
+            drops::Event::Ready(hand) => self.hub.shelf.hand = Some(hand),
+            drops::Event::Carries(true) => self.pointing.stay(),
+            drops::Event::Carries(false) => return self.pointing.leave_soon(),
+            drops::Event::Carried(is_over) => {
+                self.hub.shelf.carries = false;
+                if !is_over {
+                    return self.pointing.leave_soon();
+                }
+                // The pointer only says that it is here once it moves
+                self.pointing.hold();
+                self.draws = true;
+            }
+            drops::Event::Over(at) => {
                 // Nobody tells which display they are over. They come from the window in use, so it is
                 // most likely the one with that window.
                 let window = self.hub.at.or_else(|| self.window_in_use());
@@ -229,14 +349,14 @@ impl Bar {
                 } else {
                     REACH
                 };
-                let from_middle = (x - screen.size.width / 2.0).abs();
+                let from_middle = (at.x - screen.size.width / 2.0).abs();
                 let holds = from_middle < half * self.panel.size.scale();
                 if holds && !is_open && !self.arranges {
                     self.open_hub(screen.window, Some(Tab::Shelf));
                 } else if holds && !was_held {
                     self.turn_to(Tab::Shelf);
                 }
-                self.hub.shelf.holds = holds;
+                self.hub.shelf.hold(holds, self.now);
                 if holds && !was_held {
                     // It doesn't close while they are held there
                     self.pointing.stay();
@@ -246,15 +366,17 @@ impl Bar {
                 }
                 self.draws = holds != was_held;
             }
+            // Only those who ask for it hear it
+            drops::Event::Files(_) => {}
             drops::Event::Away => {
-                self.hub.shelf.holds = false;
+                self.hub.shelf.hold(false, self.now);
                 self.draws = was_held;
                 if was_held {
                     return self.pointing.leave_soon();
                 }
             }
             drops::Event::Dropped(files) => {
-                self.hub.shelf.holds = false;
+                self.hub.shelf.hold(false, self.now);
                 self.draws = true;
                 if was_held {
                     return self.update_shelf(Do::Add(files));
@@ -265,113 +387,338 @@ impl Bar {
     }
 
     pub fn shelf(&self, kit: Colors) -> Element<'_, Message> {
-        let files = self.files(kit).map(Message::Shelf);
-        let clips = self.clips(kit).map(Message::Shelf);
-        row![
-            container(files).width(FILES),
-            container(clips).width(Length::Fill)
+        // Two titles, the gaps under them, and the one between the rows
+        let height = (self.panel.hub.room().height - 2.0 * (HEAD + GAP) - SPACING) / 2.0;
+        let shelf = &self.hub.shelf;
+        let clips = &self.copied.clips;
+        let side = self.beside();
+        let clear_files = clear(shelf.kept.can_undo(), shelf.kept.is_empty());
+        let clear_clips = clear(clips.cleared() > 0, !clips.has_loose());
+        let copied = if shelf.says_copied {
+            "Copied, paste it anywhere"
+        } else {
+            "Copied lately"
+        };
+        column![
+            title(kit, "Files", None, (clear_files, Do::ClearFiles), side),
+            self.files(kit, height).map(Message::Shelf),
+            space().height(SPACING - GAP),
+            title(
+                kit,
+                copied,
+                Some(copied_sign(kit, shelf.says_copied)),
+                (clear_clips, Do::ClearClips),
+                side
+            ),
+            self.clips(kit, height).map(Message::Shelf),
         ]
-        .spacing(36)
+        .spacing(GAP)
         .into()
     }
 
-    fn files(&self, kit: Colors) -> Element<'_, Do> {
-        let shelf = &self.hub.shelf;
-        let clear = clear(shelf.kept.can_undo(), shelf.kept.is_empty());
-        let head = head(kit, "Files", clear.map(|words| (words, Do::ClearFiles)));
-        let tiles = shelf.kept.all().map(|file| self.file(kit, file));
-        let tiles = tiles.chain([self.drop_here(kit)]);
-        let tiles = row(tiles).spacing(SPACING).wrap().vertical_spacing(8);
-        column![head, kit.scroll(tiles)].spacing(8).into()
+    /// From the ends of a row to its first and last tile, where the other tabs start and end
+    fn beside(&self) -> f32 {
+        self.panel.hub.size.insets().0 - EDGE
     }
 
-    fn file(&self, kit: Colors, file: &Path) -> Element<'_, Do> {
+    fn files(&self, kit: Colors, height: f32) -> Element<'_, Do> {
         let shelf = &self.hub.shelf;
-        let picture = shelf.small.get(file).and_then(Option::as_ref);
-        let look: Element<'_, Do> = match picture {
-            Some(picture) => image(picture.small.clone())
-                .width(TILE)
-                .height(TILE)
-                .content_fit(iced::ContentFit::Cover)
-                .border_radius(14)
-                .into(),
-            None => container(kit.sized(Icon::Document, kit.quiet_color(), 26.0))
-                .center(TILE)
-                .into(),
+        let drop = self.drop_here(kit, height);
+        let tiles = shelf.kept.all();
+        let tiles = tiles.map(|file| (flow::key(file), self.file(kit, file, height)));
+        line_of(
+            kit,
+            "hub-files",
+            [(0, drop)].into_iter().chain(tiles),
+            (self.beside(), height),
+        )
+    }
+
+    /// Takes files that are dropped, and lets choose some after a click
+    fn drop_here(&self, kit: Colors, height: f32) -> Element<'_, Do> {
+        let shelf = &self.hub.shelf;
+        let invites = if shelf.kept.is_empty() {
+            1.0
+        } else {
+            shelf.invites.at(self.now)
         };
-        let look = tile(kit, look, Do::Open(file.to_owned()));
-        let is_pointed = shelf.file.as_deref() == Some(file);
-        let off = is_pointed.then(|| {
-            let cross = kit.sized(Icon::Close, kit.text(), 12.0);
-            let off = button(container(cross).center(Length::Fill))
-                .on_press(Do::TakeOff(file.to_owned()))
-                .padding(0)
-                .width(22)
-                .height(22)
-                .style(move |_: &Theme, _| button::Style {
-                    background: Some(kit.surface_color().into()),
-                    border: border::rounded(11),
-                    ..button::Style::default()
-                });
-            container(off).align_right(TILE).padding(4)
+        let ink = between(
+            kit.quiet_color(),
+            kit.accent_color(),
+            shelf.invites.at(self.now),
+        );
+        let words = (invites > 0.0).then(|| {
+            let words = kit.words("Drop here", BODY, ink.scale_alpha(invites));
+            container(words).width(66.0 * invites).clip(true)
         });
-        let name = file.file_name().unwrap_or_default().to_string_lossy();
-        let all = column![stack![look].push(off), under(kit, &name, kit.text())].spacing(8);
-        mouse_area(all)
+        let content = row![kit.sized(Icon::Plus, ink, 18.0)].push(words);
+        let content = content.spacing(8.0 * invites).align_y(Alignment::Center);
+        let width = mix(PLUS, DROP, invites);
+        let content = container(content).center_x(width).center_y(height);
+        let press = Press::new(content, Do::Choose);
+        let press = if shelf.holds {
+            press.back(RADIUS, kit.tint_color())
+        } else {
+            press
+                .back(RADIUS, Color::TRANSPARENT)
+                .lit(kit.hover_color())
+        };
+        let ring = Dotted {
+            color: ink,
+            radius: RADIUS,
+        };
+        container(stack![Element::from(press), Element::from(ring)])
+            .width(width)
+            .height(height)
+            .into()
+    }
+
+    fn file(&self, kit: Colors, file: &Path, height: f32) -> Element<'_, Do> {
+        let shelf = &self.hub.shelf;
+        let (look, width): (Element<'_, Do>, f32) = match shelf.picture(file) {
+            Some(picture) => (filling(picture, PICTURE, height), PICTURE),
+            None => {
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                let icon = Some((Icon::Document, 20.0));
+                let icon =
+                    icon.map(|(icon, size)| (kit.sized(icon, kit.quiet_color(), size), size));
+                (card(kit, icon, &name, 2, FILE), FILE)
+            }
+        };
+        let is_pointed = shelf.file.as_deref() == Some(file);
+        let off = is_pointed
+            .then(|| corner_button(kit, Icon::Close, false, Do::TakeOff(file.to_owned())));
+        let look = with_buttons(look, off.into_iter().collect(), (width, height));
+        let tile = tile(kit, look, Do::Open(file.to_owned())).drag(Do::TakeFile(file.to_owned()));
+        mouse_area(tile)
             .on_enter(Do::PointFile(Some(file.to_owned())))
             .on_exit(Do::PointFile(None))
             .into()
     }
 
-    fn drop_here(&self, kit: Colors) -> Element<'_, Do> {
-        let holds = self.hub.shelf.holds;
-        let ink = if holds {
-            kit.accent_color()
-        } else {
-            kit.quiet_color()
-        };
-        let line = if holds { ink } else { kit.line_color() };
-        let plus = container(kit.sized(Icon::Plus, ink, 20.0)).center(TILE);
-        let plus = button(plus)
-            .on_press(Do::Choose)
-            .padding(0)
-            .style(move |_: &Theme, status| button::Style {
-                background: (holds || status != button::Status::Active)
-                    .then(|| kit.hover_color().into()),
-                border: border::rounded(14).color(line).width(1),
-                ..button::Style::default()
-            });
-        column![plus, under(kit, "Drop here", ink)]
-            .spacing(8)
-            .into()
-    }
-
-    fn clips(&self, kit: Colors) -> Element<'_, Do> {
+    fn clips(&self, kit: Colors, height: f32) -> Element<'_, Do> {
         let clips = &self.copied.clips;
-        let clear = clear(clips.cleared() > 0, clips.is_empty());
-        let head = head(kit, "Clipboard", clear.map(|words| (words, Do::ClearClips)));
         if clips.is_empty() {
-            let words = kit.words("Nothing copied", BODY, kit.quiet_color());
-            return column![head, container(words).center_y(ROW)]
-                .spacing(4)
+            let words = kit.words("What you copy shows up here.", BODY, kit.quiet_color());
+            return container(words)
+                .center_y(height)
+                .padding(iced::padding::left(self.beside()))
                 .into();
         }
-        // What is beside the words: the files, the symbol, the age and the room between them
-        let room = self.panel.hub.width() - FILES - 202.0;
-        let now = Timestamp::now();
-        let rows = clips.all().enumerate().map(|(index, (clip, is_current))| {
+        let tiles = clips.in_row().map(|(index, clip, is_current)| {
             let is_pointed = self.hub.shelf.clip == Some(index);
-            let (say, ink) = if is_current && self.hub.shelf.says_copied {
-                ("Copied".to_owned(), kit.accent_color())
-            } else if is_pointed {
-                ("Copy".to_owned(), kit.text())
-            } else {
-                (age(clip.at, now), kit.quiet_color())
-            };
-            clip_row(kit, clip, (index, room), (say, ink))
+            let pin = (is_pointed || clip.is_pinned)
+                .then(|| corner_button(kit, Icon::Pin, clip.is_pinned, Do::Pin(index)));
+            let off =
+                is_pointed.then(|| corner_button(kit, Icon::Close, false, Do::ClearClip(index)));
+            let buttons = pin.into_iter().chain(off).collect();
+            let look = with_buttons(clip_look(kit, clip, height), buttons, (CLIP, height));
+            let tile = tile(kit, look, Do::Copy(index))
+                .line(is_current.then(|| kit.accent_color()))
+                .drag(Do::TakeClip(index));
+            let tile = mouse_area(tile)
+                .on_enter(Do::PointClip(Some(index)))
+                .on_exit(Do::PointClip(None));
+            (flow::key(&clip.words), tile.into())
         });
-        column![head, kit.scroll(column(rows))].spacing(4).into()
+        line_of(kit, "hub-clips", tiles, (self.beside(), height))
     }
+}
+
+impl Shelf {
+    fn picture(&self, file: &Path) -> Option<image::Handle> {
+        let picture = self.small.get(file)?.as_ref()?;
+        Some(picture.small.clone())
+    }
+}
+
+/// What something copied is, as far as that shows
+#[derive(Debug, PartialEq)]
+enum Kind<'a> {
+    Picture,
+    Files,
+    /// Without the start that all of them have
+    Link(&'a str),
+    Color(iced::Color),
+    Words,
+}
+
+impl<'a> Kind<'a> {
+    fn of(clip: &'a Clip) -> Self {
+        if clip.picture.is_some() {
+            Self::Picture
+        } else if clip.forms.kinds().any(|kind| kind == "text/uri-list") {
+            Self::Files
+        } else {
+            Self::of_words(&clip.words)
+        }
+    }
+
+    fn of_words(words: &'a str) -> Self {
+        let mut starts = ["https://", "http://"].into_iter();
+        if let Some(link) = starts.find_map(|start| words.strip_prefix(start))
+            && !link.contains(' ')
+        {
+            return Self::Link(link.trim_end_matches('/'));
+        }
+        let digits = words.strip_prefix('#').unwrap_or_default();
+        let is_color = matches!(digits.len(), 3 | 6 | 8);
+        match words.parse() {
+            Ok(color) if is_color => Self::Color(color),
+            _ => Self::Words,
+        }
+    }
+
+    fn icon(&self) -> Icon {
+        match self {
+            Self::Picture => Icon::Picture,
+            Self::Link(_) => Icon::Link,
+            Self::Files | Self::Color(_) | Self::Words => Icon::Document,
+        }
+    }
+}
+
+fn clip_look<'a>(kit: Colors, clip: &Clip, height: f32) -> Element<'a, Do> {
+    let lines = (height / LINE) as u32;
+    let icon = |icon| Some((kit.sized(icon, kit.quiet_color(), 16.0), 16.0));
+    match Kind::of(clip) {
+        Kind::Picture => match &clip.picture {
+            Some(apps::Picture::Image(picture)) => filling(picture.clone(), CLIP, height),
+            _ => card(kit, icon(Icon::Picture), "Picture", 1, CLIP),
+        },
+        Kind::Files => card(kit, icon(Icon::Document), &clip.words, lines, CLIP),
+        Kind::Link(link) => card(kit, icon(Icon::Link), link, lines, CLIP),
+        Kind::Color(color) => {
+            const SIZE: f32 = 26.0;
+            let leaf = Radius {
+                top_left: SIZE / 2.0,
+                top_right: 4.0,
+                bottom_right: SIZE / 2.0,
+                bottom_left: 4.0,
+            };
+            let swatch = container(space().width(SIZE).height(SIZE)).style(move |_: &Theme| {
+                let line = border::rounded(leaf).color(kit.line_color()).width(1);
+                container::Style::default().background(color).border(line)
+            });
+            card(kit, Some((swatch.into(), SIZE)), &clip.words, 1, CLIP)
+        }
+        Kind::Words => card(kit, None, &clip.words, lines, CLIP),
+    }
+}
+
+/// Words with something in front of them, in a tile of this width
+fn card<'a>(
+    kit: Colors,
+    start: Option<(Element<'a, Do>, f32)>,
+    words: &str,
+    lines: u32,
+    width: f32,
+) -> Element<'a, Do> {
+    const APART: f32 = 9.0;
+    let (start, before) = start.map_or((None, 0.0), |(start, width)| (Some(start), width + APART));
+    let room = width - 2.0 * INSET - before;
+    let words = text(kit.fit_lines(words, (SMALL, LINE), room, lines))
+        .size(SMALL)
+        .line_height(text::LineHeight::Absolute(LINE.into()))
+        .font(kit.font())
+        .color(kit.text())
+        .width(room)
+        .wrapping(text::Wrapping::WordOrGlyph);
+    let content = row![].push(start).push(words);
+    let content = content.spacing(APART).align_y(Alignment::Center);
+    container(content)
+        .padding([0.0, INSET])
+        .center_y(Length::Fill)
+        .into()
+}
+
+fn filling<'a>(picture: image::Handle, width: f32, height: f32) -> Element<'a, Do> {
+    image(picture)
+        .width(width)
+        .height(height)
+        .content_fit(iced::ContentFit::Cover)
+        .border_radius(RADIUS)
+        .into()
+}
+
+/// A small round button that lies over a tile
+fn corner_button<'a>(kit: Colors, icon: Icon, is_on: bool, press: Do) -> Element<'a, Do> {
+    let ink = if is_on {
+        kit.accent_color()
+    } else {
+        kit.text()
+    };
+    Press::round(kit, icon, (ink, ink), (SMALL_BUTTON, 12.0), Some(press))
+        .back(SMALL_BUTTON / 2.0, kit.surface_color())
+        .lit(kit.tint_color())
+        .pops(u32::from(is_on))
+        .into()
+}
+
+/// A file or something copied, which can be pressed
+fn tile<'a>(kit: Colors, look: impl Into<Element<'a, Do>>, press: Do) -> Press<'a, Do> {
+    Press::new(look, press)
+        .back(RADIUS, kit.hover_color())
+        .lit(kit.line_color())
+}
+
+/// The tick that pops up once something was copied
+fn copied_sign<'a>(kit: Colors, says: bool) -> Element<'a, Message> {
+    const SIZE: f32 = 15.0;
+    let tick = container(kit.sized(Icon::Check, kit.on_accent(), 10.0)).center(SIZE);
+    Press::new(tick, None)
+        .back(SIZE / 2.0, kit.accent_color())
+        .sized(f32::from(u8::from(says)))
+        .into()
+}
+
+fn with_buttons<'a>(
+    look: Element<'a, Do>,
+    buttons: Vec<Element<'a, Do>>,
+    (width, height): (f32, f32),
+) -> Element<'a, Do> {
+    let buttons = container(row(buttons).spacing(3))
+        .align_right(Length::Fill)
+        .align_bottom(Length::Fill)
+        .padding(4);
+    container(stack![look, buttons])
+        .width(width)
+        .height(height)
+        .into()
+}
+
+/// Tiles in a row that scrolls to the side, also with a wheel that only goes up and down
+fn line_of<'a>(
+    kit: Colors,
+    name: &'static str,
+    tiles: impl Iterator<Item = (u64, Element<'a, Do>)>,
+    (side, height): (f32, f32),
+) -> Element<'a, Do> {
+    let tiles = Flow::row(kit.surface_color(), SPACING, tiles);
+    let tiles = container(tiles).padding([0.0, side]);
+    let line = scrollable(tiles)
+        .id(name)
+        .direction(scrollable::Direction::Horizontal(
+            scrollable::Scrollbar::hidden(),
+        ))
+        .width(Length::Fill)
+        .height(height);
+    with_wheel(line, move |by| Do::Roll(name, by))
+}
+
+fn title<'a>(
+    kit: Colors,
+    name: &'static str,
+    sign: Option<Element<'a, Message>>,
+    (clear, wish): (Option<&'static str>, Do),
+    side: f32,
+) -> Element<'a, Message> {
+    let clear = clear.map(|words| word_button(kit, words, false, BUTTON, Message::Shelf(wish)));
+    // The words of the button end where the other tabs do
+    let sides = iced::padding::left(side).right(side - BUTTON.1);
+    container(head(kit, name, sign, clear))
+        .padding(sides)
+        .into()
 }
 
 fn clear(can_undo: bool, is_empty: bool) -> Option<&'static str> {
@@ -380,90 +727,6 @@ fn clear(can_undo: bool, is_empty: bool) -> Option<&'static str> {
     } else {
         (!is_empty).then_some("Clear")
     }
-}
-
-/// "5 min", "3 h" or "2 d"
-fn age(at: Timestamp, now: Timestamp) -> String {
-    let minutes = at.duration_until(now).as_secs() / 60;
-    match minutes {
-        ..1 => "Now".to_owned(),
-        1..60 => format!("{minutes} min"),
-        60..1440 => format!("{} h", minutes / 60),
-        _ => format!("{} d", minutes / 1440),
-    }
-}
-
-fn head<'a>(kit: Colors, name: &'static str, clear: Option<(&'static str, Do)>) -> Element<'a, Do> {
-    // The button only knows the messages of the hub
-    let clear = clear.map(|(words, wish)| {
-        let clear: Element<'_, Message> =
-            word_button(kit, words, false, BUTTON, Message::Shelf(wish.clone()));
-        clear.map(move |_| wish.clone())
-    });
-    let name: Element<'_, Message> = strong(kit, name.to_owned(), SMALL);
-    row![name.map(|_| Do::Copied), space().width(Length::Fill)]
-        .push(clear)
-        .height(HEAD)
-        .align_y(Alignment::Center)
-        .into()
-}
-
-fn tile<'a>(kit: Colors, look: Element<'a, Do>, press: Do) -> Element<'a, Do> {
-    button(look)
-        .on_press(press)
-        .padding(0)
-        .style(move |_: &Theme, _| button::Style {
-            background: Some(kit.hover_color().into()),
-            border: border::rounded(14),
-            ..button::Style::default()
-        })
-        .into()
-}
-
-/// The name under a tile
-fn under<'a>(kit: Colors, name: &str, ink: iced::Color) -> Element<'a, Do> {
-    let name = kit.fit_in(name, SMALL, TILE, kit.font());
-    container(kit.words(name, SMALL, ink)).center_x(TILE).into()
-}
-
-fn clip_row<'a>(
-    kit: Colors,
-    clip: &Clip,
-    (index, room): (usize, f32),
-    (say, ink): (String, iced::Color),
-) -> Element<'a, Do> {
-    let is_link = ["https://", "http://"]
-        .iter()
-        .any(|start| clip.words.starts_with(start));
-    let (icon, words) = match &clip.picture {
-        Some(_) => (Icon::Picture, "Picture"),
-        None if is_link => (
-            Icon::Link,
-            clip.words.split_once("//").unwrap_or_default().1,
-        ),
-        None => (Icon::Document, &*clip.words),
-    };
-    let words = kit.fit_in(words, BODY, room, kit.font());
-    let content = row![
-        kit.sized(icon, kit.quiet_color(), 16.0),
-        container(kit.words(words, BODY, kit.text())).width(Length::Fill),
-        text(say).size(SMALL).font(kit.font()).color(ink)
-    ];
-    let content = content.spacing(12).align_y(Alignment::Center);
-    let press = button(container(content).center_y(Length::Fill))
-        .on_press(Do::Copy(index))
-        .padding([0, 8])
-        .width(Length::Fill)
-        .height(ROW)
-        .style(move |_: &Theme, status| button::Style {
-            background: (status != button::Status::Active).then(|| kit.hover_color().into()),
-            border: border::rounded(12),
-            ..button::Style::default()
-        });
-    mouse_area(press)
-        .on_enter(Do::PointClip(Some(index)))
-        .on_exit(Do::PointClip(None))
-        .into()
 }
 
 impl pointing::Pointing {
@@ -477,5 +740,22 @@ impl pointing::Pointing {
             return Task::none();
         }
         self.wait(pointing::CLOSES, pointing::Message::Close)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copied_words_show_what_they_are() {
+        let link = Kind::of_words("https://ferry.example/timetable/");
+        assert_eq!(link, Kind::Link("ferry.example/timetable"));
+        let words = "https://ferry.example says six";
+        assert_eq!(Kind::of_words(words), Kind::Words);
+        let color = iced::Color::from_rgb8(0xe0, 0xa4, 0x58);
+        assert_eq!(Kind::of_words("#e0a458"), Kind::Color(color));
+        assert_eq!(Kind::of_words("e0a458"), Kind::Words);
+        assert_eq!(Kind::of_words("#42"), Kind::Words);
     }
 }

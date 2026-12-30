@@ -335,7 +335,7 @@ impl<M, P: Copy + PartialEq, T: Known> Lanes<'_, M, P, T> {
             background.map_or(Background::Color(Color::TRANSPARENT), Background::Color),
         );
         if !is_chosen && !is_marked && !is_fixed {
-            dotted::draw(renderer, area, kit.dots);
+            dotted::draw(renderer, area, f32::INFINITY, kit.dots);
         }
     }
 }
@@ -679,7 +679,7 @@ impl<M, P: Copy + PartialEq + 'static, T: Known> Widget<M, Theme, Renderer> for 
                 };
                 if let Some(held) = held.filter(|held| held.applet == applet.0) {
                     // Its place stays, and it is under the pointer itself
-                    dotted::draw(renderer, area, kit.dots.scale_alpha(0.4));
+                    dotted::draw(renderer, area, f32::INFINITY, kit.dots.scale_alpha(0.4));
                     flying = Some((
                         held.at - held.grip - area.position(),
                         area,

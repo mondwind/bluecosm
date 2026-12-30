@@ -51,21 +51,22 @@ as the session. Run it a second time to close it.
 - In the middle is the hub, with date and time, the song that plays and a timer that runs. A change of
   the volume shows there too.
 - On the right are applets and the quick menu. A menu opens from its island, and other applets slide
-  in next to its symbols. "Menus" in the settings of the panel is about how the two meet: as a tab,
-  where the symbols stand on a menu with the corners of a leaf, or as two pieces with a gap between them. The
-  hub follows it too.
+  in next to its symbols. "Menus" in the settings of the panel is about how the two meet: as one box,
+  with the name of the menu beside the symbols, or as two pieces with a gap between them. The hub follows it
+  too.
 
 Point at an applet to open its menu. It closes when the pointer leaves. Click the applet, or anywhere in the
 menu, to keep it open until you press Escape or click elsewhere. "Open menus" in the settings of the panel
 changes this to a click only, and "Hover delay" is how long the pointer has to rest first.
 
 The hub opens in the same way. Point at the symbols beside the clock to change what it shows: music, the
-weather, a timer and stopwatch, a to-do list, a shelf for files and what you copied, or a month with what there
-is to do on each day. The arrow keys change the tab,
-and Space starts or pauses.
+weather, a timer and stopwatch, a to-do list, a shelf for files and what you copied, or your Bluetooth devices.
+Behind the clock itself is a month with what there is to do on each day. The arrow keys change the tab, and Space
+starts or pauses.
 
-- The hub's own settings are on the Hub tab of the Panel & dock page, and behind the gear in the hub: which tabs
-  there are and where, what each of them can do, and what shows while the hub is closed.
+- The hub's own settings are on the Hub tab of the Panel & dock page, and behind the gear in the hub: how
+  large it is, which tabs there are and where, what each of them can do, your calendars, and what shows while the
+  hub is closed.
 - To open the hub with a key, add a custom shortcut for `bluecosm-panel hub` on the Keyboard page of the
   settings. On a workspace without windows, COSMIC gives it the keyboard only after a click.
 - Music is what any app plays that other programs can control (MPRIS). Covers show if they are files on the
@@ -79,7 +80,11 @@ and Space starts or pauses.
   you can read the file with them, `~/.config/bluecosm/calendars.ron`.
 - Drag files onto the clock to put them on the shelf. They stay where they are, and the shelf only remembers
   where that is, in `~/.local/state/bluecosm/shelf.ron`. With several displays, the hub opens on the one with the
-  window in use. Files can't be dragged out of the shelf yet, but a click opens them.
+  window in use. A click opens a file, and you can drag it to another window, which gets a copy.
+- What you copied lately is on the shelf too. A click puts it back into the clipboard, or drag it to where it
+  belongs. Pinned things stay when you clear the others, but like all of them only until you log out.
+- The Bluetooth tab shows how full the batteries are of devices that say so. Click a device to connect or
+  disconnect it.
 - A timer that ends opens the hub for a moment, with a sound if `sound-theme-freedesktop` and `pw-play` are
   there. It doesn't go on after the panel was closed.
 - The to-do list is in `~/.local/state/bluecosm/todo.ron`.
