@@ -23,9 +23,11 @@ for key in "${keys[@]}"; do
     esac
 done
 rm -rf "${flatpak_dir}"
-# The app store
+# The app store and the terminal
 systemctl is-enabled bluecosm-store.timer
-grep -Fx '[Flatpak Preinstall io.github.kolunmi.Bazaar]' /usr/share/flatpak/preinstall.d/bluecosm.preinstall
+for app in io.github.kolunmi.Bazaar org.tunaos.blueshell; do
+    grep -Fx "[Flatpak Preinstall ${app}]" /usr/share/flatpak/preinstall.d/bluecosm.preinstall
+done
 systemd-tmpfiles --create --dry-run /usr/lib/tmpfiles.d/bluecosm-bazaar.conf
 test -s /usr/share/bluecosm/bazaar/override
 test -s /etc/bazaar/bazaar.yaml

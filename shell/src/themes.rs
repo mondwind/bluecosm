@@ -254,8 +254,8 @@ pub(crate) fn stop_cosmic_css() -> io::Result<()> {
 }
 
 /// Changes the icons and the font of both themes from the first name to the second. Others stay.
+/// The list of themes doesn't hear of it, since it would make a theme of its own out of that.
 pub(crate) fn swap_stock(icons: [&str; 2], fonts: [&str; 2]) -> Result<(), String> {
-    let store = store()?;
     for mode in Mode::ALL {
         let mut parts = ThemeInUse::read(mode).map_err(|why| why.to_string())?.parts;
         if parts.icon_theme == icons[0] {
@@ -264,9 +264,7 @@ pub(crate) fn swap_stock(icons: [&str; 2], fonts: [&str; 2]) -> Result<(), Strin
         if parts.font.family == fonts[0] {
             parts.font.family = fonts[1].to_owned();
         }
-        if write_theme(mode, &parts).map_err(|why| why.to_string())? {
-            say(store.sync_active(mode))?;
-        }
+        write_theme(mode, &parts).map_err(|why| why.to_string())?;
     }
     Ok(())
 }

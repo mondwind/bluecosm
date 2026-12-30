@@ -174,6 +174,9 @@ when you turn it off. Flatpaks may read both folders. The first time, the "Bluec
 the place of COSMIC's own icons and font, for COSMIC's apps too. Older apps need `adw-gtk3-theme`. The icons are in
 `system_files/usr/share/icons/Bluecosm`, and `tools/icons/make.py` makes them.
 
+The terminal Blueshell gets the colours as its themes "Bluecosm Light" and "Bluecosm Dark". It uses them unless it
+has settings of its own.
+
 A password for a VPN is asked for each time, unless it is saved with the VPN, and isn't kept.
 
 A page grows with the window, and has two columns once there is room. The window can be as small as 400 by

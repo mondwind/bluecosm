@@ -62,7 +62,7 @@ if [[ -f /usr/lib/systemd/system/flatpak-add-fedora-repos.service ]]; then
     systemctl disable flatpak-add-fedora-repos.service
     systemctl mask flatpak-add-fedora-repos.service
 fi
-# Bazaar comes from there too, soon after the first start. The image can't hold Flatpaks.
+# Bazaar and Blueshell come from there too, soon after the first start. The image can't hold Flatpaks.
 systemctl enable bluecosm-store.timer
 
 ### Automatic updates: uupd replaces rpm-ostree's own timer

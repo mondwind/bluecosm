@@ -1,5 +1,5 @@
 [Unit]
-Description=Install the app store soon after the start, and try again until it works
+Description=Install the app store and the terminal soon after the start, and try again until it works
 ConditionPathExists=!/var/lib/bluecosm/store
 
 [Timer]

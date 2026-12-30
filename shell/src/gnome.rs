@@ -1,22 +1,23 @@
 //! The look of Bluecosm for the apps made for GNOME: its colours and shapes as a stylesheet, its icons
-//! and its font. The stylesheet follows the theme in use.
+//! and its font. The stylesheet follows the theme in use. The terminal gets its colours too.
 //!
 //! COSMIC can do something similar with its own colours. Both would write the same file, so COSMIC's
 //! stays off.
 
 use std::{
-    fs, io,
+    env, fs, io,
     os::unix::fs::symlink,
     path::{Path, PathBuf},
     process::Command,
 };
 
 use futures::StreamExt as _;
-use iced::{Color, Font, font::Family};
+use iced::{Color, Font, color, font::Family};
 
 use crate::{
     config::{self, Setting},
     kit::Colors,
+    switch::between,
     themes,
     watch::{self, Part},
 };
@@ -32,6 +33,7 @@ const NAMES: &str = include_str!("gnome/names.css");
 const VALUES: &str = include_str!("gnome/values.css");
 const GTK4: &str = include_str!("gnome/gtk4.css");
 const GTK3: &str = include_str!("gnome/gtk3.css");
+const TERMINAL: &str = include_str!("gnome/terminal.conf");
 
 const FILE: &str = "gtk.css";
 /// Where the stylesheet itself is, next to the link that apps read
@@ -80,6 +82,7 @@ pub fn take_away() -> io::Result<()> {
     for folder in ["gtk-4.0", "gtk-3.0"] {
         give_back(&config::user_folder().join(folder))?;
     }
+    undress_terminal(&terminal())?;
     let started = started();
     if started.exists() {
         fs::remove_file(started)?;
@@ -116,6 +119,7 @@ fn update() -> io::Result<()> {
     let folder = config::user_folder();
     put(&folder.join("gtk-4.0"), &gtk4(&looks, dark))?;
     put(&folder.join("gtk-3.0"), &gtk3(&looks[usize::from(dark)]))?;
+    dress_terminal(&terminal(), &looks)?;
 
     let mode = if dark { "prefer-dark" } else { "prefer-light" };
     set("color-scheme", mode)?;
@@ -190,10 +194,26 @@ fn value(name: &str, look: &Colors) -> Option<String> {
         "WINDOW_RADIUS" => return size(look.window_radius),
         "RADIUS" => return size(look.radius),
         "ROUND" => return size(look.round),
+        "TERM_BLACK" => between(look.surface, look.text, 0.12),
+        "TERM_WHITE" => look.quiet,
+        "TERM_GREEN" => ink(look, color!(0x3d7a35), color!(0x8fbf7f)),
+        "TERM_YELLOW" => ink(look, color!(0x8a5c00), color!(0xe0b860)),
+        "TERM_PURPLE" => ink(look, color!(0x7d4bc0), color!(0xb99af0)),
+        "TERM_CYAN" => ink(look, color!(0x1f747a), color!(0x6fc0c0)),
         "FONT" => return Some(family(look.font).to_owned()),
         _ => return None,
     };
     Some(hex(color))
+}
+
+/// The one of two colours that can be read on this look
+fn ink(look: &Colors, dark: Color, light: Color) -> Color {
+    let brightness = |color: Color| color.r + color.g + color.b;
+    if brightness(look.surface) > brightness(look.text) {
+        dark
+    } else {
+        light
+    }
 }
 
 fn hex(color: Color) -> String {
@@ -256,10 +276,55 @@ fn is_ours(link: &Path) -> bool {
     fs::read_link(link).is_ok_and(|to| to == Path::new(OURS))
 }
 
-/// Whether it leads to the stylesheet that COSMIC makes
+/// Whether it leads to a stylesheet that COSMIC makes. GTK 3 gets the ones in the folder of GTK 4.
 fn is_cosmics(link: &Path) -> bool {
-    let folder = link.parent().map(|folder| folder.join("cosmic"));
-    fs::read_link(link).is_ok_and(|to| folder.is_some_and(|folder| to.starts_with(folder)))
+    let sheets = ["dark", "light"].map(|mode| format!("gtk-4.0/cosmic/{mode}.css"));
+    fs::read_link(link).is_ok_and(|to| sheets.iter().any(|sheet| to.ends_with(sheet)))
+}
+
+// The terminal, Blueshell. It has files of its own, in the format of Ghostty.
+
+const SHADES: [&str; 2] = ["Bluecosm Light", "Bluecosm Dark"];
+const TERMINAL_SETTINGS: &str = "\
+# Bluecosm's look. Your own settings can go here too, and then this file stays as you leave it.
+theme = light:Bluecosm Light,dark:Bluecosm Dark
+window-padding-x = 12
+window-padding-y = 8
+";
+
+fn terminal() -> PathBuf {
+    let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
+    home.join(".var/app/org.tunaos.blueshell/config/ghostty")
+}
+
+/// Offers the colours as themes, and uses them unless the terminal has settings already.
+fn dress_terminal(folder: &Path, looks: &[Colors; 2]) -> io::Result<()> {
+    for (name, look) in SHADES.iter().zip(looks) {
+        let (file, words) = (folder.join("themes").join(name), fill(TERMINAL, look));
+        if fs::read_to_string(&file).ok().as_deref() != Some(&words) {
+            config::write_whole(file, &words)?;
+        }
+    }
+    let settings = folder.join(TERMINAL_FILE);
+    if settings.exists() || folder.join("config").exists() {
+        return Ok(());
+    }
+    config::write_whole(settings, TERMINAL_SETTINGS)
+}
+
+const TERMINAL_FILE: &str = "config.ghostty";
+
+/// Takes away what the terminal got, but not settings that someone has changed.
+fn undress_terminal(folder: &Path) -> io::Result<()> {
+    let settings = folder.join(TERMINAL_FILE);
+    let is_ours = fs::read_to_string(&settings).is_ok_and(|words| words == TERMINAL_SETTINGS);
+    let themes = SHADES.map(|name| folder.join("themes").join(name));
+    for file in themes.into_iter().chain(is_ours.then_some(settings)) {
+        if file.exists() {
+            fs::remove_file(file)?;
+        }
+    }
+    Ok(())
 }
 
 // What else apps look at
@@ -359,6 +424,25 @@ mod tests {
     }
 
     #[test]
+    fn leaves_the_terminals_own_settings_alone() {
+        let folder = folder("terminal");
+        let settings = folder.join(TERMINAL_FILE);
+        let looks = [colors(false), colors(true)];
+        dress_terminal(&folder, &looks).unwrap();
+        let theme = fs::read_to_string(folder.join("themes").join(SHADES[1])).unwrap();
+        assert!(theme.contains("background = #272624\n"));
+        assert_eq!(theme.matches('#').count(), 1 + 21, "every colour is there");
+        undress_terminal(&folder).unwrap();
+        assert!(!settings.exists());
+
+        fs::write(&settings, "own").unwrap();
+        dress_terminal(&folder, &looks).unwrap();
+        undress_terminal(&folder).unwrap();
+        assert_eq!(fs::read_to_string(&settings).unwrap(), "own");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn leaves_a_later_stylesheet_alone() {
         let folder = folder("later");
         let link = folder.join(FILE);
@@ -376,7 +460,7 @@ mod tests {
     fn takes_the_place_of_the_stylesheet_from_cosmic() {
         let folder = folder("cosmic");
         let link = folder.join(FILE);
-        symlink(folder.join("cosmic/dark.css"), &link).unwrap();
+        symlink("/home/someone/.config/gtk-4.0/cosmic/dark.css", &link).unwrap();
         put(&folder, "one").unwrap();
         assert_eq!(fs::read_to_string(&link).unwrap(), "one");
         give_back(&folder).unwrap();
