@@ -115,7 +115,7 @@ jobs:
           shellcheck compositor/cosmic-comp.sh compositor/checks/start.sh
           compositor/checks/start.sh
 
-      # This also runs the tests of the app and the window manager
+      # This also runs the tests of the window manager
       - name: Build
         env:
           PART: ${{ matrix.part }}
@@ -124,7 +124,7 @@ jobs:
           set -euo pipefail
           args=()
           [[ "${PART}" != comp ]] || args=(--build-arg "VERSION=${COSMIC}")
-          podman build "${args[@]}" --tag "localhost/bluecosm-${PART}:worktree" "$(.github/parts.sh folder "${PART}")"
+          podman build "${args[@]}" -f "$(.github/parts.sh containerfile "${PART}")" --tag "localhost/bluecosm-${PART}:worktree" "$(.github/parts.sh context "${PART}")"
           podman save --format oci-archive --output "${RUNNER_TEMP}/${PART}.tar" "localhost/bluecosm-${PART}:worktree"
 
       - name: Hand it to the image
@@ -200,7 +200,7 @@ jobs:
         run: |
           set -euo pipefail
           args=()
-          for part in app shell comp; do
+          for part in shell comp; do
             name="bluecosm-${part}"
             if jq -e --arg part "${part}" 'index($part)' <<< "${MISSING}" > /dev/null; then
               # Outside the checkout, which has to stay clean for the labels

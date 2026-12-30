@@ -12,7 +12,7 @@ dock, the lock screen and `bluecosm-saver`. They follow the example of [Isle](ht
    (`watch::follow`). Networks, Bluetooth, batteries and brightness send signals (`system::follow`,
    `power::follow`, `bus::changes`). Windows and workspaces come from the compositor (`desk::follow`).
 3. **It draws only if somebody could see a difference.** A message that brings news is in `is_quiet` in
-   `src/bar/main.rs`, and sets `draws` if it changed something on screen.
+   `crates/bluecosm-panel/src/main.rs`, and sets `draws` if it changed something on screen.
 4. **A closed menu asks for nothing.** It reads what it shows when it opens, and listens until it closes. Only
    what the panel itself shows is followed all the time.
 5. **Movements follow the display** (`window::frames`), and end when they arrive. No timer draws them.

@@ -1,0 +1,28 @@
+[package]
+name = "bluecosm-lock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Bluecosm lock screen"
+
+[[bin]]
+name = "bluecosm-lock"
+path = "src/main.rs"
+
+[dependencies]
+bluecosm-core.workspace = true
+bluecosm-ui.workspace = true
+futures.workspace = true
+iced.workspace = true
+iced_exwlshell.workspace = true
+iced_wayland_subscriber.workspace = true
+image.workspace = true
+jiff.workspace = true
+libc.workspace = true
+rustix.workspace = true
+tokio.workspace = true
+wayland-client.workspace = true
+wayland-protocols.workspace = true
+zbus.workspace = true
+zeroize.workspace = true

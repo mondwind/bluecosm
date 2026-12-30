@@ -68,14 +68,13 @@ warn_if_behind() {
     ((behind == 0)) || echo "vm: this branch lacks ${behind} commits that are on GitHub's main" >&2
 }
 
-# The image normally takes the app, the desktop and the window manager from GitHub, as
-# published from main. The VM should show the worktree's. Unchanged ones come from
-# podman's cache.
+# The image normally takes the desktop/helpers workspace and the window manager from GitHub, as
+# published from main. The VM should show the worktree's. Unchanged ones come from podman's cache.
 build_part() {
-    local ignore
+    local part=$1 containerfile=$2 context=$3 ignore
     ignore=$(mktemp)
-    echo target >"${ignore}"
-    podman build --ignorefile "${ignore}" --tag "localhost/bluecosm-$1:worktree" "$2"
+    printf '%s\n' target output .git >"${ignore}"
+    podman build --ignorefile "${ignore}" -f "${containerfile}" --tag "localhost/bluecosm-${part}:worktree" "${context}"
     rm -f "${ignore}"
 }
 
@@ -84,13 +83,11 @@ make_disk() {
     mkdir -p "${dir}"
     revision >"${dir}/revision.new"
     warn_if_behind
-    local parts=() part
-    # The names of the published images, and their folders
-    local -A folders=([app]=app [shell]=shell [comp]=compositor)
-    for part in app shell comp; do
-        build_part "${part}" "${folders[${part}]}"
-        parts+=("--build-context=ghcr.io/mondwind/bluecosm-${part}:latest=container-image://localhost/bluecosm-${part}:worktree")
-    done
+    local parts=()
+    build_part shell shell/Containerfile .
+    parts+=("--build-context=ghcr.io/mondwind/bluecosm-shell:latest=container-image://localhost/bluecosm-shell:worktree")
+    build_part comp compositor/Containerfile compositor
+    parts+=("--build-context=ghcr.io/mondwind/bluecosm-comp:latest=container-image://localhost/bluecosm-comp:worktree")
     toolbox run -c bluecosm env EXTRA_BUILD_ARGS="${parts[*]}" just build
     rm -f "${base}.new"
     bcvk to-disk --format qcow2 --filesystem btrfs --disk-size 30G "${image}" "${base}.new"

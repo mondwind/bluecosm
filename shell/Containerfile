@@ -1,25 +1,41 @@
-# Builds Bluecosm's desktop. The result holds only the files to install, laid out as
-# they go into the image.
+# Builds Bluecosm's desktop and privileged helpers from the root Cargo workspace.
+# Build context must be the repository root: `podman build -f shell/Containerfile .`
 FROM registry.fedoraproject.org/fedora:45 AS build
 RUN dnf5 install -y cargo gcc git-core pkgconf-pkg-config libxkbcommon-devel wayland-devel \
     flatpak-devel pam-devel desktop-file-utils libxml2
 WORKDIR /src
-COPY . .
-# Every program in Cargo.toml, so that a new one needs no change here
-RUN cargo install --path . --locked --no-track --root /out/usr
-RUN desktop-file-validate system/settings.desktop && \
-    xmllint --noout --nonet system/org.bluecosm.auto-login.policy
-RUN install -d /out/usr/libexec/bluecosm && \
-    mv /out/usr/bin/bluecosm-auto-login /out/usr/libexec/ && \
-    install -m755 system/cosmic-panel.sh /out/usr/libexec/bluecosm/cosmic-panel && \
-    install -m755 system/cosmic-greeter.sh /out/usr/libexec/bluecosm/lock-screen && \
-    install -m755 system/cosmic-notifications.sh /out/usr/libexec/bluecosm/notifications && \
-    install -Dm644 -t /out/usr/lib/systemd/user system/*.service && \
-    install -Dm644 system/settings.desktop \
+COPY Cargo.toml Cargo.lock clippy.toml ./
+COPY crates crates
+COPY i18n i18n
+COPY shell shell
+RUN cargo build --release --locked --workspace
+RUN desktop-file-validate shell/system/settings.desktop && \
+    xmllint --noout --nonet crates/bluecosm-helpers/system/io.github.mondwind.Bluecosm.policy && \
+    xmllint --noout --nonet crates/bluecosm-helpers/system/org.bluecosm.auto-login.policy
+RUN install -d /out/usr/bin /out/usr/libexec/bluecosm && \
+    for bin in \
+        bluecosm-panel \
+        bluecosm-dock \
+        bluecosm-lock \
+        bluecosm-quick-settings \
+        bluecosm-settings \
+        bluecosm-display-numbers \
+        bluecosm-saver; do \
+        install -m755 "target/release/${bin}" "/out/usr/bin/${bin}"; \
+    done && \
+    install -m755 target/release/bluecosm-helper /out/usr/libexec/bluecosm/bluecosm-helper && \
+    install -m755 target/release/bluecosm-auto-login /out/usr/libexec/bluecosm-auto-login && \
+    install -m755 shell/system/cosmic-panel.sh /out/usr/libexec/bluecosm/cosmic-panel && \
+    install -m755 shell/system/cosmic-greeter.sh /out/usr/libexec/bluecosm/lock-screen && \
+    install -m755 shell/system/cosmic-notifications.sh /out/usr/libexec/bluecosm/notifications && \
+    install -Dm644 -t /out/usr/lib/systemd/user shell/system/*.service && \
+    install -Dm644 shell/system/settings.desktop \
         /out/usr/share/bluecosm/desktop/com.system76.CosmicSettings.desktop && \
-    install -Dm644 -t /out/usr/share/polkit-1/actions system/org.bluecosm.auto-login.policy && \
-    install -Dm644 system/time-zone.rules /out/usr/share/polkit-1/rules.d/bluecosm-time-zone.rules && \
-    install -Dm644 system/geoclue.conf /out/etc/geoclue/conf.d/90-bluecosm.conf
+    install -Dm644 -t /out/usr/share/polkit-1/actions \
+        crates/bluecosm-helpers/system/io.github.mondwind.Bluecosm.policy \
+        crates/bluecosm-helpers/system/org.bluecosm.auto-login.policy && \
+    install -Dm644 shell/system/time-zone.rules /out/usr/share/polkit-1/rules.d/bluecosm-time-zone.rules && \
+    install -Dm644 shell/system/geoclue.conf /out/etc/geoclue/conf.d/90-bluecosm.conf
 
 FROM scratch
 COPY --from=build /out/ /

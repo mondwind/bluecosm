@@ -21,7 +21,7 @@
       "automerge": true,
       "matchUpdateTypes": ["pin", "pinDigest"]
     },
-    // No check builds these, so somebody has to look. A pin in app/, shell/ or compositor/ builds and tests the
+    // No check builds these, so somebody has to look. A pin in shell/ or compositor/ builds and tests the
     // whole image first.
     {
       "automerge": false,

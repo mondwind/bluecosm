@@ -44,22 +44,24 @@ jq -e '.transports.docker["ghcr.io/mondwind/bluecosm"][0].type == "sigstoreSigne
 jq -e '.default[0].type == "reject"' "${policy}"
 jq -e '.transports.docker[""][0].type == "insecureAcceptAnything"' "${policy}"
 
-### Bluecosm app
+### Privileged helpers (standalone Bluecosm app retired)
 command -v pkexec
-app=(/usr/bin/bluecosm /usr/libexec/bluecosm/bluecosm-helper)
-for file in "${app[@]}"; do
+[[ ! -e /usr/bin/bluecosm ]]
+helper=/usr/libexec/bluecosm/bluecosm-helper
+for file in "${helper}" /usr/libexec/bluecosm-auto-login; do
     [[ "$(stat -c '%a %U' "${file}")" == "755 root" ]]
-    # Every library it needs is in the image
     libraries=$(ldd "${file}")
     [[ "${libraries}" != *"not found"* ]] || { echo "${libraries}"; exit 1; }
+    for forbidden in libwayland libvulkan libflatpak; do
+        [[ "${libraries}" != *"${forbidden}"* ]] || { echo "${file} unexpectedly links ${forbidden}"; exit 1; }
+    done
 done
 # The helper runs as root, so anything but its fixed words must fail
-if "${app[1]}" something-else; then
+if "${helper}" something-else; then
     echo "bluecosm-helper accepted an unknown action"
     exit 1
 fi
 test -s /usr/share/polkit-1/actions/io.github.mondwind.Bluecosm.policy
-test -s /usr/share/applications/io.github.mondwind.Bluecosm.desktop
 
 ### Bluecosm's desktop, turned on per user by `ujust install-bluecosm-desktop`
 for name in panel quick-settings settings saver; do

@@ -1,0 +1,19 @@
+[package]
+name = "bluecosm-quick-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Standalone Bluecosm quick settings window"
+
+[[bin]]
+name = "bluecosm-quick-settings"
+path = "src/main.rs"
+
+[dependencies]
+bluecosm-core.workspace = true
+bluecosm-ui.workspace = true
+futures.workspace = true
+iced.workspace = true
+iced_exwlshell.workspace = true
+tokio.workspace = true

@@ -1,0 +1,14 @@
+[package]
+name = "bluecosm-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Shared shell i18n domain for Bluecosm's panel, dock, and lock screen"
+
+[dependencies]
+bluecosm-core.workspace = true
+bluecosm-ui.workspace = true
+i18n-embed.workspace = true
+i18n-embed-fl.workspace = true
+rust-embed.workspace = true

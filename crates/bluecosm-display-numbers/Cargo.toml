@@ -1,0 +1,18 @@
+[package]
+name = "bluecosm-display-numbers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Overlay that shows display numbers for Bluecosm settings"
+
+[[bin]]
+name = "bluecosm-display-numbers"
+path = "src/main.rs"
+
+[dependencies]
+bluecosm-core.workspace = true
+bluecosm-ui.workspace = true
+iced.workspace = true
+iced_exwlshell.workspace = true
+tokio.workspace = true
