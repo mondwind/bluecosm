@@ -438,6 +438,8 @@ mod tests {
             is_terminal: false,
             is_hidden: false,
             flatpak: None,
+            also: Vec::new(),
+            class: None,
         }
     }
 

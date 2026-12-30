@@ -9,7 +9,7 @@ use std::{
     sync::Once,
 };
 
-use cosmic_bg_config::{Color as Paint, Gradient};
+use cosmic_bg_config::{Color as Paint, Gradient, ScalingMode};
 use iced::{Color, Degrees, Size, gradient::Linear, widget::image::Handle};
 use image::{
     DynamicImage, ImageBuffer, ImageDecoder as _, ImageReader, Rgb, RgbImage, Rgba, RgbaImage,
@@ -81,13 +81,64 @@ pub fn large(path: &Path) -> Option<Handle> {
     Some(handle(DynamicImage::from(large).into_rgba8()))
 }
 
+/// A picture as it is on a display of this size, with every point of it
+pub fn whole(path: &Path, size: Size<u32>, mode: &ScalingMode) -> image::ImageResult<RgbImage> {
+    let kept = keep_as(path)?;
+    let name = kept.file_stem().unwrap_or_default().to_string_lossy();
+    let way = match mode {
+        ScalingMode::Zoom => "zoom".to_owned(),
+        ScalingMode::Stretch => "stretch".to_owned(),
+        ScalingMode::Fit(color) => format!("fit-{:?}", color.map(f32::to_bits)),
+    };
+    let kept = kept.with_file_name(format!("{name}-{}x{}-{way}.jpg", size.width, size.height));
+    if let Ok(picture) = image::open(&kept) {
+        return Ok(picture.into_rgb8());
+    }
+    let picture = fill(&decode(path)?, size, mode);
+    if let Err(why) = keep(&picture, &kept) {
+        eprintln!("{} can't be kept: {why}", kept.display());
+    }
+    Ok(picture)
+}
+
+fn fill(picture: &RgbImage, size: Size<u32>, mode: &ScalingMode) -> RgbImage {
+    use image::imageops::{FilterType::CatmullRom, crop_imm, overlay, resize};
+    let Size { width, height } = size;
+    let across = width as f32 / picture.width() as f32;
+    let down = height as f32 / picture.height() as f32;
+    let scaled = |scale: f32| {
+        let part = |length: u32| ((length as f32 * scale).round() as u32).max(1);
+        [part(picture.width()), part(picture.height())]
+    };
+    match mode {
+        ScalingMode::Stretch => resize(picture, width, height, CatmullRom),
+        ScalingMode::Zoom => {
+            let [wide, high] = scaled(across.max(down));
+            let (wide, high) = (wide.max(width), high.max(height));
+            let picture = resize(picture, wide, high, CatmullRom);
+            let (left, top) = ((wide - width) / 2, (high - height) / 2);
+            crop_imm(&picture, left, top, width, height).to_image()
+        }
+        ScalingMode::Fit(color) => {
+            let [wide, high] = scaled(across.min(down));
+            let around = color.map(|part| (part * 255.0).round() as u8);
+            let mut all = RgbImage::from_pixel(width, height, Rgb(around));
+            let picture = resize(picture, wide.min(width), high.min(height), CatmullRom);
+            let left = (width - picture.width()) / 2;
+            let top = (height - picture.height()) / 2;
+            overlay(&mut all, &picture, left.into(), top.into());
+            all
+        }
+    }
+}
+
 /// The right part of a display that is this big, up to a slanted edge. It goes on top of a whole
 /// picture. `fits` shows all of the picture, with black around it.
 pub fn dark_half(paint: Half<'_>, size: (u32, u32), fits: bool) -> Handle {
     handle(half(paint, size, fits))
 }
 
-pub(crate) fn handle(picture: RgbaImage) -> Handle {
+pub fn handle(picture: RgbaImage) -> Handle {
     Handle::from_rgba(picture.width(), picture.height(), picture.into_raw())
 }
 

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Measures what bluecosm-panel does while nobody uses the computer: how often it wakes up, and how
-# often it draws. Fails if that is more than PERFORMANCE.md allows.
+# Measures what bluecosm-panel, bluecosm-dock and bluecosm-lock do while nobody uses the computer: how often they wake
+# up, and how often they draw. Fails if that is more than PERFORMANCE.md allows.
 #
-#   checks/at-rest.sh [folder with bluecosm-panel]
+#   checks/at-rest.sh [folder with them]
 #
 # It needs sway, which runs without a screen here, and dbus-daemon. It takes almost a minute and a half.
 set -euo pipefail
 
 programs=$(realpath "${1:-target/debug}")
-# How long the panel may take to start, and how long it is watched, in seconds
+# How long they may take to start, and how long they are watched, in seconds
 start=20
 length=60
 # One new minute on the clock is in that time, which takes about 35, or 70 on a busy machine
@@ -44,35 +44,49 @@ if [[ -z "${socket}" ]]; then
     exit 1
 fi
 
-WAYLAND_DISPLAY="${socket}" WAYLAND_DEBUG=client ICED_BACKEND=tiny-skia \
-    "${programs}/bluecosm-panel" >"${root}/panel.log" 2>&1 &
-panel=$!
+names=(bluecosm-panel bluecosm-dock bluecosm-lock)
+# These show nothing until somebody needs them
+hidden=(bluecosm-lock)
+declare -A ids wakeups pictures
+for name in "${names[@]}"; do
+    WAYLAND_DISPLAY="${socket}" WAYLAND_DEBUG=client ICED_BACKEND=tiny-skia \
+        "${programs}/${name}" >"${root}/${name}.log" 2>&1 &
+    ids[${name}]=$!
+done
 
 wakeups() {
-    cat "/proc/${panel}"/task/*/status | awk '/^voluntary_ctxt_switches/ { all += $2 } END { print all }'
+    cat "/proc/${ids[$1]}"/task/*/status | awk '/^voluntary_ctxt_switches/ { all += $2 } END { print all }'
 }
 pictures() {
-    grep -c -- '-> wl_surface[#@][0-9]*\.commit' "${root}/panel.log" || true
+    grep -c -- '-> wl_surface[#@][0-9]*\.commit' "${root}/$1.log" || true
 }
 
 sleep "${start}"
-if ! kill -0 "${panel}" 2>/dev/null || (($(pictures) == 0)); then
-    grep -v '^\[' "${root}/panel.log" || true
-    echo "The panel didn't show up"
-    exit 1
-fi
-wakeups=$(wakeups)
-pictures=$(pictures)
+for name in "${names[@]}"; do
+    is_hidden=
+    [[ " ${hidden[*]} " != *" ${name} "* ]] || is_hidden=yes
+    if ! kill -0 "${ids[${name}]}" 2>/dev/null ||
+        [[ -z "${is_hidden}" && "$(pictures "${name}")" == 0 ]]; then
+        grep -v '^\[' "${root}/${name}.log" || true
+        echo "${name} didn't show up"
+        exit 1
+    fi
+    wakeups[${name}]=$(wakeups "${name}")
+    pictures[${name}]=$(pictures "${name}")
+done
 sleep "${length}"
-wakeups=$(($(wakeups) - wakeups))
-pictures=$(($(pictures) - pictures))
-
-echo "In ${length} seconds at rest, the panel woke up ${wakeups} times (at most ${most_wakeups})" \
-    "and drew ${pictures} pictures (at most ${most_pictures})."
-if ((wakeups > most_wakeups || pictures > most_pictures)); then
-    echo "Something in the panel doesn't rest. PERFORMANCE.md says what to do instead."
-    echo "What it said, and the last it told the compositor:"
-    grep -v '^\[' "${root}/panel.log" || true
-    tail -n 40 "${root}/panel.log"
-    exit 1
-fi
+failed=0
+for name in "${names[@]}"; do
+    woke=$(($(wakeups "${name}") - wakeups[${name}]))
+    drew=$(($(pictures "${name}") - pictures[${name}]))
+    echo "In ${length} seconds at rest, ${name} woke up ${woke} times (at most ${most_wakeups})" \
+        "and drew ${drew} pictures (at most ${most_pictures})."
+    if ((woke > most_wakeups || drew > most_pictures)); then
+        echo "Something in it doesn't rest. PERFORMANCE.md says what to do instead."
+        echo "What it said, and the last it told the compositor:"
+        grep -v '^\[' "${root}/${name}.log" || true
+        tail -n 40 "${root}/${name}.log"
+        failed=1
+    fi
+done
+exit "${failed}"

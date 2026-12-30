@@ -68,6 +68,8 @@ pub struct Workspace {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Window {
     pub id: ObjectId,
+    /// The same on every connection to the compositor
+    pub identifier: String,
     pub title: String,
     pub app: String,
     pub workspaces: Vec<ObjectId>,
@@ -86,6 +88,8 @@ pub enum Wish {
     /// Brings a window to the front, and its workspace too
     Show(ObjectId),
     Close(ObjectId),
+    /// Puts a window out of sight. `Show` brings it back.
+    Hide(ObjectId),
     Tile(ObjectId, bool),
 }
 
@@ -167,6 +171,11 @@ impl Asking {
                     (&known.windows, &known.seat, known.cosmic_window(id))
                 {
                     manager.activate(handle, seat);
+                }
+            }
+            Wish::Hide(id) => {
+                if let (Some(manager), Some(handle)) = (&known.windows, known.cosmic_window(id)) {
+                    manager.set_minimized(handle);
                 }
             }
             Wish::Close(id) => {
@@ -291,6 +300,7 @@ struct Space {
 struct Top {
     handle: ExtForeignToplevelHandleV1,
     cosmic: Option<ZcosmicToplevelHandleV1>,
+    identifier: String,
     title: String,
     app: String,
     spaces: Vec<ObjectId>,
@@ -376,6 +386,7 @@ impl Known {
         };
         let windows = self.tops.iter().map(|top| Window {
             id: top.handle.id(),
+            identifier: top.identifier.clone(),
             title: top.title.clone(),
             app: top.app.clone(),
             workspaces: top.spaces.clone(),
@@ -629,6 +640,7 @@ impl Dispatch<ExtForeignToplevelListV1, ()> for Listener {
             known.tops.push(Top {
                 handle: toplevel,
                 cosmic,
+                identifier: String::new(),
                 title: String::new(),
                 app: String::new(),
                 spaces: Vec::new(),
@@ -660,6 +672,7 @@ impl Dispatch<ExtForeignToplevelHandleV1, ()> for Listener {
         };
         match event {
             Event::Title { title } => known.tops[index].title = title,
+            Event::Identifier { identifier } => known.tops[index].identifier = identifier,
             Event::AppId { app_id } => known.tops[index].app = app_id,
             Event::Done => known.has_news = true,
             Event::Closed => {

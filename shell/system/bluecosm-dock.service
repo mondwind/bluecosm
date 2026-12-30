@@ -1,0 +1,18 @@
+[Unit]
+Description=Bluecosm's dock and launcher
+# Bluecosm's panel starts it, so it is there wherever that is
+PartOf=cosmic-session.target
+After=cosmic-session.target bluecosm-panel.service
+# If it keeps crashing, COSMIC's own dock and launcher come back
+StartLimitIntervalSec=60
+StartLimitBurst=4
+OnFailure=bluecosm-cosmic-dock.service
+
+[Service]
+ExecStart=/usr/bin/bluecosm-dock
+# Apps that it opened stay open
+KillMode=process
+Restart=on-failure
+# Without this, each crash and not only the last one would bring COSMIC's dock back
+RestartMode=direct
+RestartSec=2

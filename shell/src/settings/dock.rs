@@ -1,5 +1,5 @@
-//! The Dock tab: whether COSMIC's dock shows, where it is, how it looks and what is in it. The
-//! picture above shows it on all displays.
+//! The Dock tab: whether the dock shows, where it is, how it looks and what is in it. The picture
+//! above shows it on all displays. Applets only go into COSMIC's own dock.
 
 use std::{
     io,
@@ -146,6 +146,8 @@ enum Before {
 pub struct State {
     is_here: bool,
     is_on: bool,
+    /// Whether it is Bluecosm's dock, not COSMIC's
+    is_own: bool,
     follows: bool,
     /// None if COSMIC has no settings for it
     dock: Option<Dock>,
@@ -174,6 +176,7 @@ impl State {
         Self {
             is_here: false,
             is_on: false,
+            is_own: false,
             follows: false,
             dock: None,
             usual: Dock::default(),
@@ -219,6 +222,7 @@ impl State {
 
     fn read(&mut self) {
         self.is_on = dock::is_on();
+        self.is_own = dock::is_own();
         self.follows = dock::follows_panel();
         self.dock = Dock::read();
         self.usual = Dock::usual();
@@ -502,9 +506,11 @@ impl State {
             group(None, first),
             group(Some("Behavior and position"), place),
             group(Some("Style"), self.view_style(kit, dock, now)),
-            group(Some("Applets"), self.view_applets(kit, dock, now)),
         ];
-        if dock.place_of(APP_TRAY).is_some() {
+        if !self.is_own {
+            groups.push(group(Some("Applets"), self.view_applets(kit, dock, now)));
+        }
+        if self.is_own || dock.place_of(APP_TRAY).is_some() {
             groups.push(group(Some(PINNED), self.view_pinned(kit, now)));
         }
         if *dock != self.usual || self.follows {
@@ -662,7 +668,11 @@ impl State {
         });
         let lane = Lane {
             place: (),
-            name: "In the app tray",
+            name: if self.is_own {
+                "In the dock"
+            } else {
+                "In the app tray"
+            },
             chips: chips.collect(),
             empty: "Nothing pinned",
             takes_after: Some(0),

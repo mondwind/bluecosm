@@ -302,6 +302,7 @@ dependencies = [
  "image",
  "jiff 1.1.1",
  "jxl-image-rs-integration",
+ "libc",
  "notify",
  "qrcode",
  "raw-window-handle",
@@ -319,6 +320,7 @@ dependencies = [
  "xkb-data",
  "xkbcommon 0.9.0",
  "zbus",
+ "zeroize",
 ]
 
 [[package]]
