@@ -192,7 +192,7 @@ pub async fn update() -> Result<Status, Error> {
     let output = systemctl(&["start", service]).await?;
     if !output.status.success() {
         return Err(Error::Failed(format!(
-            "The update didn't finish. Details: journalctl -eu {service}"
+            "The update didn’t finish. Details: journalctl -eu {service}"
         )));
     }
     status().await

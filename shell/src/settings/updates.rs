@@ -403,7 +403,8 @@ impl State {
                     let update = button("Update now", Pill::Main, Message::Update);
                     ("An update is available", words, vec![update, check()])
                 } else if status.is_local() {
-                    let words = "It was installed from an image on a PC, and not from the published one.";
+                    let words =
+                        "It was installed from an image on a PC, and not from the published one.";
                     let title = "This system can’t find updates online";
                     (title, words.to_owned(), vec![])
                 } else if status.booted.is_some() {

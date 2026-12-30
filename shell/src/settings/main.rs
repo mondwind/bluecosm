@@ -4,8 +4,8 @@
 //! It can start on a page: `bluecosm-settings wifi`, `bluetooth`, `network`, `appearance`,
 //! `wallpaper`, `sound`, `power`, `keyboard`, `mouse`, `touchpad`, `tablet`,
 //! `notifications`, `apps`, `time`, `language`, `users`, `updates`, `previous-version`, `storage`,
-//! `optional-apps`, `about`, `panel`,
-//! `dock`, `workspaces`, `windows`, `displays` or `accessibility`. With the name of a network after `wifi`, it asks for that network's password.
+//! `optional-apps`, `about`, `panel`, `dock`, `workspaces`, `windows`, `displays` or
+//! `accessibility`. With the name of a network after `wifi`, it asks for that network's password.
 
 mod about;
 mod accessibility;

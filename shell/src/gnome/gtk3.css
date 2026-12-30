@@ -1,0 +1,37 @@
+window, popover, tooltip {
+  font-family: "FONT";
+}
+
+button.text-button {
+  border-radius: ROUND;
+  padding-left: 14px;
+  padding-right: 14px;
+  font-weight: normal;
+}
+
+button.suggested-action {
+  background-color: TINT;
+  color: TEXT;
+}
+
+button.destructive-action {
+  background-color: DANGER_FILL;
+  color: DANGER;
+}
+
+switch {
+  background-color: OFF;
+}
+
+switch slider {
+  background-color: DOTS;
+  box-shadow: none;
+}
+
+switch:checked {
+  background-color: TRACK;
+}
+
+switch:checked slider {
+  background-color: ACCENT;
+}

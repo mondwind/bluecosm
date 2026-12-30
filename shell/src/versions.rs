@@ -29,12 +29,11 @@ impl Colors {
             .font(self.strong())
             .color(self.text);
         let words = (!standing.words.is_empty()).then(|| self.explain(standing.words));
-        let line = standing.line.map(|line| {
-            container(self.progress(line)).padding(iced::padding::top(8).bottom(4))
-        });
-        let buttons = (!standing.buttons.is_empty()).then(|| {
-            container(row(standing.buttons).spacing(8)).padding(iced::padding::top(8))
-        });
+        let line = standing
+            .line
+            .map(|line| container(self.progress(line)).padding(iced::padding::top(8).bottom(4)));
+        let buttons = (!standing.buttons.is_empty())
+            .then(|| container(row(standing.buttons).spacing(8)).padding(iced::padding::top(8)));
         let content = column![title].push(words).push(line).push(buttons);
         container(content.spacing(4))
             .padding(iced::padding::top(4).right(EDGE).bottom(10).left(START))

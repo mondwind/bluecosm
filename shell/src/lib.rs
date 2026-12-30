@@ -31,6 +31,7 @@ pub mod files;
 pub mod flatpak;
 pub mod frost;
 pub mod gallery;
+pub mod gnome;
 pub mod hands;
 pub mod hour_line;
 pub mod hub;
