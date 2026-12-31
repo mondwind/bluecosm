@@ -155,6 +155,126 @@ fn run_app(
     Ok(())
 }
 
+/// Self-contained PTY relay used when the host process lacks a controlling terminal
+/// (for example after `flatpak-spawn --host` from inside a toolbox). Gives the child
+/// a real controlling `/dev/tty` so `sudo` password prompts and interactive shells work.
+const PTY_SHIM: &str = r#"
+import errno, fcntl, os, pty, select, signal, sys, termios, tty
+
+argv = sys.argv[1:]
+if not argv:
+    sys.exit(2)
+
+stdin_fd = sys.stdin.fileno()
+stdout_fd = sys.stdout.fileno()
+stdin_is_tty = os.isatty(stdin_fd)
+saved_attrs = termios.tcgetattr(stdin_fd) if stdin_is_tty else None
+
+def copy_winsize(dst_fd):
+    if not stdin_is_tty:
+        return
+    try:
+        ws = fcntl.ioctl(stdin_fd, termios.TIOCGWINSZ, b"\x00" * 8)
+        fcntl.ioctl(dst_fd, termios.TIOCSWINSZ, ws)
+    except OSError:
+        pass
+
+def write_all(fd, data):
+    view = memoryview(data)
+    while view:
+        try:
+            n = os.write(fd, view)
+            if n <= 0:
+                return
+            view = view[n:]
+        except InterruptedError:
+            continue
+        except OSError:
+            return
+
+pid, master_fd = pty.fork()
+if pid == 0:
+    try:
+        os.execvp(argv[0], argv)
+    except OSError as exc:
+        os.write(2, f"exec {argv[0]}: {exc}\n".encode())
+        os._exit(127)
+
+copy_winsize(master_fd)
+def on_winch(_signum, _frame):
+    copy_winsize(master_fd)
+signal.signal(signal.SIGWINCH, on_winch)
+
+try:
+    if stdin_is_tty:
+        tty.setraw(stdin_fd)
+    watch_fds = [master_fd]
+    if stdin_is_tty:
+        watch_fds.append(stdin_fd)
+    while True:
+        try:
+            readable, _, _ = select.select(watch_fds, [], [])
+        except InterruptedError:
+            continue
+        if master_fd in readable:
+            try:
+                data = os.read(master_fd, 4096)
+            except InterruptedError:
+                continue
+            except OSError as exc:
+                if exc.errno == errno.EIO:
+                    break
+                raise
+            if not data:
+                break
+            write_all(stdout_fd, data)
+        if stdin_fd in readable:
+            try:
+                data = os.read(stdin_fd, 4096)
+            except InterruptedError:
+                continue
+            except OSError:
+                watch_fds = [master_fd]
+                continue
+            if not data:
+                watch_fds = [master_fd]
+                continue
+            write_all(master_fd, data)
+finally:
+    if saved_attrs is not None:
+        termios.tcsetattr(stdin_fd, termios.TCSADRAIN, saved_attrs)
+    try:
+        os.close(master_fd)
+    except OSError:
+        pass
+
+_, status = os.waitpid(pid, 0)
+code = os.waitstatus_to_exitcode(status)
+if code < 0:
+    code = 128 + (-code)
+sys.exit(code)
+"#;
+
+fn has_controlling_tty() -> bool {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty")
+        .is_ok()
+}
+
+fn interactive_command(program: &str, args: &[String], use_pty_shim: bool) -> Command {
+    if use_pty_shim {
+        let mut cmd = Command::new("python3");
+        cmd.arg("-c").arg(PTY_SHIM).arg(program).args(args);
+        cmd
+    } else {
+        let mut cmd = Command::new(program);
+        cmd.args(args);
+        cmd
+    }
+}
+
 fn run_interactive(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     cmd: &InteractiveCmd,
@@ -168,8 +288,8 @@ fn run_interactive(
     println!("$ {} {}\n", cmd.program, cmd.args.join(" "));
     let _ = io::stdout().flush();
 
-    let status = Command::new(&cmd.program)
-        .args(&cmd.args)
+    let use_pty = !has_controlling_tty();
+    let status = interactive_command(&cmd.program, &cmd.args, use_pty)
         .envs(cmd.envs.iter().map(|(k, v)| (k, v)))
         .current_dir(cwd)
         .status();
@@ -842,5 +962,42 @@ fn handle_key(
             }
             _ => {}
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pty_shim_provides_controlling_tty_and_propagates_exit_codes() {
+        let ok = Command::new("setsid")
+            .args([
+                "-w",
+                "python3",
+                "-c",
+                PTY_SHIM,
+                "bash",
+                "-c",
+                "test -r /dev/tty && test -w /dev/tty && echo CHILD_TTY_OK",
+            ])
+            .output()
+            .expect("run pty shim under setsid");
+        assert!(
+            ok.status.success(),
+            "expected success, stderr={}",
+            String::from_utf8_lossy(&ok.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&ok.stdout);
+        assert!(
+            stdout.contains("CHILD_TTY_OK"),
+            "missing marker in stdout={stdout:?}"
+        );
+
+        let fail = Command::new("setsid")
+            .args(["-w", "python3", "-c", PTY_SHIM, "bash", "-c", "exit 42"])
+            .status()
+            .expect("run failing command via pty shim");
+        assert_eq!(fail.code(), Some(42));
     }
 }
