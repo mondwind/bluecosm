@@ -170,8 +170,10 @@ just build       # builds localhost/bluecosm:testing
 The first build downloads the whole COSMIC base image, so it takes a while.
 Later builds reuse it.
 
-`just build` doesn't check the base image's signature. The GitHub workflow
-does. To check it by hand:
+`just build` resolves and Cosign-verifies `BASE_IMAGE` by default using
+`skopeo` and `cosign`. Pass `SKIP_BASE_VERIFY=1` if you explicitly want an
+unverified local build (for example, offline or outside the toolbox). To verify
+by hand:
 
 **toolbox**
 
@@ -289,6 +291,18 @@ If something fails:
 - **`/dev/kvm` errors:** see the check in step 1.
 - **Disk full:** `podman image prune` clears old builds. The VM steps keep a
   second copy for root, which `sudo podman image prune` clears.
+
+### Fast iteration (TUI, live sync, UI preview, PRs & VM cleanup)
+
+```sh
+just dev                 # interactive ratatui workbench (worktrees, PRs, VMs, preview)
+just preview appearance  # launch bluecosm-settings directly on host (~2s, no VM)
+just vm-sync             # incremental cargo build + bootc usr-overlay into VM (~5-20s)
+just vm-pr 64            # fetch PR #64 into output/worktrees/pr-64 and auto sync/build
+just vm-bootstrap        # create a fresh base VM directly from GHCR (no local image build)
+just vm-list             # show all Bluecosm VMs, live overlays, ports, and disk usage
+just vm-prune            # delete shut-off non-default VMs, orphans, and PR worktrees
+```
 
 ## 8. Rust (needed for the Bluecosm app and desktop)
 

@@ -14,7 +14,7 @@ LABEL com.github.containers.toolbox="true" \
       summary="Work on the Bluecosm image and its COSMIC apps on Fedora 45"
 
 # Same version as the build workflow. Fedora doesn't package cosign.
-ARG COSIGN_VERSION=3.1.5
+ARG COSIGN_VERSION=3.1.7
 
 RUN dnf -y install \
         # image work: recipes, script checks, looking at registries

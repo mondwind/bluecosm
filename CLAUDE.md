@@ -5,7 +5,12 @@ Use the `bluecosm` toolbox for this repo, not `arachne`: run commands with
 host's. This overrides the global rule, for this repo only.
 
 - Quick checks: `just check` and `just lint`.
-- After changing the image: `just vm-new` builds the worktree into a fresh VM
+- Fast dev workbench (ratatui TUI): `just dev` (worktrees, remote PRs, VMs, local UI preview).
+- Instant settings preview without a VM (~2s): `just preview [page]`.
+- Fast live VM iteration (~5-20s): `just vm-sync` (incremental Rust build + `bootc usr-overlay`).
+- Remote PR testing: `just vm-pr <num>` (auto-selects fast sync vs full build in a managed worktree).
+- VM hygiene: `just vm-list` and `just vm-prune` (`--all` to include shut-off default VM).
+- After changing OS/image layers: `just vm-new` builds the worktree into a fresh VM
   without sudo, then `just vm-test`. Look at `just vm-screenshot` for anything
   visible.
 - `just vm-new` takes 10 minutes or more: run it in the background, with no time

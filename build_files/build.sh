@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -ouex pipefail
 
+# Optional CI-persisted DNF cache mounted outside /var/cache so it is not shadowed.
+if [[ -d /dnf-cache ]]; then
+    dnf5 config-manager setopt cachedir=/dnf-cache keepcache=1
+fi
+
 cp -av /ctx/system_files/. /
 cp -av /ctx/shell/. /
 cp -av /ctx/brew/. /
@@ -96,5 +101,3 @@ systemctl enable uupd.timer
 # As Bluefin does. After the last packages, because they can bring a newer SELinux policy, which undoes this.
 sed -i 's|^/var/home[[:space:]]\+/home$|/home /var/home|' \
     /etc/selinux/targeted/contexts/files/file_contexts.subs_dist
-
-/ctx/tests.sh

@@ -1,4 +1,5 @@
-# Overridden by `just build`, which passes the digest whose signature it checked.
+# Overridden by `just build` and CI, which resolve and Cosign-verify the digest
+# (pass SKIP_BASE_VERIFY=1 for local unverified builds).
 ARG BASE_IMAGE="quay.io/fedora-remix-atomic-desktops-preview/cosmic:45"
 
 # Build scripts and files, mounted during the build and not kept in the image
@@ -17,14 +18,32 @@ COPY --from=ghcr.io/ublue-os/brew:latest@sha256:f125ff47eccf26582d808605a6ec432e
 
 FROM ${BASE_IMAGE}
 
+ARG IMAGE_NAME="bluecosm"
+ARG IMAGE_VENDOR="mondwind"
+ARG IMAGE_TAG="testing"
+ARG SHA_HEAD_SHORT=""
+ARG VERSION=""
 # "true" builds an image with COSMIC's own window manager if Bluecosm's is for another version of COSMIC.
 # Otherwise that stops the build. See compositor/README.md.
 ARG ALLOW_COSMIC_COMPOSITOR=""
 
+# Online build phase: packages, overlays, compositor, and system configuration.
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \
+    --mount=type=tmpfs,dst=/run \
     /ctx/build.sh
 
-RUN bootc container lint
+# Offline finalization phase: metadata stamping, cleanup, and invariant tests.
+RUN --network=none \
+    --mount=type=bind,from=ctx,source=/,target=/ctx \
+    --mount=type=tmpfs,dst=/tmp \
+    --mount=type=tmpfs,dst=/run \
+    /ctx/image-info.sh \
+    && /ctx/cleanup.sh \
+    && /ctx/tests.sh
+
+RUN --network=none \
+    --mount=type=tmpfs,dst=/run \
+    bootc container lint --fatal-warnings --no-truncate

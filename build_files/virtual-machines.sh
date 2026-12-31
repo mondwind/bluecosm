@@ -11,7 +11,7 @@ dnf5 install -y libvirt-daemon-kvm libvirt-daemon-config-network libvirt-client 
 
 # An update of the image doesn't bring new folders in /var to an installed system, so
 # list the ones these packages need. systemd creates what is missing at each start.
-rpm -qa 'libvirt*' 'swtpm*' \
+rpm -qa 'libvirt*' 'swtpm*' 'iscsi*' \
     --qf '[%{FILEMODES:octal} %{FILEUSERNAME} %{FILEGROUPNAME} %{FILENAMES}\n]' |
     awk '$1 ~ /^0?4[0-7]{4}$/ && $4 ~ /^\/var\/(lib|log|cache)\// {
         print "d", $4, substr($1, length($1) - 3), $2, $3, "-" }' |
