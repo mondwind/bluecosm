@@ -5,7 +5,10 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use crate::data::{PullRequest, VmEntry, Worktree, load_prs, load_vms, load_worktrees};
+use crate::data::{
+    CiRun, DiskArtifact, PullRequest, VmEntry, Worktree, load_ci_runs, load_disk_artifacts,
+    load_prs, load_vms, load_worktrees,
+};
 
 /// Events sent from background workers back to the main TUI loop.
 pub enum Event {
@@ -21,6 +24,8 @@ pub enum Event {
     WorktreesLoaded(Vec<Worktree>),
     PrsLoaded(Result<Vec<PullRequest>, String>),
     VmsLoaded(Result<Vec<VmEntry>, String>),
+    ArtifactsLoaded(Vec<DiskArtifact>),
+    CiRunsLoaded(Result<Vec<CiRun>, String>),
 }
 
 /// Handle to cancel a currently running background subprocess.
@@ -50,7 +55,7 @@ impl ActiveProcess {
     }
 }
 
-/// Spawn non-blocking refresh threads for worktrees, remote PRs, and VMs.
+/// Spawn non-blocking refresh threads for worktrees, remote PRs, VMs, artifacts, and CI runs.
 pub fn spawn_refresh(repo: &Path, tx: Sender<Event>) {
     let r1 = repo.to_path_buf();
     let t1 = tx.clone();
@@ -65,8 +70,21 @@ pub fn spawn_refresh(repo: &Path, tx: Sender<Event>) {
     });
 
     let r3 = repo.to_path_buf();
+    let t3 = tx.clone();
     thread::spawn(move || {
-        let _ = tx.send(Event::VmsLoaded(load_vms(&r3)));
+        let _ = t3.send(Event::VmsLoaded(load_vms(&r3)));
+    });
+
+    let r4 = repo.to_path_buf();
+    let t4 = tx.clone();
+    thread::spawn(move || {
+        let _ = t4.send(Event::ArtifactsLoaded(load_disk_artifacts(&r4)));
+    });
+
+    let r5 = repo.to_path_buf();
+    let t5 = tx.clone();
+    thread::spawn(move || {
+        let _ = t5.send(Event::CiRunsLoaded(load_ci_runs(&r5)));
     });
 }
 

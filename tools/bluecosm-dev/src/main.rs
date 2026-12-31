@@ -3,11 +3,12 @@ mod data;
 mod runner;
 mod ui;
 
-use std::io;
+use std::io::{self, Write};
+use std::process::Command;
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
-use app::{App, ConfirmAction, Modal, Tab, TaskState, filtered_pages_for};
+use app::{App, ConfirmAction, InteractiveCmd, Modal, Tab, TaskState, filtered_pages_for};
 use crossterm::event::{self, Event as TermEvent, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::execute;
 use crossterm::terminal::{
@@ -101,7 +102,34 @@ fn run_app(
                         app.vm_error = Some(err);
                     }
                 },
+                Event::ArtifactsLoaded(arts) => {
+                    app.artifacts = arts;
+                }
+                Event::CiRunsLoaded(res) => match res {
+                    Ok(runs) => {
+                        app.ci_error = None;
+                        app.ci_runs = runs;
+                    }
+                    Err(err) => {
+                        app.ci_error = Some(err);
+                    }
+                },
             }
+        }
+
+        if let Some(cmd) = app.pending_interactive.take() {
+            let (success, code) = run_interactive(terminal, &cmd, &app.repo)?;
+            let summary = if success {
+                format!("{} done", cmd.label)
+            } else {
+                match code {
+                    Some(c) => format!("{} failed (exit {c})", cmd.label),
+                    None => format!("{} failed", cmd.label),
+                }
+            };
+            app.push_log(!success, format!("── {summary} ──"));
+            app.status_banner = Some((success, summary));
+            spawn_refresh(&app.repo, tx.clone());
         }
 
         terminal.draw(|f| ui::draw(f, &app))?;
@@ -127,9 +155,57 @@ fn run_app(
     Ok(())
 }
 
-fn launch_task(
+fn run_interactive(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    cmd: &InteractiveCmd,
+    cwd: &std::path::Path,
+) -> io::Result<(bool, Option<i32>)> {
+    disable_raw_mode()?;
+    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+    terminal.show_cursor()?;
+
+    println!("\n── Running interactively: {} ──", cmd.label);
+    println!("$ {} {}\n", cmd.program, cmd.args.join(" "));
+    let _ = io::stdout().flush();
+
+    let status = Command::new(&cmd.program)
+        .args(&cmd.args)
+        .envs(cmd.envs.iter().map(|(k, v)| (k, v)))
+        .current_dir(cwd)
+        .status();
+
+    let result = match status {
+        Ok(st) => {
+            if st.success() {
+                println!("\n── Finished cleanly ──");
+            } else {
+                println!("\n── Exited with status {} ──", st);
+            }
+            (st.success(), st.code())
+        }
+        Err(err) => {
+            println!("\n── Failed to run command: {err} ──");
+            (false, None)
+        }
+    };
+
+    print!("Press Enter to return to bluecosm-dev...");
+    let _ = io::stdout().flush();
+    let mut line = String::new();
+    let _ = io::stdin().read_line(&mut line);
+
+    enable_raw_mode()?;
+    execute!(terminal.backend_mut(), EnterAlternateScreen)?;
+    terminal.hide_cursor()?;
+    terminal.clear()?;
+
+    Ok(result)
+}
+
+fn launch_program(
     app: &mut App,
     label: impl Into<String>,
+    program: impl Into<String>,
     args: Vec<String>,
     envs: Vec<(String, String)>,
     handle: &ActiveProcess,
@@ -143,7 +219,7 @@ fn launch_task(
         return;
     }
     let label = label.into();
-    let script = app.repo.join("tools/vm.sh").to_string_lossy().to_string();
+    let program = program.into();
     app.status_banner = None;
     app.active_task = Some(TaskState {
         label: label.clone(),
@@ -151,13 +227,150 @@ fn launch_task(
     });
     spawn_command(
         label,
-        script,
+        program,
         args,
         envs,
         app.repo.clone(),
         handle.clone(),
         tx.clone(),
     );
+}
+
+fn launch_task(
+    app: &mut App,
+    label: impl Into<String>,
+    args: Vec<String>,
+    envs: Vec<(String, String)>,
+    handle: &ActiveProcess,
+    tx: &Sender<Event>,
+) {
+    let script = app.repo.join("tools/vm.sh").to_string_lossy().to_string();
+    launch_program(app, label, script, args, envs, handle, tx);
+}
+
+fn queue_interactive(
+    app: &mut App,
+    label: impl Into<String>,
+    program: impl Into<String>,
+    args: Vec<String>,
+    envs: Vec<(String, String)>,
+) {
+    if app.active_task.is_some() {
+        app.push_log(
+            true,
+            "A task is already running (press Ctrl+C to cancel it).".into(),
+        );
+        return;
+    }
+    app.pending_interactive = Some(InteractiveCmd {
+        label: label.into(),
+        program: program.into(),
+        args,
+        envs,
+    });
+}
+
+fn build_command_for(action_id: &str, repo: &std::path::Path) -> Option<(String, Vec<String>)> {
+    let vm_sh = repo.join("tools/vm.sh").to_string_lossy().to_string();
+    let cmd = match action_id {
+        "build-iso" => ("just".to_owned(), vec!["build-iso".to_owned()]),
+        "rebuild-iso" => (
+            "bash".to_owned(),
+            vec![
+                "-c".to_owned(),
+                "toolbox run -c bluecosm just build && just build-iso".to_owned(),
+            ],
+        ),
+        "build-qcow2" => ("just".to_owned(), vec!["build-qcow2".to_owned()]),
+        "build-raw" => ("just".to_owned(), vec!["build-raw".to_owned()]),
+        "cloud-iso" => (
+            "gh".to_owned(),
+            vec![
+                "workflow".to_owned(),
+                "run".to_owned(),
+                "build-disk.yml".to_owned(),
+                "-f".to_owned(),
+                "disk-type=anaconda-iso".to_owned(),
+            ],
+        ),
+        "cloud-qcow2" => (
+            "gh".to_owned(),
+            vec![
+                "workflow".to_owned(),
+                "run".to_owned(),
+                "build-disk.yml".to_owned(),
+                "-f".to_owned(),
+                "disk-type=qcow2".to_owned(),
+            ],
+        ),
+        "build-image" => (
+            "toolbox".to_owned(),
+            vec![
+                "run".to_owned(),
+                "-c".to_owned(),
+                "bluecosm".to_owned(),
+                "just".to_owned(),
+                "build".to_owned(),
+            ],
+        ),
+        "build-image-local" => (vm_sh, vec!["build-local".to_owned()]),
+        "rechunk" => (
+            "toolbox".to_owned(),
+            vec![
+                "run".to_owned(),
+                "-c".to_owned(),
+                "bluecosm".to_owned(),
+                "just".to_owned(),
+                "rechunk".to_owned(),
+            ],
+        ),
+        "rebuild-toolbox" => (
+            "bash".to_owned(),
+            vec![
+                "-c".to_owned(),
+                "toolbox rm -f bluecosm || true; podman build --pull -t localhost/bluecosm-toolbox:45 tools/toolbox && toolbox create --image localhost/bluecosm-toolbox:45 bluecosm".to_owned(),
+            ],
+        ),
+        "podman-prune" => (
+            "podman".to_owned(),
+            vec!["image".to_owned(), "prune".to_owned(), "-f".to_owned()],
+        ),
+        "quick-lint" => (
+            "toolbox".to_owned(),
+            vec![
+                "run".to_owned(),
+                "-c".to_owned(),
+                "bluecosm".to_owned(),
+                "bash".to_owned(),
+                "-lc".to_owned(),
+                "just check && just lint".to_owned(),
+            ],
+        ),
+        "rust-checks" => (
+            "toolbox".to_owned(),
+            vec![
+                "run".to_owned(),
+                "-c".to_owned(),
+                "bluecosm".to_owned(),
+                "bash".to_owned(),
+                "-lc".to_owned(),
+                "cargo fmt --check && cargo clippy --all-targets --locked -- --deny warnings && cargo test --locked".to_owned(),
+            ],
+        ),
+        "format-all" => (
+            "toolbox".to_owned(),
+            vec![
+                "run".to_owned(),
+                "-c".to_owned(),
+                "bluecosm".to_owned(),
+                "bash".to_owned(),
+                "-lc".to_owned(),
+                "just fix && just format && cargo fmt".to_owned(),
+            ],
+        ),
+        _ => return None,
+    };
+    Some(cmd)
 }
 
 fn vm_env_for(vm_name: &str) -> Vec<(String, String)> {
@@ -214,6 +427,22 @@ fn handle_key(
                                 args.push("--all".into());
                             }
                             launch_task(app, "prune VMs", args, Vec::new(), handle, tx);
+                        }
+                        ConfirmAction::CleanDiskArtifacts => {
+                            launch_program(
+                                app,
+                                "clean disk artifacts",
+                                "rm",
+                                vec![
+                                    "-rf".into(),
+                                    "output/bootiso".into(),
+                                    "output/qcow2".into(),
+                                    "output/raw".into(),
+                                ],
+                                Vec::new(),
+                                handle,
+                                tx,
+                            );
                         }
                     }
                 }
@@ -314,10 +543,14 @@ fn handle_key(
             return;
         }
         KeyCode::Char('2') => {
-            app.tab = Tab::Vms;
+            app.tab = Tab::Build;
             return;
         }
         KeyCode::Char('3') => {
+            app.tab = Tab::Vms;
+            return;
+        }
+        KeyCode::Char('4') => {
             app.tab = Tab::Preview;
             return;
         }
@@ -342,7 +575,10 @@ fn handle_key(
             return;
         }
         KeyCode::Char('r') => {
-            app.push_log(false, "Refreshing worktrees, PRs, and VMs...".into());
+            app.push_log(
+                false,
+                "Refreshing worktrees, PRs, VMs, artifacts, and CI runs...".into(),
+            );
             spawn_refresh(&app.repo, tx.clone());
             return;
         }
@@ -452,6 +688,41 @@ fn handle_key(
             }
             _ => {}
         },
+        Tab::Build => match code {
+            KeyCode::Enter => {
+                if let Some(action) = app.selected_build_action()
+                    && let Some((program, args)) = build_command_for(action.id, &app.repo)
+                {
+                    if action.interactive {
+                        queue_interactive(app, action.title, program, args, Vec::new());
+                    } else {
+                        launch_program(app, action.title, program, args, Vec::new(), handle, tx);
+                    }
+                }
+            }
+            KeyCode::Char('I') => {
+                queue_interactive(
+                    app,
+                    "run-vm-iso",
+                    "just",
+                    vec!["run-vm-iso".into()],
+                    Vec::new(),
+                );
+            }
+            KeyCode::Char('Q') => {
+                queue_interactive(
+                    app,
+                    "run-vm-qcow2",
+                    "just",
+                    vec!["run-vm-qcow2".into()],
+                    Vec::new(),
+                );
+            }
+            KeyCode::Char('D') => {
+                app.modal = Modal::Confirm(ConfirmAction::CleanDiskArtifacts);
+            }
+            _ => {}
+        },
         Tab::Vms => {
             if code == KeyCode::Char('P') {
                 app.modal = Modal::Confirm(ConfirmAction::PruneStale { all: false });
@@ -534,6 +805,16 @@ fn handle_key(
                 }
                 KeyCode::Char('d') => {
                     app.modal = Modal::Confirm(ConfirmAction::DeleteVm(vm.name));
+                }
+                KeyCode::Char('S') => {
+                    let script = app.repo.join("tools/vm.sh").to_string_lossy().to_string();
+                    queue_interactive(
+                        app,
+                        format!("ssh {}", vm.name),
+                        script,
+                        vec!["ssh".into()],
+                        vm_env_for(&vm.name),
+                    );
                 }
                 _ => {}
             }

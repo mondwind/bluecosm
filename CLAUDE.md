@@ -26,6 +26,7 @@ Details: `docs/dev-environment.md`.
 ## Dev TUI (`tools/bluecosm-dev`)
 
 - Standalone Rust crate (`ratatui` + `crossterm`) with its own `[workspace]` table and `Cargo.lock`. **Never** add it to the root `Cargo.toml` — that invalidates `.github/parts.sh`'s `shell` hash and pulls TUI deps into the OS image workspace.
+- 4 tabs: **1 Sources** (worktrees & PRs), **2 Build & Artifacts** (ISO/QCOW2/RAW builds, GH Actions dispatch, container/toolbox builds, lint/test/format checks, local artifacts, recent CI runs), **3 VMs & Disks** (incl. `[S]` interactive root SSH shell), **4 Preview Studio** (instant host `bluecosm-settings`). Actions requiring `sudo` or an interactive shell suspend the TUI cleanly onto the real TTY and return on Enter.
 - Launch via `just dev` (`tools/dev.sh`), which hops to the host from the toolbox so `virsh`/`virt-manager` work and auto-rebuilds when `tools/bluecosm-dev/src/` or `tools/bluecosm-dev/Cargo.toml` is newer than the release binary.
 - After lockfile-only dependency updates (`cargo update --manifest-path tools/bluecosm-dev/Cargo.toml`), run `cargo build --release --manifest-path tools/bluecosm-dev/Cargo.toml` once (since `tools/dev.sh` only watches `src/` and `Cargo.toml`).
 - Keep `PREVIEW_PAGES` and `classify_pr_files()` in `tools/bluecosm-dev/src/data.rs` in sync when adding new `bluecosm-settings` pages or changing `pr_vm()` heuristics in `tools/vm.sh`.

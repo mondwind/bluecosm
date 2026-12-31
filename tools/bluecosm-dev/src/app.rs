@@ -2,13 +2,17 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::data::{LOCALE_PRESETS, PREVIEW_PAGES, PullRequest, SourceItem, VmEntry, Worktree};
+use crate::data::{
+    BUILD_ACTIONS, BuildAction, CiRun, DiskArtifact, LOCALE_PRESETS, PREVIEW_PAGES, PullRequest,
+    SourceItem, VmEntry, Worktree,
+};
 
 const MAX_LOG_LINES: usize = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Sources,
+    Build,
     Vms,
     Preview,
 }
@@ -16,7 +20,8 @@ pub enum Tab {
 impl Tab {
     pub fn next(self) -> Self {
         match self {
-            Self::Sources => Self::Vms,
+            Self::Sources => Self::Build,
+            Self::Build => Self::Vms,
             Self::Vms => Self::Preview,
             Self::Preview => Self::Sources,
         }
@@ -25,7 +30,8 @@ impl Tab {
     pub fn prev(self) -> Self {
         match self {
             Self::Sources => Self::Preview,
-            Self::Vms => Self::Sources,
+            Self::Build => Self::Sources,
+            Self::Vms => Self::Build,
             Self::Preview => Self::Vms,
         }
     }
@@ -60,6 +66,15 @@ impl PreviewColumn {
 pub enum ConfirmAction {
     DeleteVm(String),
     PruneStale { all: bool },
+    CleanDiskArtifacts,
+}
+
+#[derive(Debug, Clone)]
+pub struct InteractiveCmd {
+    pub label: String,
+    pub program: String,
+    pub args: Vec<String>,
+    pub envs: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -93,6 +108,12 @@ pub struct App {
     pub pr_error: Option<String>,
     pub source_idx: usize,
 
+    // Build & Artifacts
+    pub build_idx: usize,
+    pub artifacts: Vec<DiskArtifact>,
+    pub ci_runs: Vec<CiRun>,
+    pub ci_error: Option<String>,
+
     // VMs
     pub vms: Vec<VmEntry>,
     pub vm_error: Option<String>,
@@ -111,6 +132,7 @@ pub struct App {
     pub log_expanded: bool,
     pub log_scroll: usize,
     pub active_task: Option<TaskState>,
+    pub pending_interactive: Option<InteractiveCmd>,
     pub status_banner: Option<(bool, String)>,
 
     // Modal
@@ -133,6 +155,10 @@ impl App {
             prs: Vec::new(),
             pr_error: None,
             source_idx: 0,
+            build_idx: 0,
+            artifacts: Vec::new(),
+            ci_runs: Vec::new(),
+            ci_error: None,
             vms: Vec::new(),
             vm_error: None,
             vm_idx: 0,
@@ -146,6 +172,7 @@ impl App {
             log_expanded: false,
             log_scroll: 0,
             active_task: None,
+            pending_interactive: None,
             status_banner: None,
             modal: Modal::None,
         }
@@ -164,6 +191,10 @@ impl App {
 
     pub fn selected_source(&self) -> Option<SourceItem> {
         self.sources().into_iter().nth(self.source_idx)
+    }
+
+    pub fn selected_build_action(&self) -> Option<BuildAction> {
+        BUILD_ACTIONS.get(self.build_idx).copied()
     }
 
     pub fn selected_vm(&self) -> Option<&VmEntry> {
@@ -231,6 +262,10 @@ impl App {
         }
     }
 
+    pub fn total_artifact_bytes(&self) -> u64 {
+        self.artifacts.iter().map(|a| a.size_bytes).sum()
+    }
+
     pub fn total_vm_bytes(&self) -> u64 {
         self.vms.iter().map(|v| v.size_bytes).sum()
     }
@@ -248,6 +283,9 @@ impl App {
         match self.tab {
             Tab::Sources => {
                 self.source_idx = self.source_idx.saturating_sub(1);
+            }
+            Tab::Build => {
+                self.build_idx = self.build_idx.saturating_sub(1);
             }
             Tab::Vms => {
                 self.vm_idx = self.vm_idx.saturating_sub(1);
@@ -272,6 +310,11 @@ impl App {
                 let len = self.sources().len();
                 if self.source_idx + 1 < len {
                     self.source_idx += 1;
+                }
+            }
+            Tab::Build => {
+                if self.build_idx + 1 < BUILD_ACTIONS.len() {
+                    self.build_idx += 1;
                 }
             }
             Tab::Vms => {
@@ -331,7 +374,8 @@ mod tests {
 
     #[test]
     fn tabs_cycle_properly() {
-        assert_eq!(Tab::Sources.next(), Tab::Vms);
+        assert_eq!(Tab::Sources.next(), Tab::Build);
+        assert_eq!(Tab::Build.next(), Tab::Vms);
         assert_eq!(Tab::Vms.next(), Tab::Preview);
         assert_eq!(Tab::Preview.next(), Tab::Sources);
         assert_eq!(Tab::Sources.prev(), Tab::Preview);

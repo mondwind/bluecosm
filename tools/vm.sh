@@ -165,6 +165,22 @@ build_part() {
     fi
 }
 
+build_local_image() {
+    [[ -d "${worktree}" ]] || die "worktree does not exist: ${worktree}"
+    local parts=()
+    build_part shell shell/Containerfile . "${worktree}"
+    parts+=("--build-context=ghcr.io/mondwind/bluecosm-shell:latest=container-image://localhost/bluecosm-shell:worktree")
+    build_part comp compositor/Containerfile compositor "${worktree}"
+    parts+=("--build-context=ghcr.io/mondwind/bluecosm-comp:latest=container-image://localhost/bluecosm-comp:worktree")
+    (
+        cd "${worktree}"
+        toolbox run -c bluecosm env \
+            SKIP_BASE_VERIFY="${SKIP_BASE_VERIFY:-0}" \
+            EXTRA_BUILD_ARGS="${parts[*]}" \
+            just build
+    )
+}
+
 make_disk() {
     command -v bcvk >/dev/null || die "bcvk is missing. On the host: sudo dnf install bcvk"
     [[ -d "${worktree}" ]] || die "worktree does not exist: ${worktree}"
@@ -675,6 +691,7 @@ usage() {
     cat <<'USAGE'
 tools/vm.sh [--worktree PATH] COMMAND
   new                build the worktree into a fresh VM and start it (replaces the old VM)
+  build-local        build the OS container image using local shell/compositor parts
   bootstrap          create a fresh base VM directly from ghcr.io/mondwind/bluecosm:testing
   sync [--release]   incremental Rust build + live bootc usr-overlay deploy into the VM (~5-20s)
   pr NUM [--full|--sync]
@@ -716,6 +733,9 @@ case "${command}" in
     new)
         make_disk
         start
+        ;;
+    build-local)
+        build_local_image
         ;;
     bootstrap)
         bootstrap_disk

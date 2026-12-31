@@ -8,7 +8,7 @@ use ratatui::widgets::{
 };
 
 use crate::app::{App, ConfirmAction, Modal, PreviewColumn, Tab, filtered_pages_for};
-use crate::data::{LOCALE_PRESETS, PrMode, SourceItem, format_bytes};
+use crate::data::{BUILD_ACTIONS, LOCALE_PRESETS, PrMode, SourceItem, format_bytes};
 
 const ACCENT: Color = Color::Rgb(56, 189, 248); // Sky cyan
 const INDIGO: Color = Color::Rgb(129, 140, 248); // Cosmic indigo
@@ -40,6 +40,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     draw_header(frame, app, chunks[0]);
     match app.tab {
         Tab::Sources => draw_sources(frame, app, chunks[1]),
+        Tab::Build => draw_build(frame, app, chunks[1]),
         Tab::Vms => draw_vms(frame, app, chunks[1]),
         Tab::Preview => draw_preview(frame, app, chunks[1]),
     }
@@ -81,9 +82,11 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
         Span::styled("│ ", Style::default().fg(BORDER)),
         Span::styled(" 1 Sources ", tab_style(app.tab == Tab::Sources)),
         Span::raw(" "),
-        Span::styled(" 2 VMs & Disks ", tab_style(app.tab == Tab::Vms)),
+        Span::styled(" 2 Build & Artifacts ", tab_style(app.tab == Tab::Build)),
         Span::raw(" "),
-        Span::styled(" 3 Preview Studio ", tab_style(app.tab == Tab::Preview)),
+        Span::styled(" 3 VMs & Disks ", tab_style(app.tab == Tab::Vms)),
+        Span::raw(" "),
+        Span::styled(" 4 Preview ", tab_style(app.tab == Tab::Preview)),
     ]);
 
     let right_spans = if let Some(task) = &app.active_task {
@@ -564,9 +567,203 @@ fn draw_vms(frame: &mut Frame, app: &App, area: Rect) {
             "[B] ",
             Style::default().fg(INDIGO).add_modifier(Modifier::BOLD),
         ),
-        Span::raw("Bootstrap GHCR"),
+        Span::raw("Bootstrap  "),
+        Span::styled(
+            "[S] ",
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("SSH"),
     ]);
     frame.render_widget(Paragraph::new(actions), layout[2]);
+}
+
+fn draw_build(frame: &mut Frame, app: &App, area: Rect) {
+    let panes = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(54), Constraint::Percentage(46)])
+        .split(area);
+
+    let left_rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(8), Constraint::Length(4)])
+        .split(panes[0]);
+
+    let items: Vec<ListItem> = BUILD_ACTIONS
+        .iter()
+        .map(|a| {
+            let badge_col = match a.badge {
+                "sudo" => AMBER,
+                "cloud" => INDIGO,
+                "toolbox" => ACCENT,
+                _ => GREEN,
+            };
+            let cat_col = match a.category {
+                "Disk & Installer" => AMBER,
+                "Container & Toolbox" => INDIGO,
+                _ => GREEN,
+            };
+            ListItem::new(Line::from(vec![
+                Span::styled(format!("[{:^7}] ", a.badge), Style::default().fg(badge_col)),
+                Span::styled(
+                    a.title,
+                    Style::default()
+                        .fg(Color::White)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(format!("  · {}", a.category), Style::default().fg(cat_col)),
+            ]))
+        })
+        .collect();
+
+    let mut state = ListState::default();
+    state.select(Some(app.build_idx));
+    let list = List::new(items)
+        .block(
+            Block::default()
+                .title(" Build, Disk & Check Actions ([Enter] run) ")
+                .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(ACCENT)),
+        )
+        .highlight_style(Style::default().bg(SURFACE).add_modifier(Modifier::BOLD))
+        .highlight_symbol("▸ ");
+    frame.render_stateful_widget(list, left_rows[0], &mut state);
+
+    let desc_lines = match app.selected_build_action() {
+        Some(a) => vec![
+            Line::from(vec![
+                Span::styled(
+                    format!("{} ", a.title),
+                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    if a.interactive {
+                        "(interactive TTY — suspends TUI)"
+                    } else {
+                        "(background — streams to Live Log)"
+                    },
+                    Style::default().fg(MUTED),
+                ),
+            ]),
+            Line::styled(a.desc, Style::default().fg(Color::White)),
+        ],
+        None => vec![Line::styled(
+            "Select an action.",
+            Style::default().fg(MUTED),
+        )],
+    };
+    frame.render_widget(
+        Paragraph::new(desc_lines)
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::default().fg(BORDER)),
+            )
+            .wrap(Wrap { trim: false }),
+        left_rows[1],
+    );
+
+    // Right side: local disk artifacts (top) + recent GH Actions runs (bottom)
+    let right_rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Percentage(46), Constraint::Percentage(54)])
+        .split(panes[1]);
+
+    let art_header = Row::new(vec!["TYPE", "FILE", "SIZE", "MODIFIED"])
+        .style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+    let art_rows: Vec<Row> = if app.artifacts.is_empty() {
+        vec![Row::new(vec![
+            Cell::from("—"),
+            Cell::from("No local ISO/QCOW2/RAW artifacts yet").style(Style::default().fg(MUTED)),
+            Cell::from("—"),
+            Cell::from("—"),
+        ])]
+    } else {
+        app.artifacts
+            .iter()
+            .map(|art| {
+                Row::new(vec![
+                    Cell::from(art.kind)
+                        .style(Style::default().fg(AMBER).add_modifier(Modifier::BOLD)),
+                    Cell::from(art.rel_path.clone()).style(Style::default().fg(Color::White)),
+                    Cell::from(art.size_human.clone()).style(Style::default().fg(GREEN)),
+                    Cell::from(art.modified.clone()).style(Style::default().fg(MUTED)),
+                ])
+            })
+            .collect()
+    };
+    let art_title = format!(
+        " Local Disk Artifacts ({}) — [I] ISO [Q] QCOW2 [D] Clean ",
+        format_bytes(app.total_artifact_bytes())
+    );
+    frame.render_widget(
+        Table::new(
+            art_rows,
+            [
+                Constraint::Length(6),
+                Constraint::Min(18),
+                Constraint::Length(9),
+                Constraint::Length(16),
+            ],
+        )
+        .header(art_header)
+        .block(
+            Block::default()
+                .title(art_title)
+                .title_style(Style::default().fg(INDIGO).add_modifier(Modifier::BOLD))
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(BORDER)),
+        ),
+        right_rows[0],
+    );
+
+    let ci_items: Vec<ListItem> = if let Some(err) = &app.ci_error {
+        vec![ListItem::new(Line::styled(
+            format!("gh: {}", err.lines().next().unwrap_or("unavailable")),
+            Style::default().fg(AMBER),
+        ))]
+    } else if app.ci_runs.is_empty() {
+        vec![ListItem::new(Line::styled(
+            "No recent GitHub Actions runs found.",
+            Style::default().fg(MUTED),
+        ))]
+    } else {
+        app.ci_runs
+            .iter()
+            .map(|run| {
+                let (sym, col) = match (run.status.as_str(), run.conclusion.as_str()) {
+                    ("completed", "success") => ("✓", GREEN),
+                    ("completed", "failure") => ("✗", RED),
+                    ("completed", "cancelled") => ("⊘", MUTED),
+                    ("in_progress" | "queued", _) => ("●", AMBER),
+                    _ => ("○", MUTED),
+                };
+                ListItem::new(Line::from(vec![
+                    Span::styled(format!("{sym} "), Style::default().fg(col)),
+                    Span::styled(
+                        format!("{} ", run.workflow_name),
+                        Style::default().fg(Color::White),
+                    ),
+                    Span::styled(format!("[{}] ", run.branch), Style::default().fg(INDIGO)),
+                    Span::styled(run.title.clone(), Style::default().fg(MUTED)),
+                ]))
+            })
+            .collect()
+    };
+    frame.render_widget(
+        List::new(ci_items).block(
+            Block::default()
+                .title(" Recent GitHub Actions Runs ([r] refresh) ")
+                .title_style(Style::default().fg(INDIGO).add_modifier(Modifier::BOLD))
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(BORDER)),
+        ),
+        right_rows[1],
+    );
 }
 
 fn draw_preview(frame: &mut Frame, app: &App, area: Rect) {
@@ -747,13 +944,16 @@ fn draw_logs(frame: &mut Frame, app: &App, area: Rect) {
 fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
     let hint = match app.tab {
         Tab::Sources => {
-            " [Tab/1-3] Switch  [↑/↓ j/k] Select  [s] Sync VM  [p] Preview  [b] Full Build  [v] Show  [r] Refresh  [?] Help  [q] Quit "
+            " [1-4/Tab] Switch  [↑/↓ j/k] Select  [s] Sync VM  [p] Preview  [b] Full Build  [v] Show  [r] Refresh  [?] Help  [q] Quit "
+        }
+        Tab::Build => {
+            " [1-4/Tab] Switch  [↑/↓ j/k] Select  [Enter] Run Action  [I] Boot ISO  [Q] Boot QCOW2  [D] Clean Artifacts  [r] Refresh  [?] Help "
         }
         Tab::Vms => {
-            " [Tab/1-3] Switch  [↑/↓ j/k] Select  [v] Show  [u] Start  [x] Stop  [t] Test  [d] Del  [P] Prune  [?] Help  [q] Quit "
+            " [1-4/Tab] Switch  [↑/↓ j/k] Select  [v] Show  [S] SSH  [u] Start  [x] Stop  [t] Test  [d] Del  [P] Prune  [?] Help  [q] Quit "
         }
         Tab::Preview => {
-            " [←/→ h/l] Column  [↑/↓ j/k] Select  [/] Filter  [Enter] Launch Settings (~2s)  [Tab] Switch  [?] Help  [q] Quit "
+            " [←/→ h/l] Column  [↑/↓ j/k] Select  [/] Filter  [Enter] Launch Settings (~2s)  [1-4/Tab] Switch  [?] Help  [q] Quit "
         }
     };
     frame.render_widget(
@@ -833,6 +1033,27 @@ fn draw_confirm_modal(frame: &mut Frame, action: &ConfirmAction, area: Rect) {
                 ),
             ],
         ),
+        ConfirmAction::CleanDiskArtifacts => (
+            " Confirm Clean Disk Artifacts ",
+            vec![
+                Line::raw(""),
+                Line::styled(
+                    "Delete output/bootiso, output/qcow2, and output/raw?",
+                    Style::default()
+                        .fg(Color::White)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Line::styled(
+                    "Test VMs under output/vm* are NOT affected.",
+                    Style::default().fg(MUTED),
+                ),
+                Line::raw(""),
+                Line::styled(
+                    " [y / Enter] Confirm Delete    [n / Esc] Cancel ",
+                    Style::default().fg(AMBER),
+                ),
+            ],
+        ),
     };
 
     let block = Block::default()
@@ -887,7 +1108,7 @@ fn draw_page_picker_modal(frame: &mut Frame, filter: &str, selected: usize, area
 }
 
 fn draw_help_modal(frame: &mut Frame, area: Rect) {
-    let popup = centered_rect(66, 17, area);
+    let popup = centered_rect(68, 20, area);
     frame.render_widget(Clear, popup);
 
     let lines = vec![
@@ -895,26 +1116,27 @@ fn draw_help_modal(frame: &mut Frame, area: Rect) {
             "Global",
             Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
         ),
-        Line::raw("  1 / 2 / 3 or Tab    Switch tabs (Sources, VMs & Disks, Preview Studio)"),
-        Line::raw("  ↑/↓ or j/k          Move selection"),
-        Line::raw("  L                   Toggle expanded live log drawer"),
-        Line::raw("  PgUp / PgDn         Scroll live log drawer"),
-        Line::raw("  r                   Refresh worktrees, PRs, and VMs"),
-        Line::raw("  Ctrl+C              Cancel active background task (or quit if idle)"),
-        Line::raw("  q                   Quit"),
+        Line::raw("  1 / 2 / 3 / 4 or Tab  Switch tabs (Sources, Build & Artifacts, VMs, Preview)"),
+        Line::raw("  ↑/↓ or j/k            Move selection"),
+        Line::raw("  L / PgUp / PgDn       Toggle / scroll live log drawer"),
+        Line::raw("  r                     Refresh worktrees, PRs, VMs, artifacts & CI runs"),
+        Line::raw("  Ctrl+C / q            Cancel active background task / Quit"),
+        Line::raw(""),
+        Line::styled(
+            "Build & Artifacts",
+            Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
+        ),
+        Line::raw("  Enter                 Run selected action (suspends TUI for sudo/TTY)"),
+        Line::raw("  I / Q / D             Boot ISO / Boot QCOW2 / Clean output disk artifacts"),
         Line::raw(""),
         Line::styled(
             "Sources & VMs",
             Style::default().fg(INDIGO).add_modifier(Modifier::BOLD),
         ),
-        Line::raw(
-            "  s                   Fast Sync VM (incremental cargo build + bootc usr-overlay)",
-        ),
-        Line::raw("  p                   Quick Settings Page Picker → launch locally (~2s)"),
-        Line::raw("  b                   Full VM image build (Containerfile + bcvk)"),
-        Line::raw("  v / Enter           Open VM window (or auto-test selected PR)"),
-        Line::raw("  u / x / R / t / c   Start / Stop / Reset / Run VM tests / Screenshot"),
-        Line::raw("  d / P / B           Delete VM / Prune stale VMs / Bootstrap from GHCR"),
+        Line::raw("  s / p / b             Fast Sync VM / Quick Settings Preview / Full Build"),
+        Line::raw("  v / Enter / S         Open VM window (or PR) / Interactive root SSH shell"),
+        Line::raw("  u / x / R / t / c     Start / Stop / Reset / Run VM tests / Screenshot"),
+        Line::raw("  d / P / B             Delete VM / Prune stale VMs / Bootstrap from GHCR"),
     ];
     let block = Block::default()
         .title(" Keybindings (Esc or ? to close) ")

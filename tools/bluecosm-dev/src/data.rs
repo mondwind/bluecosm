@@ -94,6 +94,154 @@ pub const LOCALE_PRESETS: &[(&str, &str)] = &[
     ("qps_PLOC.UTF-8", "Pseudolocale (qps-ploc)"),
 ];
 
+/// A build, disk, container, or check action shown in the Build & Artifacts tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuildAction {
+    pub id: &'static str,
+    pub category: &'static str,
+    pub title: &'static str,
+    pub desc: &'static str,
+    pub badge: &'static str,
+    pub interactive: bool,
+}
+
+pub const BUILD_ACTIONS: &[BuildAction] = &[
+    BuildAction {
+        id: "build-iso",
+        category: "Disk & Installer",
+        title: "Build Installer ISO (local)",
+        desc: "Convert localhost/bluecosm:testing into output/bootiso/install.iso via bootc-image-builder (prompts for sudo).",
+        badge: "sudo",
+        interactive: true,
+    },
+    BuildAction {
+        id: "rebuild-iso",
+        category: "Disk & Installer",
+        title: "Rebuild OS Image + Installer ISO",
+        desc: "Cosign-verified `just build` in toolbox, followed by host `sudo` `just build-iso`.",
+        badge: "sudo",
+        interactive: true,
+    },
+    BuildAction {
+        id: "build-qcow2",
+        category: "Disk & Installer",
+        title: "Build QCOW2 Disk Image (local)",
+        desc: "Create output/qcow2/disk.qcow2 using bootc-image-builder and disk_config/vm-test.toml.",
+        badge: "sudo",
+        interactive: true,
+    },
+    BuildAction {
+        id: "build-raw",
+        category: "Disk & Installer",
+        title: "Build RAW Disk Image (local)",
+        desc: "Create output/raw/disk.raw using bootc-image-builder and disk_config/disk.toml.",
+        badge: "sudo",
+        interactive: true,
+    },
+    BuildAction {
+        id: "cloud-iso",
+        category: "Disk & Installer",
+        title: "Trigger Cloud ISO Build (GH Actions)",
+        desc: "Dispatch build-disk.yml on GitHub Actions with disk-type=anaconda-iso.",
+        badge: "cloud",
+        interactive: false,
+    },
+    BuildAction {
+        id: "cloud-qcow2",
+        category: "Disk & Installer",
+        title: "Trigger Cloud QCOW2 Build (GH Actions)",
+        desc: "Dispatch build-disk.yml on GitHub Actions with disk-type=qcow2.",
+        badge: "cloud",
+        interactive: false,
+    },
+    BuildAction {
+        id: "build-image",
+        category: "Container & Toolbox",
+        title: "Build OS Container Image (just build)",
+        desc: "Run Cosign-verified `just build` inside the bluecosm toolbox using published parts.",
+        badge: "toolbox",
+        interactive: false,
+    },
+    BuildAction {
+        id: "build-image-local",
+        category: "Container & Toolbox",
+        title: "Build OS Image with Local Parts",
+        desc: "Build shell/compositor parts from the repo worktree (reusing cached comp) and build the OS image.",
+        badge: "toolbox",
+        interactive: false,
+    },
+    BuildAction {
+        id: "rechunk",
+        category: "Container & Toolbox",
+        title: "Rechunk Local Image (Chunkah)",
+        desc: "Split localhost/bluecosm:testing into optimized layers via pinned quay.io/coreos/chunkah.",
+        badge: "toolbox",
+        interactive: false,
+    },
+    BuildAction {
+        id: "rebuild-toolbox",
+        category: "Container & Toolbox",
+        title: "Rebuild bluecosm Dev Toolbox",
+        desc: "Remove and rebuild localhost/bluecosm-toolbox:45 from tools/toolbox with --pull.",
+        badge: "host",
+        interactive: true,
+    },
+    BuildAction {
+        id: "podman-prune",
+        category: "Container & Toolbox",
+        title: "Prune Dangling Podman Images",
+        desc: "Run `podman image prune -f` on the host to reclaim space from old intermediate builds.",
+        badge: "host",
+        interactive: false,
+    },
+    BuildAction {
+        id: "quick-lint",
+        category: "Checks & Formatting",
+        title: "Quick Checks (just check && just lint)",
+        desc: "Verify Justfile/ujust formatting, ShellCheck on all scripts, and iso.toml image reference.",
+        badge: "toolbox",
+        interactive: false,
+    },
+    BuildAction {
+        id: "rust-checks",
+        category: "Checks & Formatting",
+        title: "Rust Workspace Checks (fmt/clippy/test)",
+        desc: "Run `cargo fmt --check`, `cargo clippy --all-targets --locked -- --deny warnings`, and `cargo test --locked`.",
+        badge: "toolbox",
+        interactive: false,
+    },
+    BuildAction {
+        id: "format-all",
+        category: "Checks & Formatting",
+        title: "Auto-Format All (just/shfmt/cargo)",
+        desc: "Run `just fix`, `just format`, and `cargo fmt` inside the bluecosm toolbox.",
+        badge: "toolbox",
+        interactive: false,
+    },
+];
+
+/// A built disk/installer artifact found under `output/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskArtifact {
+    pub kind: &'static str,
+    pub rel_path: String,
+    pub size_bytes: u64,
+    pub size_human: String,
+    pub modified: String,
+}
+
+/// A recent GitHub Actions workflow run returned by `gh run list`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CiRun {
+    pub id: u64,
+    pub workflow_name: String,
+    pub status: String,
+    pub conclusion: String,
+    pub branch: String,
+    pub title: String,
+    pub created_at: String,
+}
+
 /// Locate the main repository root (parent of `tools/bluecosm-dev`).
 pub fn repo_root() -> PathBuf {
     if let Ok(env_root) = std::env::var("BLUECOSM_REPO") {
@@ -328,6 +476,101 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
+pub fn load_disk_artifacts(repo: &Path) -> Vec<DiskArtifact> {
+    const CANDIDATES: &[(&str, &str)] = &[
+        ("ISO", "output/bootiso/install.iso"),
+        ("QCOW2", "output/qcow2/disk.qcow2"),
+        ("RAW", "output/raw/disk.raw"),
+    ];
+    let mut found = Vec::new();
+    for (kind, rel) in CANDIDATES {
+        let full = repo.join(rel);
+        if let Ok(meta) = std::fs::metadata(&full)
+            && meta.is_file()
+        {
+            let size_bytes = meta.len();
+            let modified = Command::new("date")
+                .arg("-r")
+                .arg(&full)
+                .arg("+%Y-%m-%d %H:%M")
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+                .unwrap_or_default();
+            found.push(DiskArtifact {
+                kind,
+                rel_path: (*rel).to_owned(),
+                size_bytes,
+                size_human: format_bytes(size_bytes),
+                modified,
+            });
+        }
+    }
+    found
+}
+
+#[derive(Debug, Deserialize)]
+struct GhRunRaw {
+    #[serde(rename = "databaseId")]
+    database_id: u64,
+    #[serde(rename = "workflowName")]
+    workflow_name: String,
+    status: String,
+    conclusion: Option<String>,
+    #[serde(rename = "headBranch")]
+    head_branch: String,
+    #[serde(rename = "displayTitle")]
+    display_title: String,
+    #[serde(rename = "createdAt")]
+    created_at: String,
+}
+
+pub fn parse_ci_runs_json(json: &str) -> Result<Vec<CiRun>, serde_json::Error> {
+    let raw: Vec<GhRunRaw> = serde_json::from_str(json)?;
+    Ok(raw
+        .into_iter()
+        .map(|r| {
+            let date = r
+                .created_at
+                .split('T')
+                .next()
+                .unwrap_or(&r.created_at)
+                .to_owned();
+            CiRun {
+                id: r.database_id,
+                workflow_name: r.workflow_name,
+                status: r.status,
+                conclusion: r.conclusion.unwrap_or_default(),
+                branch: r.head_branch,
+                title: r.display_title,
+                created_at: date,
+            }
+        })
+        .collect())
+}
+
+pub fn load_ci_runs(repo: &Path) -> Result<Vec<CiRun>, String> {
+    let out = Command::new("gh")
+        .args([
+            "run",
+            "list",
+            "--limit",
+            "6",
+            "--json",
+            "databaseId,workflowName,status,conclusion,headBranch,displayTitle,createdAt",
+        ])
+        .current_dir(repo)
+        .output()
+        .map_err(|e| format!("failed to run gh: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(stderr.trim().to_owned());
+    }
+    parse_ci_runs_json(&String::from_utf8_lossy(&out.stdout))
+        .map_err(|e| format!("invalid gh run json: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,5 +650,24 @@ detached
         assert_eq!(vms.len(), 1);
         assert_eq!(vms[0].name, "bluecosm");
         assert_eq!(format_bytes(vms[0].size_bytes), "1.0 GiB");
+    }
+
+    #[test]
+    fn parses_ci_runs_json() {
+        let runs_json = r#"[{
+            "databaseId": 12345,
+            "workflowName": "Build container image",
+            "status": "completed",
+            "conclusion": "success",
+            "headBranch": "main",
+            "displayTitle": "Merge PR #64",
+            "createdAt": "2026-12-31T12:00:00Z"
+        }]"#;
+        let runs = parse_ci_runs_json(runs_json).expect("valid run json");
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].id, 12345);
+        assert_eq!(runs[0].conclusion, "success");
+        assert_eq!(runs[0].created_at, "2026-12-31");
+        assert!(!BUILD_ACTIONS.is_empty());
     }
 }
