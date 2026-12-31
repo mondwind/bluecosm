@@ -1,6 +1,6 @@
 //! The computer's clock and time zone, through the system's `timedated`, and what time it is elsewhere.
 
-use std::{io, os::fd::OwnedFd, path::PathBuf};
+use std::{collections::HashMap, io, os::fd::OwnedFd, path::PathBuf};
 
 use futures::{Stream, StreamExt as _, stream};
 use jiff::{Timestamp, ZonedDateTime, civil::DateTime, tz::TimeZone};
@@ -12,7 +12,7 @@ use rustix::{
     },
 };
 use tokio::io::{Interest, unix::AsyncFd};
-use zbus::{Connection, Proxy};
+use zbus::{Connection, MatchRule, MessageStream, OwnedVariant, Proxy, message::Type};
 
 use crate::config::{self, Setting};
 use crate::locale::day;
@@ -179,6 +179,31 @@ async fn read(service: &Proxy<'_>) -> zbus::Result<Clock> {
 
 pub(crate) async fn zone(system: &Connection) -> zbus::Result<String> {
     service(system).await?.get_property("Timezone").await
+}
+
+/// Emits whenever `org.freedesktop.timedate1` reports a `Timezone` change over D-Bus.
+/// Uses a match rule instead of `Proxy::new` so it does not activate `systemd-timedated` at login.
+pub(crate) fn zone_changes() -> impl Stream<Item = ()> + use<> {
+    let start = async {
+        let system = crate::bus::system().await?;
+        let rule = MatchRule::builder()
+            .msg_type(Type::Signal)
+            .interface("org.freedesktop.DBus.Properties")
+            .member("PropertiesChanged")
+            .path("/org/freedesktop/timedate1")
+            .arg(0, "org.freedesktop.timedate1")
+            .build()?;
+        let messages = MessageStream::for_match_rule(rule, &system, None).await?;
+        let changes = messages.filter_map(async |message| {
+            let message = message.ok()?;
+            let (_, changed, invalidated): (String, HashMap<String, OwnedVariant>, Vec<String>) =
+                message.body().deserialize().ok()?;
+            (changed.contains_key("Timezone") || invalidated.iter().any(|key| key == "Timezone"))
+                .then_some(())
+        });
+        zbus::Result::Ok(changes.boxed())
+    };
+    stream::once(start).flat_map(|changes| changes.unwrap_or_else(|_| stream::empty().boxed()))
 }
 
 /// How the clock is set, now and after every change

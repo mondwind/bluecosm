@@ -58,11 +58,17 @@ for name in "${names[@]}"; do
 done
 
 wakeups() {
-    local pid=${ids[$1]} total=0 f v
+    local pid=${ids[$1]} total=0 f line v
     for f in "/proc/${pid}"/task/*/status; do
         [[ -r "${f}" ]] || continue
-        v=$(awk '/^voluntary_ctxt_switches:/ { print $2; exit }' "${f}" 2>/dev/null || true)
-        total=$((total + ${v:-0}))
+        while IFS= read -r line; do
+            if [[ "${line}" == voluntary_ctxt_switches:* ]]; then
+                v=${line#*:}
+                v=${v//[[:space:]]/}
+                total=$((total + ${v:-0}))
+                break
+            fi
+        done <"${f}" 2>/dev/null || true
     done
     echo "${total}"
 }

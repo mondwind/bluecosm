@@ -46,6 +46,15 @@ pub fn is_on() -> bool {
     ON.read()
 }
 
+/// The folder and setting file controlling `gnome_apps`, for `watch::Part::GnomeApps`.
+pub(crate) fn place() -> (PathBuf, Option<&'static str>) {
+    (ON.folder(), Some("gnome_apps"))
+}
+
+fn should_take_away(previously_on: Option<bool>, has_marker: bool, has_state: bool) -> bool {
+    previously_on == Some(true) || has_marker || has_state
+}
+
 /// Turns the look on or off. It takes a moment.
 pub fn turn(on: bool) -> io::Result<()> {
     ON.write(on)?;
@@ -59,19 +68,28 @@ pub fn turn(on: bool) -> io::Result<()> {
 
 /// Keeps the stylesheets like the theme in use, for as long as the session runs.
 pub async fn keep() {
-    const PARTS: &[Part] = &[Part::Look, Part::TitleBars];
+    const PARTS: &[Part] = &[Part::Look, Part::TitleBars, Part::GnomeApps];
     let mut changes = std::pin::pin!(watch::follow(&PARTS));
+    let mut was_on = None;
     while changes.next().await.is_some() {
-        let work = tokio::task::spawn_blocking(|| {
-            if !is_on() {
-                return Ok(());
-            }
-            dress_once()?;
-            update()
+        let prev = was_on;
+        let work = tokio::task::spawn_blocking(move || {
+            let on = is_on();
+            let result = if on {
+                dress_once().and_then(|()| update())
+            } else if should_take_away(prev, started().exists(), state_file().exists()) {
+                take_away()
+            } else {
+                Ok(())
+            };
+            (on, result)
         });
         match work.await {
-            Ok(Ok(())) => {}
-            Ok(Err(why)) => eprintln!("GNOME's apps don't have the look of Bluecosm: {why}"),
+            Ok((on, Ok(()))) => was_on = Some(on),
+            Ok((on, Err(why))) => {
+                was_on = Some(on);
+                eprintln!("GNOME's apps don't have the look of Bluecosm: {why}");
+            }
             Err(why) => eprintln!("GNOME's apps can't be looked after: {why}"),
         }
     }
@@ -600,5 +618,15 @@ mod tests {
         run_step(&mut errors, Err::<(), _>("second"));
         assert_eq!(errors, vec!["first", "second"]);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn watches_gnome_apps_toggle_and_guards_take_away() {
+        assert_eq!(place().1, Some("gnome_apps"));
+        assert!(!should_take_away(None, false, false));
+        assert!(!should_take_away(Some(false), false, false));
+        assert!(should_take_away(Some(true), false, false));
+        assert!(should_take_away(Some(false), true, false));
+        assert!(should_take_away(None, false, true));
     }
 }

@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use futures::{Stream, channel::mpsc as told};
+use futures::{Stream, StreamExt as _, channel::mpsc as told};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::{
     sync::mpsc,
@@ -51,6 +51,8 @@ pub enum Part {
     Wallpaper,
     /// The title bars of windows, and the buttons in them
     TitleBars,
+    /// Whether GNOME's apps should wear Bluecosm's stylesheet
+    GnomeApps,
 }
 
 /// Where the settings are, and the name of the file if the others there are about something else
@@ -78,15 +80,14 @@ impl Part {
             }
             Self::Look => whole(palette::folders()).collect(),
             Self::Quiet => whole(quiet::folders()).collect(),
-            Self::Clock => whole(clock::folders())
-                .chain([(PathBuf::from("/etc"), Some("localtime"))])
-                .collect(),
+            Self::Clock => whole(clock::folders()).collect(),
             Self::Dock => whole(dock::folders()).collect(),
             Self::Wallpaper => whole(wallpapers::folders()).collect(),
             Self::Typing => vec![keyboard::place()],
             Self::Touchpad => vec![pointing::key_place()],
             Self::ScreenKeyboard => whole(vec![config::SCREEN_KEYBOARD_ALWAYS.folder()]).collect(),
             Self::TitleBars => whole(vec![STYLE.folder(), MINIMIZE_BUTTON.folder()]).collect(),
+            Self::GnomeApps => vec![crate::theme::gnome::place()],
         }
     }
 }
@@ -94,11 +95,18 @@ impl Part {
 /// Says which of these has changed, whenever one does. It starts with all of them, for what
 /// happened before it watched.
 pub fn follow(parts: &&'static [Part]) -> impl Stream<Item = Part> + use<> {
+    let watches_zone = parts.contains(&Part::Clock);
     let places = parts.iter().flat_map(|part| {
         let places = part.places().into_iter();
         places.map(|(folder, file)| (*part, folder, file))
     });
-    watch(places.collect())
+    let files = watch(places.collect());
+    let zone = if watches_zone {
+        futures::StreamExt::map(clock::zone_changes(), |()| Part::Clock).boxed()
+    } else {
+        futures::stream::empty().boxed()
+    };
+    futures::stream::select(files, zone)
 }
 
 type Places = Vec<(Part, PathBuf, Option<&'static str>)>;
@@ -226,5 +234,14 @@ mod tests {
         config::write_whole(own.join("accent"), "1").unwrap();
         assert_eq!(next().await, Some(Some(Part::Look)), "also a new folder");
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn clock_does_not_watch_etc_directory() {
+        let etc = Path::new("/etc");
+        assert!(
+            Part::Clock.places().iter().all(|(folder, _)| folder != etc),
+            "Part::Clock must use D-Bus timedate1 instead of watching /etc"
+        );
     }
 }
