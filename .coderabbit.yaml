@@ -20,6 +20,7 @@ reviews:
 
   path_filters:
     - "!Cargo.lock"
+    - "!tools/bluecosm-dev/Cargo.lock"
     - "!crates/bluecosm-ui/icons/**"
     - "!system_files/usr/share/icons/Bluecosm/**"
     - "!shell/screenshots/**"
@@ -99,6 +100,18 @@ reviews:
         - Preserve the crash-fallback safety net (`steady.rs` and
           `cosmic-comp.sh`) so failures cleanly fall back to COSMIC's own
           window manager.
+
+    - path: "tools/bluecosm-dev/**"
+      instructions: |
+        Standalone `ratatui` + `crossterm` developer workbench (`bluecosm-dev`).
+        - Must remain a standalone crate with its own `[workspace]` table and
+          `Cargo.lock`; do not ask to move it into the root `Cargo.toml`
+          workspace (that invalidates `.github/parts.sh`'s `shell` hash).
+        - Keep `PREVIEW_PAGES` and `classify_pr_files()` in `src/data.rs`
+          aligned with `bluecosm-settings` pages and `pr_vm()` in `tools/vm.sh`.
+        - Enforce strict lints (`unwrap_used = "deny"`, `todo = "deny"`,
+          `dbg_macro = "deny"`, `unimplemented = "deny"`), panic-safe terminal
+          restoration, and non-blocking background execution via `runner.rs`.
 
     - path: "**/*.sh"
       instructions: |

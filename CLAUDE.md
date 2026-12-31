@@ -22,3 +22,11 @@ host's. This overrides the global rule, for this repo only.
   test in a second one: `VM_NAME=bluecosm-test VM_SSH_PORT=2223 tools/vm.sh new`.
 
 Details: `docs/dev-environment.md`.
+
+## Dev TUI (`tools/bluecosm-dev`)
+
+- Standalone Rust crate (`ratatui` + `crossterm`) with its own `[workspace]` table and `Cargo.lock`. **Never** add it to the root `Cargo.toml` — that invalidates `.github/parts.sh`'s `shell` hash and pulls TUI deps into the OS image workspace.
+- Launch via `just dev` (`tools/dev.sh`), which hops to the host from the toolbox so `virsh`/`virt-manager` work and auto-rebuilds when `tools/bluecosm-dev/src/` or `tools/bluecosm-dev/Cargo.toml` is newer than the release binary.
+- After lockfile-only dependency updates (`cargo update --manifest-path tools/bluecosm-dev/Cargo.toml`), run `cargo build --release --manifest-path tools/bluecosm-dev/Cargo.toml` once (since `tools/dev.sh` only watches `src/` and `Cargo.toml`).
+- Keep `PREVIEW_PAGES` and `classify_pr_files()` in `tools/bluecosm-dev/src/data.rs` in sync when adding new `bluecosm-settings` pages or changing `pr_vm()` heuristics in `tools/vm.sh`.
+- Checks: `cargo fmt --manifest-path tools/bluecosm-dev/Cargo.toml --check`, `cargo clippy --manifest-path tools/bluecosm-dev/Cargo.toml --all-targets -- --deny warnings`, and `cargo test --manifest-path tools/bluecosm-dev/Cargo.toml`.
