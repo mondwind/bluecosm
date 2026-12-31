@@ -408,7 +408,7 @@ impl State {
 
     fn automatic<'a>(&self, kit: Colors, note: &'a str) -> Element<'a, crate::Message> {
         let set = Message::Automatic(!self.automatic).into();
-        kit.toggle(AUTOMATIC, Some(note), self.automatic, set)
+        kit.toggle(AUTOMATIC, Some(note.into()), self.automatic, set)
     }
 
     pub fn view(&self, kit: Colors, now: Instant) -> Element<'_, crate::Message> {

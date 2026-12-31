@@ -211,7 +211,7 @@ impl Colors {
     /// A line with what it is set to after it, and a mark at the usual place if there is one
     pub fn amount<'a, M: 'a>(
         self,
-        name: &'a str,
+        name: impl text::IntoFragment<'a>,
         value: String,
         places: [u32; 2],
         usual: Option<u32>,
@@ -223,7 +223,7 @@ impl Colors {
     /// The same with this much room for the name, and enough for a value that may be longer
     pub fn amount_for<'a, M: 'a>(
         self,
-        name: (&'a str, f32),
+        name: (impl text::IntoFragment<'a>, f32),
         (value, longest): (String, &str),
         places: [u32; 2],
         usual: Option<u32>,
@@ -235,7 +235,7 @@ impl Colors {
     /// The same for something that only changes once the line is let go
     pub fn amount_until<'a, M: 'a>(
         self,
-        name: (&'a str, f32),
+        name: (impl text::IntoFragment<'a>, f32),
         (value, longest): (String, &str),
         [at, most]: [u32; 2],
         usual: Option<u32>,

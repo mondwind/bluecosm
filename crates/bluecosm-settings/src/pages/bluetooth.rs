@@ -625,7 +625,7 @@ impl State {
         let busy = self.words_for(path);
         let failure = self.attempts.failure(path);
         let status = if let Some(words) = busy {
-            Status::Busy(words)
+            Status::Busy(words.into())
         } else if device.connected {
             // Only the row under the pointer changes its word
             let here = self.pointed.current() == Some(path);
@@ -771,7 +771,7 @@ fn options_of<'a>(
         (device.paired, ("Forget", false, forget)),
     ];
     let fitting = options.into_iter().filter(|(fits, _)| *fits);
-    kit.actions(failure, fitting.map(|(_, option)| option))
+    kit.actions(failure.map(Into::into), fitting.map(|(_, option)| option))
 }
 
 fn forget<'a>(kit: Colors, path: &Path) -> Element<'a, crate::Message> {

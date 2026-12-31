@@ -47,7 +47,7 @@ pub struct WindowsPicture {
     /// The window that the pointer in the picture is on. None if the real one is there.
     pub pointer: Option<usize>,
     pub over: Option<Over>,
-    pub caption: &'static str,
+    pub caption: std::borrow::Cow<'static, str>,
 }
 
 fn areas(at: Point) -> [Rectangle; 2] {
@@ -112,7 +112,7 @@ impl WindowsPicture {
             .gliding(!self.is_held && self.waits.is_none())
             .on_pointer(on_pointer)
             .hands(vec![(areas(self.at)[FLOATING], hand)]);
-        kit.captioned((stage, SCREEN), self.caption, width)
+        kit.captioned((stage, SCREEN), self.caption.clone(), width)
     }
 
     fn window(&self, kit: Colors, index: usize, window: Rectangle) -> Vec<Piece> {

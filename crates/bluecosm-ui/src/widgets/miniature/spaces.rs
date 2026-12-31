@@ -51,7 +51,7 @@ pub struct SpacesPicture<'a> {
     /// The display on which there are no more, and whether that is at the end
     pub bump: Option<(usize, bool)>,
     pub over: Option<Over>,
-    pub caption: &'static str,
+    pub caption: std::borrow::Cow<'a, str>,
 }
 
 impl SpacesPicture<'_> {
@@ -96,10 +96,13 @@ impl SpacesPicture<'_> {
         let content = row(screens)
             .spacing(BETWEEN / 2.0)
             .align_y(Alignment::Center);
-        let content = column![content, kit.words(self.caption, SMALL, kit.quiet)]
-            .spacing(6)
-            .width(Length::Fill)
-            .align_x(Alignment::Center);
+        let content = column![
+            content,
+            kit.words(self.caption.clone().into_owned(), SMALL, kit.quiet)
+        ]
+        .spacing(6)
+        .width(Length::Fill)
+        .align_x(Alignment::Center);
         kit.above((content, highest + 44.0), width)
     }
 

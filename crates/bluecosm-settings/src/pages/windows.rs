@@ -13,6 +13,7 @@ use bluecosm_core::config::{
     WorkspaceMode, Workspaces,
 };
 use bluecosm_core::hardware::wallpapers::{self, Display};
+use bluecosm_core::locale::region::Formats;
 use bluecosm_ui::kit::Colors;
 use bluecosm_ui::motion::Shown;
 use bluecosm_ui::title_bar::{self, Buttons, Side, Style, Title, TitleBar};
@@ -25,24 +26,7 @@ use bluecosm_ui::widgets::page::Group;
 use bluecosm_ui::widgets::stage::Pointer;
 use iced::{Element, Point, Task, Vector};
 
-use crate::{Found, Page, dock};
-
-const TYPING: &str = "Action on typing";
-const SPAN: &str = "Workspaces span displays";
-const SEPARATE: &str = "Displays have separate workspaces";
-const WRAP: &str = "Go from the last workspace to the first";
-const SUPER: &str = "Super key action";
-const PULL: &str = "Floating windows gravitate to nearby edges";
-const SYSTEM_HEADERS: &str = "Use system title bars when possible";
-const HINT: &str = "Show active window hint";
-const MAXIMIZE: &str = "Show maximize button";
-const MINIMIZE: &str = "Show minimize button";
-const HEIGHT: &str = "Height";
-const TINT: &str = "Tint the active window";
-const APP_ICON: &str = "Show app icon";
-const FOLLOWS: &str = "Focus follows cursor";
-const DELAY: &str = "Delay";
-const GOES_ALONG: &str = "Cursor follows focus";
+use crate::{Page, SearchItem, dock};
 
 /// The pixels that COSMIC sets when it turns the pull of edges on
 const EDGE: u32 = 10;
@@ -59,46 +43,129 @@ const BUMPS: Duration = Duration::from_millis(140);
 const SPACES: Page = Page::Windows(Tab::Workspaces);
 const WINDOWS: Page = Page::Windows(Tab::Windows);
 const TITLE_BARS: Page = Page::Windows(Tab::TitleBars);
-pub const SETTINGS: &[Found] = &[
-    Found(SPACES, "Action on typing in the workspaces overview"),
-    Found(SPACES, SPAN),
-    Found(SPACES, SEPARATE),
-    Found(SPACES, "Workspaces orientation"),
-    Found(SPACES, WRAP),
-    Found(WINDOWS, SUPER),
-    Found(WINDOWS, PULL),
-    Found(WINDOWS, HINT),
-    Found(WINDOWS, FOLLOWS),
-    Found(WINDOWS, GOES_ALONG),
-    Found(TITLE_BARS, "Buttons of windows"),
-    Found(TITLE_BARS, "Side of the window buttons"),
-    Found(TITLE_BARS, MINIMIZE),
-    Found(TITLE_BARS, MAXIMIZE),
-    Found(TITLE_BARS, "Height of title bars"),
-    Found(TITLE_BARS, TINT),
-    Found(TITLE_BARS, "Title in title bars"),
-    Found(TITLE_BARS, APP_ICON),
-    Found(TITLE_BARS, SYSTEM_HEADERS),
+pub const SETTINGS: &[SearchItem] = &[
+    SearchItem {
+        page: SPACES,
+        en_name: "Action on typing in the workspaces overview",
+        localized: || crate::fl!("settings-windows-search-typing"),
+    },
+    SearchItem {
+        page: SPACES,
+        en_name: "Workspaces span displays",
+        localized: || crate::fl!("settings-windows-span"),
+    },
+    SearchItem {
+        page: SPACES,
+        en_name: "Displays have separate workspaces",
+        localized: || crate::fl!("settings-windows-separate"),
+    },
+    SearchItem {
+        page: SPACES,
+        en_name: "Workspaces orientation",
+        localized: || crate::fl!("settings-windows-search-orientation"),
+    },
+    SearchItem {
+        page: SPACES,
+        en_name: "Go from the last workspace to the first",
+        localized: || crate::fl!("settings-windows-wrap"),
+    },
+    SearchItem {
+        page: WINDOWS,
+        en_name: "Super key action",
+        localized: || crate::fl!("settings-windows-super"),
+    },
+    SearchItem {
+        page: WINDOWS,
+        en_name: "Floating windows gravitate to nearby edges",
+        localized: || crate::fl!("settings-windows-pull"),
+    },
+    SearchItem {
+        page: WINDOWS,
+        en_name: "Show active window hint",
+        localized: || crate::fl!("settings-windows-hint"),
+    },
+    SearchItem {
+        page: WINDOWS,
+        en_name: "Focus follows cursor",
+        localized: || crate::fl!("settings-windows-follows"),
+    },
+    SearchItem {
+        page: WINDOWS,
+        en_name: "Cursor follows focus",
+        localized: || crate::fl!("settings-windows-goes-along"),
+    },
+    SearchItem {
+        page: TITLE_BARS,
+        en_name: "Buttons of windows",
+        localized: || crate::fl!("settings-windows-search-buttons"),
+    },
+    SearchItem {
+        page: TITLE_BARS,
+        en_name: "Side of the window buttons",
+        localized: || crate::fl!("settings-windows-search-side"),
+    },
+    SearchItem {
+        page: TITLE_BARS,
+        en_name: "Show minimize button",
+        localized: || crate::fl!("settings-windows-minimize"),
+    },
+    SearchItem {
+        page: TITLE_BARS,
+        en_name: "Show maximize button",
+        localized: || crate::fl!("settings-windows-maximize"),
+    },
+    SearchItem {
+        page: TITLE_BARS,
+        en_name: "Height of title bars",
+        localized: || crate::fl!("settings-windows-search-height"),
+    },
+    SearchItem {
+        page: TITLE_BARS,
+        en_name: "Tint the active window",
+        localized: || crate::fl!("settings-windows-tint"),
+    },
+    SearchItem {
+        page: TITLE_BARS,
+        en_name: "Title in title bars",
+        localized: || crate::fl!("settings-windows-search-title"),
+    },
+    SearchItem {
+        page: TITLE_BARS,
+        en_name: "Show app icon",
+        localized: || crate::fl!("settings-windows-app-icon"),
+    },
+    SearchItem {
+        page: TITLE_BARS,
+        en_name: "Use system title bars when possible",
+        localized: || crate::fl!("settings-windows-system-headers"),
+    },
 ];
 
-const ON_TYPING: [(OnTyping, &str); 3] = [
-    (OnTyping::None, "None"),
-    (OnTyping::OpenLauncher, "Open Launcher"),
-    (OnTyping::OpenApplications, "Open Applications"),
-];
-const ON_SUPER: [(Option<SystemAction>, &str); 4] = [
-    (Some(SystemAction::Launcher), "Open Launcher"),
-    (Some(SystemAction::WorkspaceOverview), "Open Workspaces"),
-    (Some(SystemAction::AppLibrary), "Open Applications"),
-    (None, "None"),
-];
+fn typing_label(action: OnTyping) -> String {
+    match action {
+        OnTyping::None => crate::fl!("settings-none"),
+        OnTyping::OpenLauncher => crate::fl!("settings-windows-open-launcher"),
+        OnTyping::OpenApplications => crate::fl!("settings-windows-open-applications"),
+    }
+}
 
-const STYLES: [(Style, &str); 4] = [
-    (Style::Plain, "Plain"),
-    (Style::Round, "Round"),
-    (Style::Lines, "Lines"),
-    (Style::Leaf, "Leaf"),
-];
+fn super_label(action: Option<SystemAction>) -> String {
+    match action {
+        Some(SystemAction::Launcher) => crate::fl!("settings-windows-open-launcher"),
+        Some(SystemAction::WorkspaceOverview) => crate::fl!("settings-windows-open-workspaces"),
+        Some(SystemAction::AppLibrary) => crate::fl!("settings-windows-open-applications"),
+        Some(_) | None => crate::fl!("settings-none"),
+    }
+}
+
+fn style_label(style: Style) -> String {
+    match style {
+        Style::Plain => crate::fl!("settings-windows-style-plain"),
+        Style::Round => crate::fl!("settings-windows-style-round"),
+        Style::Lines => crate::fl!("settings-windows-style-lines"),
+        Style::Leaf => crate::fl!("settings-windows-style-leaf"),
+    }
+}
 
 /// The parts of the page
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -193,7 +260,7 @@ struct Scene {
     current: Vec<usize>,
     bump: Option<(usize, bool)>,
     over: Option<Over>,
-    said: Option<&'static str>,
+    said: Option<String>,
     /// Counts what goes on, so that something newer isn't cut short
     turn: u64,
 
@@ -214,6 +281,7 @@ pub struct State {
     values: Values,
     /// Also while another page is open, since this window has a title bar too
     bar: TitleBar,
+    formats: Formats,
     open: Shown<Fold>,
     scene: Scene,
 }
@@ -224,6 +292,7 @@ impl State {
             tab: None,
             values: Values::read(),
             bar: TitleBar::read(),
+            formats: Formats::of_env(),
             open: Shown::new(240),
             scene: Scene {
                 screens: Vec::new(),
@@ -342,7 +411,7 @@ impl State {
                     Some(SystemAction::WorkspaceOverview) => Some(Over::Workspaces(false)),
                     Some(_) => Some(Over::Applications),
                     None => {
-                        self.scene.said = Some("Super does nothing on its own");
+                        self.scene.said = Some(crate::fl!("settings-windows-said-super-none"));
                         None
                     }
                 };
@@ -397,9 +466,9 @@ impl State {
                 self.scene.focus = 1 - self.scene.focus;
                 self.scene.said = Some(if self.values.goes_along {
                     self.scene.pointer = self.scene.focus;
-                    "Another window gets the focus, and the pointer goes with it"
+                    crate::fl!("settings-windows-said-pointer-follows")
                 } else {
-                    "Another window gets the focus, and the pointer stays"
+                    crate::fl!("settings-windows-said-pointer-stays")
                 });
             }
             Message::Step(screen, on) => return self.step(screen, on),
@@ -423,9 +492,9 @@ impl State {
         let Some(to) = spaces::step(from, on, wraps) else {
             scene.bump = Some((screen, on));
             scene.said = Some(if on {
-                "This is the last workspace"
+                crate::fl!("settings-windows-said-last-workspace")
             } else {
-                "This is the first workspace"
+                crate::fl!("settings-windows-said-first-workspace")
             });
             return scene.after(BUMPS, Next::Settle);
         };
@@ -479,7 +548,7 @@ impl State {
                     let at = windows::pulled(scene.at);
                     if at != scene.at {
                         scene.at = at;
-                        scene.said = Some("The edge pulled it closer");
+                        scene.said = Some(crate::fl!("settings-windows-said-edge-pulled"));
                     }
                 }
             }
@@ -502,7 +571,7 @@ impl State {
                     OnTyping::OpenLauncher => Some(Over::Launcher),
                     OnTyping::OpenApplications => Some(Over::Applications),
                     OnTyping::None => {
-                        scene.said = Some("Typing in the overview does nothing");
+                        scene.said = Some(crate::fl!("settings-windows-said-typing-none"));
                         None
                     }
                 };
@@ -521,9 +590,15 @@ impl State {
 
     pub fn tabs(&self, kit: Colors) -> Element<'_, crate::Message> {
         let tabs = [
-            (Tab::Workspaces, "Workspaces"),
-            (Tab::Windows, "Windows"),
-            (Tab::TitleBars, "Title bars"),
+            (
+                Tab::Workspaces,
+                crate::fl!("settings-windows-tab-workspaces"),
+            ),
+            (Tab::Windows, crate::fl!("settings-windows-tab-windows")),
+            (
+                Tab::TitleBars,
+                crate::fl!("settings-windows-tab-title-bars"),
+            ),
         ];
         kit.tabs(tabs.map(|(tab, name)| {
             let go = crate::Message::Go(Page::Windows(tab));
@@ -543,33 +618,35 @@ impl State {
             let is_global = values.workspaces.workspace_mode == WorkspaceMode::Global;
             let usual = match (scene.screens.len(), is_global) {
                 (0, _) => return None,
-                (1, _) => "The arrows go through the workspaces",
-                (2, true) => "Both displays change workspace together",
-                (_, true) => "All displays change workspace together",
-                (_, false) => "Each display changes workspace on its own",
+                (1, _) => crate::fl!("settings-windows-caption-arrows"),
+                (2, true) => crate::fl!("settings-windows-caption-two-together"),
+                (_, true) => crate::fl!("settings-windows-caption-all-together"),
+                (_, false) => crate::fl!("settings-windows-caption-each-own"),
             };
+            let caption = scene.said.clone().unwrap_or(usual);
             let picture = SpacesPicture {
                 screens: &scene.screens,
                 is_vertical: values.workspaces.workspace_layout == WorkspaceLayout::Vertical,
                 current: &scene.current,
                 bump: scene.bump,
                 over: scene.over,
-                caption: scene.said.unwrap_or(usual),
+                caption: caption.into(),
             };
             let on_step = |screen, on| Message::Step(screen, on).into();
             return Some(picture.view(kit, width, on_step));
         }
         let usual = if self.tab == Some(Tab::TitleBars) {
-            "Windows change right away, also this one"
+            crate::fl!("settings-windows-caption-title-bars")
         } else if values.follows {
-            "Point at a window to focus it"
+            crate::fl!("settings-windows-caption-follows")
         } else {
-            "Click a window to focus it"
+            crate::fl!("settings-windows-caption-click")
         };
         let waits = scene.waits.map(|(window, since)| {
             let passed = now.saturating_duration_since(since).as_secs_f32() * 1000.0;
             (window, (passed / values.delay.max(1) as f32).min(1.0))
         });
+        let caption = scene.said.clone().unwrap_or(usual);
         let picture = WindowsPicture {
             looks: Looks {
                 system_headers: values.headers == Headers::ServerSide,
@@ -582,7 +659,7 @@ impl State {
             waits,
             pointer: (!scene.is_over && self.tab == Some(Tab::Windows)).then_some(scene.pointer),
             over: scene.over,
-            caption: scene.said.unwrap_or(usual),
+            caption: caption.into(),
         };
         let on_pointer = |pointer| Message::Point(pointer).into();
         Some(picture.view(kit, width, on_pointer))
@@ -599,42 +676,62 @@ impl State {
 
     fn view_workspaces(&self, kit: Colors, now: Instant) -> Vec<Group<'_, crate::Message>> {
         let used = &self.values.workspaces;
-        let typing = ON_TYPING.map(|(action, name)| {
+        let typing = [
+            OnTyping::None,
+            OnTyping::OpenLauncher,
+            OnTyping::OpenApplications,
+        ]
+        .map(|action| {
             let set = Message::Typing(action);
-            (name, action == used.action_on_typing, set)
+            (typing_label(action), action == used.action_on_typing, set)
         });
-        let mode = |name, mode| {
+        let mode = |name: String, mode| {
             let on = used.workspace_mode == mode;
             kit.pick(name, on, Message::Mode(mode).into())
         };
-        let layout = |name, layout| {
+        let layout = |name: String, layout| {
             let on = used.workspace_layout == layout;
             kit.pick(name, on, Message::Layout(layout).into())
         };
         vec![
             group(
-                Some("Workspaces overview"),
-                self.choices(kit, TYPING, Fold::Typing, now, typing.into()),
+                Some(crate::fl!("settings-windows-group-overview")),
+                self.choices(
+                    kit,
+                    crate::fl!("settings-windows-typing"),
+                    Fold::Typing,
+                    now,
+                    typing.into(),
+                ),
             ),
             group(
-                Some("Multi-monitor behavior"),
+                Some(crate::fl!("settings-windows-group-multi-monitor")),
                 vec![
-                    mode(SPAN, WorkspaceMode::Global),
-                    mode(SEPARATE, WorkspaceMode::OutputBound),
+                    mode(crate::fl!("settings-windows-span"), WorkspaceMode::Global),
+                    mode(
+                        crate::fl!("settings-windows-separate"),
+                        WorkspaceMode::OutputBound,
+                    ),
                 ],
             ),
             group(
-                Some("Workspaces orientation"),
+                Some(crate::fl!("settings-windows-search-orientation")),
                 vec![
-                    layout("Vertical", WorkspaceLayout::Vertical),
-                    layout("Horizontal", WorkspaceLayout::Horizontal),
+                    layout(
+                        crate::fl!("settings-windows-vertical"),
+                        WorkspaceLayout::Vertical,
+                    ),
+                    layout(
+                        crate::fl!("settings-windows-horizontal"),
+                        WorkspaceLayout::Horizontal,
+                    ),
                 ],
             ),
             group(
-                Some("Navigation"),
+                Some(crate::fl!("settings-windows-group-navigation")),
                 vec![kit.toggle(
-                    WRAP,
-                    Some("With keyboard shortcuts and gestures"),
+                    crate::fl!("settings-windows-wrap"),
+                    Some(crate::fl!("settings-windows-wrap-note").into()),
                     used.workspace_wraparound,
                     Message::Wrap.into(),
                 )],
@@ -644,110 +741,165 @@ impl State {
 
     fn view_windows(&self, kit: Colors, now: Instant) -> Vec<Group<'_, crate::Message>> {
         let values = &self.values;
-        let mut on_super: Vec<_> = ON_SUPER
-            .map(|(action, name)| {
-                let on = values.on_super == action.clone().map(Action::System);
-                (name.to_owned(), on, Message::Super(action))
-            })
-            .into();
+        let mut on_super: Vec<_> = [
+            Some(SystemAction::Launcher),
+            Some(SystemAction::WorkspaceOverview),
+            Some(SystemAction::AppLibrary),
+            None,
+        ]
+        .map(|action| {
+            let on = values.on_super == action.clone().map(Action::System);
+            (super_label(action.clone()), on, Message::Super(action))
+        })
+        .into();
         let known = on_super.iter().any(|(_, on, _)| *on);
         let other = values.on_super.as_ref().filter(|_| !known);
         let other = other.map(shortcuts::name);
         let mut first = self.super_key(kit, now, &mut on_super, other);
-        first.push(kit.toggle(PULL, None, values.pull > 0, Message::Pull.into()));
-        first.push(kit.toggle(HINT, None, values.hint, Message::Hint.into()));
+        first.push(kit.toggle(
+            crate::fl!("settings-windows-pull"),
+            None,
+            values.pull > 0,
+            Message::Pull.into(),
+        ));
+        first.push(kit.toggle(
+            crate::fl!("settings-windows-hint"),
+            None,
+            values.hint,
+            Message::Hint.into(),
+        ));
         if values.hint {
             first.push(kit.inner_page(
-                "Size and color of the hint",
-                "Appearance",
+                crate::fl!("settings-windows-hint-size-color"),
+                crate::fl!("settings-page-appearance"),
                 crate::Message::Go(Page::Appearance),
             ));
         }
 
         let follows = Message::Follows.into();
-        let mut focus = vec![kit.toggle(FOLLOWS, None, values.follows, follows)];
+        let mut focus = vec![kit.toggle(
+            crate::fl!("settings-windows-follows"),
+            None,
+            values.follows,
+            follows,
+        )];
         if values.follows {
             let steps = |delay: u32| delay.min(MOST_DELAY) / DELAY_STEP;
+            let num = self.formats.number(i64::from(values.delay), 0);
+            let max_num = self.formats.number(i64::from(MOST_DELAY), 0);
+            let max_ms = crate::fl!("settings-ms", value = max_num.as_str());
             focus.push(kit.amount_for(
-                (DELAY, 132.0),
-                (format!("{} ms", values.delay), "1000 ms"),
+                (crate::fl!("settings-delay"), 132.0),
+                (crate::fl!("settings-ms", value = num.as_str()), &max_ms),
                 [steps(values.delay), steps(MOST_DELAY)],
                 Some(steps(FOCUS_DELAY.usual() as u32)),
                 |steps| Message::Delay(steps).into(),
             ));
         }
         focus.push(kit.toggle(
-            GOES_ALONG,
+            crate::fl!("settings-windows-goes-along"),
             None,
             values.goes_along,
             Message::GoesAlong.into(),
         ));
-        vec![group(None, first), group(Some("Focus navigation"), focus)]
+        vec![
+            group(None, first),
+            group(Some(crate::fl!("settings-windows-group-focus")), focus),
+        ]
     }
 
     fn view_title_bars(&self, kit: Colors) -> Vec<Group<'_, crate::Message>> {
         let bar = self.bar;
-        let styles = STYLES.map(|(style, name)| {
+        let styles = [Style::Plain, Style::Round, Style::Lines, Style::Leaf].map(|style| {
             let set = Message::Style(style).into();
-            kit.button_sample(Buttons::sample(style, kit), name, style == bar.style, set)
+            kit.button_sample(
+                Buttons::sample(style, kit),
+                style_label(style),
+                style == bar.style,
+                set,
+            )
         });
-        let side = |name, side| (name, side == bar.side, Message::Side(side).into());
-        let title = |name, title| (name, title == bar.title, Message::Title(title).into());
+        let side = |name: String, side| (name, side == bar.side, Message::Side(side).into());
+        let title = |name: String, title| (name, title == bar.title, Message::Title(title).into());
         let steps = |height: u32| (height - title_bar::LOWEST) / HEIGHT_STEP;
+        let height_num = self.formats.number(i64::from(bar.height), 0);
+        let max_num = self.formats.number(i64::from(title_bar::HIGHEST), 0);
+        let max_px = crate::fl!("settings-px", value = max_num.as_str());
         vec![
             group(
-                Some("Buttons"),
+                Some(crate::fl!("settings-windows-group-buttons")),
                 vec![
                     kit.button_samples(styles.into()),
                     kit.either(
-                        "Side",
+                        crate::fl!("settings-windows-side"),
                         None,
-                        [side("Left", Side::Left), side("Right", Side::Right)],
+                        [
+                            side(crate::fl!("settings-left"), Side::Left),
+                            side(crate::fl!("settings-right"), Side::Right),
+                        ],
                     ),
-                    kit.toggle(MINIMIZE, None, bar.minimize, Message::Minimize.into()),
-                    kit.toggle(MAXIMIZE, None, bar.maximize, Message::Maximize.into()),
-                    kit.remark("COSMIC's own apps only follow which buttons there are. Apps made for GNOME change their look when they open again."),
+                    kit.toggle(
+                        crate::fl!("settings-windows-minimize"),
+                        None,
+                        bar.minimize,
+                        Message::Minimize.into(),
+                    ),
+                    kit.toggle(
+                        crate::fl!("settings-windows-maximize"),
+                        None,
+                        bar.maximize,
+                        Message::Maximize.into(),
+                    ),
+                    kit.remark(crate::fl!("settings-windows-buttons-remark")),
                 ],
             ),
             group(
-                Some("Title bar"),
+                Some(crate::fl!("settings-windows-group-title-bar")),
                 vec![
                     kit.amount_for(
-                        (HEIGHT, 132.0),
-                        (format!("{} px", bar.height), "48 px"),
+                        (crate::fl!("settings-windows-height"), 132.0),
+                        (
+                            crate::fl!("settings-px", value = height_num.as_str()),
+                            &max_px,
+                        ),
                         [steps(bar.height), steps(title_bar::HIGHEST)],
                         Some(steps(title_bar::HEIGHT.usual())),
                         |steps| Message::Height(steps).into(),
                     ),
                     kit.toggle(
-                        TINT,
-                        Some("Its title bar takes a little of the accent color"),
+                        crate::fl!("settings-windows-tint"),
+                        Some(crate::fl!("settings-windows-tint-note").into()),
                         bar.tint,
                         Message::Tint.into(),
                     ),
                     kit.inner_page(
-                        "Round corners",
-                        "Appearance",
+                        crate::fl!("settings-windows-round-corners"),
+                        crate::fl!("settings-page-appearance"),
                         crate::Message::Go(Page::Appearance),
                     ),
                 ],
             ),
             group(
-                Some("Only for apps without a title bar of their own"),
+                Some(crate::fl!("settings-windows-group-no-own-bar")),
                 vec![
                     kit.either(
-                        "Title",
+                        crate::fl!("settings-windows-title-label"),
                         None,
                         [
-                            title("At the side", Title::Side),
-                            title("Centered", Title::Center),
-                            title("Hidden", Title::Hidden),
+                            title(crate::fl!("settings-windows-title-side"), Title::Side),
+                            title(crate::fl!("settings-windows-title-center"), Title::Center),
+                            title(crate::fl!("settings-windows-title-hidden"), Title::Hidden),
                         ],
                     ),
-                    kit.toggle(APP_ICON, None, bar.icon, Message::AppIcon.into()),
                     kit.toggle(
-                        SYSTEM_HEADERS,
-                        Some("Some apps always draw their own"),
+                        crate::fl!("settings-windows-app-icon"),
+                        None,
+                        bar.icon,
+                        Message::AppIcon.into(),
+                    ),
+                    kit.toggle(
+                        crate::fl!("settings-windows-system-headers"),
+                        Some(crate::fl!("settings-windows-system-headers-note").into()),
                         self.values.headers == Headers::ServerSide,
                         Message::Headers.into(),
                     ),
@@ -766,29 +918,34 @@ impl State {
     ) -> Vec<Element<'_, crate::Message>> {
         let used = choices.iter().find(|(_, on, _)| *on);
         let used = other.unwrap_or_else(|| used.map_or_else(String::new, |it| it.0.clone()));
-        self.unfolding(kit, SUPER, Fold::Super, now, used, std::mem::take(choices))
+        self.unfolding(
+            kit,
+            crate::fl!("settings-windows-super"),
+            Fold::Super,
+            now,
+            used,
+            std::mem::take(choices),
+        )
     }
 
     fn choices(
         &self,
         kit: Colors,
-        name: &'static str,
+        name: String,
         fold: Fold,
         now: Instant,
-        choices: Vec<(&'static str, bool, Message)>,
+        choices: Vec<(String, bool, Message)>,
     ) -> Vec<Element<'_, crate::Message>> {
         let used = choices.iter().find(|(_, on, _)| *on);
-        let used = used.map_or("", |(name, ..)| name).to_owned();
-        let choices = choices.into_iter();
-        let choices = choices.map(|(name, on, set)| (name.to_owned(), on, set));
-        self.unfolding(kit, name, fold, now, used, choices.collect())
+        let used = used.map_or_else(String::new, |(name, ..)| name.clone());
+        self.unfolding(kit, name, fold, now, used, choices)
     }
 
     /// A row with the choice in use, and all of them under it
     fn unfolding(
         &self,
         kit: Colors,
-        name: &'static str,
+        name: String,
         fold: Fold,
         now: Instant,
         used: String,
@@ -829,7 +986,7 @@ impl Scene {
 }
 
 fn group<'a>(
-    title: Option<&'static str>,
+    title: Option<String>,
     rows: Vec<Element<'a, crate::Message>>,
 ) -> Group<'a, crate::Message> {
     Group {

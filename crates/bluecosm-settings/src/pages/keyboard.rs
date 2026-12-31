@@ -882,7 +882,7 @@ impl State {
             Fold::Compose,
             (COMPOSE, jobs.compose.map_or(none, Key::name)),
             kit.picks(
-                Some(COMPOSE_NOTE),
+                Some(COMPOSE_NOTE.into()),
                 std::iter::once(no_compose).chain(compose),
             ),
             (kit, now),

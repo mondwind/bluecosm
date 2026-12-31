@@ -464,7 +464,7 @@ impl State {
     fn amplification<'a>(&self, kit: Colors, direction: Direction) -> Element<'a, crate::Message> {
         kit.toggle(
             LOUDER,
-            Some("Allows raising the volume to 150%"),
+            Some("Allows raising the volume to 150%".into()),
             self.is_amplified(direction),
             Message::Amplify(direction).into(),
         )
@@ -628,7 +628,7 @@ impl State {
         let offer = Offer {
             words: pill.words.clone(),
             dot: None,
-            action: back.map(|(name, _)| (name.as_str(), Message::Back.into())),
+            action: back.map(|(name, _)| (name.as_str().into(), Message::Back.into())),
             close: Some(Message::Told(self.pills).into()),
             left: None,
         };

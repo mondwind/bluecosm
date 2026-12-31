@@ -122,7 +122,7 @@ pub enum Status<M> {
         disconnect: M,
     },
     /// Something is under way, such as “Connecting…”, or in the way
-    Busy(&'static str),
+    Busy(Cow<'static, str>),
     /// It didn't connect. Under the pointer it offers to try again.
     Failed {
         retry: M,
@@ -345,11 +345,12 @@ impl Colors {
     /// A page in the sidebar. `elsewhere` marks one that opens another program.
     pub fn side_row<'a, M: Clone + 'a>(
         self,
-        (icon, name): (Icon, &'a str),
+        (icon, name): (Icon, impl Into<Cow<'a, str>>),
         here: bool,
         names: bool,
         message: M,
     ) -> Element<'a, M> {
+        let name: Cow<'a, str> = name.into();
         let inks = if here {
             (self.accent, self.accent)
         } else {
@@ -361,7 +362,7 @@ impl Colors {
             .align_y(Alignment::Center);
         if names {
             content = content
-                .push(self.words(name, 13.0, self.text))
+                .push(self.words(name.clone(), 13.0, self.text))
                 .push(space().width(Length::Fill));
         }
         let button = self
@@ -377,8 +378,9 @@ impl Colors {
         }
     }
 
-    pub fn title<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
-        crate::widgets::short::Short::new(words, 19.0, self.strong(), self.text).into()
+    pub fn title<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
+        crate::widgets::short::Short::new(words.into_fragment(), 19.0, self.strong(), self.text)
+            .into()
     }
 
     /// The top of a page: its title in line with what is below, and the buttons of the window in the
@@ -457,7 +459,7 @@ impl Colors {
     /// Parts of a page to choose from, next to its title
     pub fn tabs<'a, M: Clone + 'a>(
         self,
-        tabs: impl IntoIterator<Item = (&'a str, bool, M)>,
+        tabs: impl IntoIterator<Item = (impl text::IntoFragment<'a>, bool, M)>,
     ) -> Element<'a, M> {
         let tabs = tabs.into_iter().map(|(name, on, message)| {
             button(container(self.words(name, 13.0, self.text)).center_y(Length::Fill))
@@ -498,7 +500,7 @@ impl Colors {
     pub fn button_sample<'a, M: Clone + 'a>(
         self,
         buttons: Buttons<M>,
-        name: &'a str,
+        name: impl text::IntoFragment<'a>,
         on: bool,
         message: M,
     ) -> Element<'a, M> {
@@ -528,10 +530,11 @@ impl Colors {
     /// A setting with a few values, all of which show
     pub fn either<'a, M: Clone + 'a, const N: usize>(
         self,
-        name: &'a str,
-        note: Option<&'a str>,
-        choices: [(&'a str, bool, M); N],
+        name: impl text::IntoFragment<'a>,
+        note: Option<Cow<'a, str>>,
+        choices: [(impl text::IntoFragment<'a>, bool, M); N],
     ) -> Element<'a, M> {
+        let choices = choices.map(|(name, on, message)| (name.into_fragment(), on, message));
         let long = choices.iter().map(|(name, ..)| self.width(name, MEDIUM));
         let width = long.fold(62.0, |most, long| (long + 20.0).max(most));
         let choices = choices.map(|(name, on, message)| {
@@ -679,8 +682,8 @@ impl Colors {
     /// A setting that is on or off, with a note for what isn't clear from its name
     pub fn toggle<'a, M: Clone + 'a>(
         self,
-        name: &'a str,
-        note: Option<&'a str>,
+        name: impl text::IntoFragment<'a>,
+        note: Option<Cow<'a, str>>,
         on: bool,
         message: M,
     ) -> Element<'a, M> {
@@ -690,13 +693,14 @@ impl Colors {
     /// A row with a note under its name, if it has one
     pub(crate) fn noted_row<'a, M: Clone + 'a>(
         self,
-        name: &'a str,
-        note: Option<&'a str>,
+        name: impl text::IntoFragment<'a>,
+        note: Option<Cow<'a, str>>,
         end: Element<'a, M>,
         message: M,
     ) -> Element<'a, M> {
+        let name = name.into_fragment();
         let Some(note) = note else {
-            if self.is_narrow && self.width(name, TEXT) > SHORT {
+            if self.is_narrow && self.width(&name, TEXT) > SHORT {
                 let name = text(name).size(TEXT).font(self.font).color(self.text);
                 return self.page_row(name, end, self.row + 8.0, message);
             }
@@ -717,12 +721,13 @@ impl Colors {
     /// A row that opens a page inside this one, with how things are there
     pub fn inner_page<'a, M: Clone + 'a>(
         self,
-        name: &'a str,
+        name: impl text::IntoFragment<'a>,
         value: impl text::IntoFragment<'a>,
         message: M,
     ) -> Element<'a, M> {
+        let name = name.into_fragment();
         let value = value.into_fragment();
-        let taken = self.width(name, TEXT) + self.width(&value, MEDIUM);
+        let taken = self.width(&name, TEXT) + self.width(&value, MEDIUM);
         let link = Link::default();
         let end = row![
             self.words(value, MEDIUM, self.quiet),
@@ -763,7 +768,11 @@ impl Colors {
 
     /// A row that tells something which can be long, such as the name of a processor. That takes
     /// more lines then, and goes under its name where there is little room.
-    pub fn fact<'a, M: 'a>(self, name: &'a str, value: String) -> Element<'a, M> {
+    pub fn fact<'a, M: 'a>(
+        self,
+        name: impl text::IntoFragment<'a>,
+        value: String,
+    ) -> Element<'a, M> {
         let name = self.words(name, TEXT, self.text);
         let value = text(value).size(MEDIUM).font(self.font).color(self.quiet);
         let content: Element<'a, M> = if self.is_narrow {
@@ -784,18 +793,19 @@ impl Colors {
     /// takes as much room.
     pub fn named_field<'a, M: Clone + 'a>(
         self,
-        name: &'a str,
-        note: &'a str,
-        wrong: Option<&'a str>,
+        name: impl text::IntoFragment<'a>,
+        note: impl text::IntoFragment<'a>,
+        wrong: Option<Cow<'a, str>>,
         field: Field<'a, M>,
     ) -> Element<'a, M> {
-        let small = |words, ink| text(words).size(SMALL).font(self.font).color(ink);
+        let small = |words: Cow<'a, str>, ink| text(words).size(SMALL).font(self.font).color(ink);
         let ink = if wrong.is_some() {
             Color::TRANSPARENT
         } else {
             self.quiet
         };
-        let note = stack![small(note, ink)].push(wrong.map(|wrong| small(wrong, LOW)));
+        let note =
+            stack![small(note.into_fragment(), ink)].push(wrong.map(|wrong| small(wrong, LOW)));
         let words = column![self.words(name, TEXT, self.text), note].spacing(2);
         let content: Element<'a, M> = if self.is_narrow {
             column![words, field].spacing(8).into()
@@ -884,7 +894,11 @@ impl Colors {
     }
 
     /// A row that opens another program
-    pub fn elsewhere<'a, M: Clone + 'a>(self, name: &'a str, message: M) -> Element<'a, M> {
+    pub fn elsewhere<'a, M: Clone + 'a>(
+        self,
+        name: impl text::IntoFragment<'a>,
+        message: M,
+    ) -> Element<'a, M> {
         let icon = self.sized(Icon::Elsewhere, self.quiet, 14.0);
         self.page_row(self.words(name, TEXT, self.quiet), icon, 36.0, message)
     }
@@ -892,7 +906,7 @@ impl Colors {
     /// A row with the value in use, whose choices open under it
     pub fn unfold<'a, M: Clone + 'a>(
         self,
-        name: &'a str,
+        name: impl text::IntoFragment<'a>,
         value: impl text::IntoFragment<'a>,
         open: f32,
         message: M,
@@ -996,10 +1010,11 @@ impl Colors {
     /// A setting with a few choices on a line. The note can be empty.
     pub fn steps<'a, M: Clone + 'a>(
         self,
-        name: &'a str,
-        note: &'a str,
-        choices: impl IntoIterator<Item = (&'a str, bool, M)>,
+        name: impl text::IntoFragment<'a>,
+        note: impl text::IntoFragment<'a>,
+        choices: impl IntoIterator<Item = (impl text::IntoFragment<'a>, bool, M)>,
     ) -> Element<'a, M> {
+        let note = note.into_fragment();
         let note = (!note.is_empty()).then(|| self.words(note, SMALL, self.quiet));
         let words = column![self.words(name, TEXT, self.text)]
             .push(note)
@@ -1018,7 +1033,7 @@ impl Colors {
     /// Pointers in several sizes on a line, to choose one
     pub fn pointers<'a, M: Clone + 'a>(
         self,
-        name: &'a str,
+        name: impl text::IntoFragment<'a>,
         choices: impl IntoIterator<Item = (f32, bool, M)>,
     ) -> Element<'a, M> {
         let choices = choices.into_iter().map(|(size, on, message)| {
@@ -1056,7 +1071,7 @@ impl Colors {
     /// The field that searches all settings, or a long list
     pub fn search<'a, M: Clone + 'a>(
         self,
-        hint: &'a str,
+        hint: &str,
         words: &'a str,
         on_change: impl Fn(String) -> M + 'a,
     ) -> Element<'a, M> {
@@ -1207,7 +1222,7 @@ impl Colors {
             .into()
     }
 
-    pub fn plain<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
+    pub fn plain<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
         text(words)
             .size(13)
             .font(self.font)
@@ -1226,8 +1241,8 @@ impl Colors {
     /// The short list of what you can do with a row, under it. `why` says why it didn't connect.
     pub fn actions<'a, M: Clone + 'a>(
         self,
-        why: Option<&'a str>,
-        actions: impl IntoIterator<Item = (&'a str, bool, M)>,
+        why: Option<Cow<'a, str>>,
+        actions: impl IntoIterator<Item = (impl text::IntoFragment<'a>, bool, M)>,
     ) -> Element<'a, M> {
         let rows = actions.into_iter().map(|(words, elsewhere, message)| {
             let icon = elsewhere.then(|| self.sized(Icon::Elsewhere, self.quiet, 13.0));
@@ -1583,7 +1598,7 @@ impl Colors {
         self,
         icon: Icon,
         name: String,
-        page: &'a str,
+        page: impl text::IntoFragment<'a>,
         message: M,
     ) -> Element<'a, M> {
         let content = row![

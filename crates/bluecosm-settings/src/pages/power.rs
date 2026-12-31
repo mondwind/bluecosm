@@ -507,7 +507,7 @@ impl State {
         if own.is_some() && power.modes.contains(&Mode::Saver) {
             rows.push(kit.toggle(
                 LOW,
-                Some("Extended battery life below 20%, until you plug in"),
+                Some("Extended battery life below 20%, until you plug in".into()),
                 self.save_when_low,
                 Message::SaveWhenLow.into(),
             ));
@@ -619,7 +619,7 @@ impl State {
         let offer = Offer {
             words,
             dot: None,
-            action: Some(action),
+            action: Some((action.0.into(), action.1)),
             close: Some(Message::Dismiss.into()),
             left: None,
         };

@@ -191,7 +191,7 @@ impl State {
             title: Some("Virtual machines".into()),
             rows: vec![kit.toggle(
                 MACHINES,
-                Some("Virtual Machine Manager runs other systems in a window. Nothing of it runs while this is off."),
+                Some("Virtual Machine Manager runs other systems in a window. Nothing of it runs while this is off.".into()),
                 on,
                 Message::Machines(!on).into(),
             )],

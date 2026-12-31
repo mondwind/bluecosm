@@ -1,7 +1,7 @@
 //! The places of the panel under each other, with the applets that are in them. An applet can be
 //! dragged to another place, or moved there with the arrow keys.
 
-use std::{collections::HashMap, hash::Hash, time::Instant};
+use std::{borrow::Cow, collections::HashMap, hash::Hash, time::Instant};
 
 use iced::{
     Alignment, Background, Border, Color, Element, Event, Length, Point, Rectangle, Renderer,
@@ -61,10 +61,10 @@ pub enum Sign {
 /// A place, with what is in it
 pub struct Lane<'a, M, P = Place, T = Applet> {
     pub place: P,
-    pub name: &'a str,
+    pub name: Cow<'a, str>,
     pub chips: Vec<Chip<T>>,
     /// What it says if there is nothing in it
-    pub empty: &'a str,
+    pub empty: Cow<'a, str>,
     /// How many at the start stay there. None if nothing can be put here.
     pub takes_after: Option<usize>,
     /// What opens under it, for one of them
@@ -778,7 +778,7 @@ impl Colors {
                 applets.push((chip.it, chip.is_fixed));
             }
             if applets.is_empty() {
-                let width = (self.width(lane.empty, SMALL) + 28.0).ceil();
+                let width = (self.width(&lane.empty, SMALL) + 28.0).ceil();
                 let word = self.words(lane.empty, SMALL, self.quiet);
                 let word = container(word).center(Length::Fill);
                 let word = container(word).width(width).height(CHIP);
@@ -894,7 +894,7 @@ impl Colors {
     /// Where an applet is, to choose another place
     pub fn places<'a, M: Clone + 'a>(
         self,
-        choices: impl IntoIterator<Item = (&'a str, bool, M)>,
+        choices: impl IntoIterator<Item = (impl text::IntoFragment<'a>, bool, M)>,
     ) -> Element<'a, M> {
         // Five names don't fit next to each other in a small window
         if self.is_narrow {
@@ -911,8 +911,8 @@ impl Colors {
     /// The end of what opens under an applet: a way to more, and the one to take it away
     pub fn applet_end<'a, M: Clone + 'a>(
         self,
-        more: Option<(&'a str, M)>,
-        remove: Option<(&'a str, M)>,
+        more: Option<(Cow<'a, str>, M)>,
+        remove: Option<(Cow<'a, str>, M)>,
     ) -> Element<'a, M> {
         let more = more.map(|(words, message)| self.ink_button(words, self.accent, message));
         let remove = remove.map(|(words, message)| self.danger_button(words, message));
@@ -933,7 +933,7 @@ impl Colors {
     pub fn named_end<'a, M: Clone + 'a>(
         self,
         name: &'a str,
-        (words, remove): (&'a str, M),
+        (words, remove): (impl text::IntoFragment<'a>, M),
     ) -> Element<'a, M> {
         let name = container(self.words(name, TEXT, self.text)).width(Length::Fill);
         row![name.clip(true), self.danger_button(words, remove)]
@@ -944,7 +944,7 @@ impl Colors {
     }
 
     /// Something to know, in what opens under a row
-    pub fn under_note<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
+    pub fn under_note<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
         container(self.explain(words))
             .padding(iced::padding::vertical(4).left(START).right(EDGE))
             .into()
@@ -954,15 +954,16 @@ impl Colors {
     pub fn new_applets<'a, M: Clone + 'a>(
         self,
         field: impl Into<Element<'a, M>>,
-        (word, none): (&'a str, &'a str),
+        (word, none): (impl text::IntoFragment<'a>, impl text::IntoFragment<'a>),
         applets: impl Iterator<Item = (Sign, String, M)>,
     ) -> Element<'a, M> {
+        let word = word.into_fragment();
         let rows: Vec<_> = applets
             .map(|(sign, name, add)| {
                 let name = row![self.sign(&sign, 16.0), self.words(name, 13.0, self.text)]
                     .spacing(10)
                     .align_y(Alignment::Center);
-                let end = self.words(word, SMALL, self.accent);
+                let end = self.words(word.clone(), SMALL, self.accent);
                 self.small_row(name, Some(end), Some(add))
             })
             .collect();
@@ -977,7 +978,11 @@ impl Colors {
     }
 
     /// The way back to how everything was at first
-    pub fn reset_row<'a, M: Clone + 'a>(self, words: &'a str, message: M) -> Element<'a, M> {
+    pub fn reset_row<'a, M: Clone + 'a>(
+        self,
+        words: impl text::IntoFragment<'a>,
+        message: M,
+    ) -> Element<'a, M> {
         let words = self.words(words, TEXT, self.accent);
         self.page_row(words, Space::new(), self.row, message)
     }

@@ -22,13 +22,20 @@ pub static LANGUAGE_LOADER: LazyLock<FluentLanguageLoader> = LazyLock::new(|| {
     loader
 });
 
+/// Eagerly initializes the `common` and `settings` loaders before any `view()` call so debug
+/// builds never read Fluent files from disk during rendering.
+pub fn init() {
+    bluecosm_ui::i18n::init();
+    let _ = LazyLock::force(&LANGUAGE_LOADER);
+}
+
 /// Look up a localized string from the `settings` Fluent domain.
 #[macro_export]
 macro_rules! fl {
     ($message_id:literal) => {
         bluecosm_ui::i18n::maybe_pseudo(i18n_embed_fl::fl!($crate::i18n::LANGUAGE_LOADER, $message_id))
     };
-    ($message_id:literal, $($args:expr),* $(,)?) => {
-        bluecosm_ui::i18n::maybe_pseudo(i18n_embed_fl::fl!($crate::i18n::LANGUAGE_LOADER, $message_id, $($args),*))
+    ($message_id:literal, $($args:tt)*) => {
+        bluecosm_ui::i18n::maybe_pseudo(i18n_embed_fl::fl!($crate::i18n::LANGUAGE_LOADER, $message_id, $($args)*))
     };
 }
