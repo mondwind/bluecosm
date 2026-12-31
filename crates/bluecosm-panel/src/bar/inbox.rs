@@ -125,9 +125,12 @@ impl Bar {
                 }
                 let open = self.notes.more.get(app);
                 let open = open.map_or(0.0, |(_, motion)| motion.at(self.now));
+                let count = older.len();
+                let shown = self.formats.number(count as i64, 0);
                 let words = fl!(
                     "panel-notifications-more-from",
-                    count = older.len(),
+                    count = count,
+                    shown = shown.as_str(),
                     app = app
                 );
                 let more = send(Message::More(app.to_owned()));
@@ -146,7 +149,12 @@ impl Bar {
         rows.push(kit.separator());
         let cleared = inbox.cleared();
         if cleared > 0 {
-            let end = Some(kit.menu_end(fl!("panel-cleared-count", count = cleared)));
+            let shown = self.formats.number(cleared as i64, 0);
+            let end = Some(kit.menu_end(fl!(
+                "panel-cleared-count",
+                count = cleared,
+                shown = shown.as_str()
+            )));
             rows.push(kit.menu_row(Icon::Undo, fl!("panel-undo"), end, send(Message::Undo)));
         }
         if !inbox.is_empty() {

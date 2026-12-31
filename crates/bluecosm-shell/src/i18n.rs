@@ -30,6 +30,23 @@ pub static LANGUAGE_LOADER: LazyLock<FluentLanguageLoader> = LazyLock::new(|| {
     loader
 });
 
+/// Eagerly initializes the `common` and `shell` loaders before any `view()` call so debug builds
+/// never read Fluent files from disk during rendering.
+pub fn init() {
+    bluecosm_ui::i18n::init();
+    let _ = LazyLock::force(&LANGUAGE_LOADER);
+}
+
+/// Builds a fresh `shell` loader pinned to `lang` (for locale-independent unit tests).
+pub fn loader_for(lang: &str) -> FluentLanguageLoader {
+    let fallback: LanguageIdentifier = "en".parse().expect("valid langid");
+    let requested: LanguageIdentifier = lang.parse().expect("valid test langid");
+    let loader = FluentLanguageLoader::new("shell", fallback);
+    i18n_embed::select(&loader, &Localizations, &[requested]).expect("select test locale");
+    loader.set_use_isolating(false);
+    loader
+}
+
 /// Look up a localized string from the `shell` Fluent domain.
 #[macro_export]
 macro_rules! fl {

@@ -233,6 +233,12 @@ pub static LANGUAGE_LOADER: LazyLock<FluentLanguageLoader> = LazyLock::new(|| {
     loader
 });
 
+/// Eagerly initializes the `common` loader before any `view()` call so debug builds never read
+/// Fluent files from disk during rendering.
+pub fn init() {
+    let _ = LazyLock::force(&LANGUAGE_LOADER);
+}
+
 /// Look up a localized string from the `common` Fluent domain.
 #[macro_export]
 macro_rules! fl {

@@ -333,15 +333,40 @@ fn time(note: &Note) -> Option<Duration> {
 }
 
 /// "25 minutes"
-fn minutes(left: Duration) -> String {
+fn minutes_with(
+    loader: &i18n_embed::fluent::FluentLanguageLoader,
+    formats: &bluecosm_core::locale::region::Formats,
+    left: Duration,
+) -> String {
     match left.as_secs().div_ceil(60) {
-        minutes @ ..60 => fl!("panel-pop-minutes", minutes = minutes),
+        minutes @ ..60 => {
+            let shown = formats.number(minutes as i64, 0);
+            i18n_embed_fl::fl!(
+                loader,
+                "panel-pop-minutes",
+                count = minutes,
+                shown = shown.as_str()
+            )
+        }
         minutes => {
-            let hours = minutes / 60;
-            let rest = minutes % 60;
-            fl!("panel-duration-hours-min", hours = hours, minutes = rest)
+            let hours = formats.number((minutes / 60) as i64, 0);
+            let rest = formats.number((minutes % 60) as i64, 0);
+            i18n_embed_fl::fl!(
+                loader,
+                "panel-duration-hours-min",
+                hours = hours.as_str(),
+                minutes = rest.as_str()
+            )
         }
     }
+}
+
+fn minutes(formats: &bluecosm_core::locale::region::Formats, left: Duration) -> String {
+    bluecosm_ui::i18n::maybe_pseudo(minutes_with(
+        &bluecosm_shell::i18n::LANGUAGE_LOADER,
+        formats,
+        left,
+    ))
 }
 
 /// How urgent it is to charge: a higher number each time that less is left
@@ -548,10 +573,13 @@ impl Bar {
         }
         let words = match battery.left {
             Some(left) => {
-                let duration = minutes(left);
+                let duration = minutes(&self.formats, left);
                 fl!("panel-battery-left", duration = duration.as_str())
             }
-            None => fl!("panel-pop-battery-percent-left", percent = percent),
+            None => {
+                let shown = self.formats.number(i64::from(percent), 0);
+                fl!("panel-pop-battery-percent-left", percent = shown.as_str())
+            }
         };
         let power = self.quick.system.power.as_ref();
         let can_save = power
@@ -908,8 +936,34 @@ mod tests {
 
     #[test]
     fn time_left_reads_like_words() {
-        assert_eq!(minutes(Duration::from_secs(25 * 60)), "25 minutes");
-        assert_eq!(minutes(Duration::from_secs(50)), "1 minute");
-        assert_eq!(minutes(Duration::from_secs(80 * 60)), "1 h 20 min");
+        let en = bluecosm_shell::i18n::loader_for("en");
+        let en_fmt = bluecosm_core::locale::region::Formats::of("en_US", None);
+        assert_eq!(
+            minutes_with(&en, &en_fmt, Duration::from_secs(25 * 60)),
+            "25 minutes"
+        );
+        assert_eq!(
+            minutes_with(&en, &en_fmt, Duration::from_secs(50)),
+            "1 minute"
+        );
+        assert_eq!(
+            minutes_with(&en, &en_fmt, Duration::from_secs(80 * 60)),
+            "1 h 20 min"
+        );
+
+        let de = bluecosm_shell::i18n::loader_for("de");
+        let de_fmt = bluecosm_core::locale::region::Formats::of("de_DE", None);
+        assert_eq!(
+            minutes_with(&de, &de_fmt, Duration::from_secs(25 * 60)),
+            "25 Minuten"
+        );
+        assert_eq!(
+            minutes_with(&de, &de_fmt, Duration::from_secs(50)),
+            "1 Minute"
+        );
+        assert_eq!(
+            minutes_with(&de, &de_fmt, Duration::from_secs(80 * 60)),
+            "1 h 20 min"
+        );
     }
 }

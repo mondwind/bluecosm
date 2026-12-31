@@ -106,7 +106,12 @@ impl Bar {
             rows.push(kit.separator());
         }
         if cleared > 0 {
-            let end = Some(kit.menu_end(fl!("panel-cleared-count", count = cleared)));
+            let shown = self.formats.number(cleared as i64, 0);
+            let end = Some(kit.menu_end(fl!(
+                "panel-cleared-count",
+                count = cleared,
+                shown = shown.as_str()
+            )));
             rows.push(kit.menu_row(Icon::Undo, fl!("panel-undo"), end, send(Message::Undo)));
         }
         if !clips.is_empty() {

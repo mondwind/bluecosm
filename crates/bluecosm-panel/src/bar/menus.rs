@@ -80,14 +80,22 @@ impl Bar {
             Applet::SystemLoad => {
                 let load = &self.load;
                 let gigabytes = |bytes: u64| bytes as f64 / f64::from(1 << 30);
-                let used = format!("{:.1}", gigabytes(load.memory_used));
-                let total = format!("{:.1}", gigabytes(load.memory_all));
+                let used = self
+                    .formats
+                    .number((gigabytes(load.memory_used) * 10.0).round() as i64, 1);
+                let total = self
+                    .formats
+                    .number((gigabytes(load.memory_all) * 10.0).round() as i64, 1);
                 let memory = fl!(
                     "panel-load-memory-value",
                     used = used.as_str(),
                     total = total.as_str()
                 );
-                let processor = format!("{:.0} %", load.processor * 100.0);
+                let processor = format!(
+                    "{} %",
+                    self.formats
+                        .number((load.processor * 100.0).round() as i64, 0)
+                );
                 let rows = vec![
                     kit.menu_told(Icon::Processor, fl!("panel-load-processor"), processor),
                     kit.menu_part(load.processor),
@@ -193,19 +201,22 @@ impl Bar {
         let kit = self.kit;
         let words = match (battery.flow, battery.left) {
             (Flow::Discharging, Some(left)) => {
-                let duration = length(left);
+                let duration = length(left, &self.formats);
                 fl!("panel-battery-left", duration = duration.as_str())
             }
             (Flow::Discharging, None) => fl!("panel-battery-discharging"),
             (Flow::Charging, Some(left)) => {
-                let duration = length(left);
+                let duration = length(left, &self.formats);
                 fl!("panel-battery-full-in", duration = duration.as_str())
             }
             (Flow::Charging, None) => fl!("panel-battery-charging"),
             (Flow::Full, _) => fl!("panel-battery-full"),
             (Flow::Waiting, _) => fl!("panel-battery-not-charging"),
         };
-        let percent = format!("{:.0} %", battery.percent);
+        let percent = format!(
+            "{} %",
+            self.formats.number(battery.percent.round() as i64, 0)
+        );
         let mut rows = vec![
             kit.menu_told(battery.icon(), words, percent),
             kit.menu_part(battery.percent as f32 / 100.0),
@@ -272,10 +283,21 @@ impl Bar {
 }
 
 /// "3 h 20 min"
-fn length(time: Duration) -> String {
+fn length(time: Duration, formats: &bluecosm_core::locale::region::Formats) -> String {
     let minutes = time.as_secs() / 60;
     match (minutes / 60, minutes % 60) {
-        (0, minutes) => fl!("panel-duration-min", minutes = minutes),
-        (hours, minutes) => fl!("panel-duration-hours-min", hours = hours, minutes = minutes),
+        (0, minutes) => {
+            let shown = formats.number(minutes as i64, 0);
+            fl!("panel-duration-min", minutes = shown.as_str())
+        }
+        (hours, minutes) => {
+            let h = formats.number(hours as i64, 0);
+            let m = formats.number(minutes as i64, 0);
+            fl!(
+                "panel-duration-hours-min",
+                hours = h.as_str(),
+                minutes = m.as_str()
+            )
+        }
     }
 }

@@ -279,6 +279,7 @@ fn main() -> Result<(), iced_exwlshell::Error> {
 
 impl Program {
     fn new(receiver: ShellReceiver, user: Option<String>) -> (Self, Task<Message>) {
+        bluecosm_shell::i18n::init();
         let mut program = Self {
             receiver,
             now: Instant::now(),
@@ -1143,7 +1144,8 @@ impl Program {
             Look::Closed(until) => {
                 let left = until.saturating_duration_since(now).as_secs_f32();
                 let seconds = left.ceil().max(1.0) as u64;
-                let words = fl!("lock-try-again-in", seconds = seconds);
+                let seconds_text = self.formats.number(seconds as i64, 0);
+                let words = fl!("lock-try-again-in", seconds = seconds_text.as_str());
                 let line = field(accent, Dots::Line(left / PAUSE as f32));
                 let words = kit.words(words, 14.0, kit.quiet_color().scale_alpha(shown));
                 row![words, line]
@@ -1250,7 +1252,13 @@ impl Program {
             };
             line = line.push(picture);
         }
-        let words = fl!("lock-notifications-waiting", count = self.notes.len());
+        let count = self.notes.len();
+        let count_text = self.formats.number(count as i64, 0);
+        let words = fl!(
+            "lock-notifications-waiting",
+            count = count,
+            shown = count_text.as_str()
+        );
         line = line.push(kit.words(words, 13.5, kit.text().scale_alpha(shown)));
         self.pill(line, 19.0, shown)
             .height(38)

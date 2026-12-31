@@ -113,9 +113,9 @@ impl Bar {
             let start = watch.laps.len().saturating_sub((room / LAP) as usize);
             let laps = watch.laps.iter().enumerate().skip(start);
             let laps = laps.map(|(index, lap)| {
-                let number = index + 1;
+                let number = self.formats.number((index + 1) as i64, 0);
                 let name = kit.words(
-                    fl!("panel-hub-stopwatch-lap-number", number = number),
+                    fl!("panel-hub-stopwatch-lap-number", number = number.as_str()),
                     BODY,
                     kit.quiet_color(),
                 );
@@ -149,9 +149,10 @@ impl Bar {
             let minutes = *minutes;
             let is_on = !timer.is_on() && timer.minutes == minutes;
             let set = Message::Preset(minutes);
+            let shown = self.formats.number(i64::from(minutes), 0);
             word_button(
                 kit,
-                fl!("panel-duration-min", minutes = minutes),
+                fl!("panel-duration-min", minutes = shown.as_str()),
                 is_on,
                 BUTTON,
                 set,

@@ -36,15 +36,17 @@ pub struct App {
     pub class: Option<String>,
 }
 
-/// Returns preferred desktop entry languages, honoring `BLUECOSM_LANG` before env defaults.
-fn desktop_languages() -> Vec<String> {
-    let mut languages = Vec::new();
-    if let Ok(raw) = std::env::var("BLUECOSM_LANG") {
+/// Resolves preferred desktop entry languages from an optional `BLUECOSM_LANG` override and
+/// environment defaults. A valid override replaces the environment list completely so it matches
+/// Fluent's loader behavior.
+fn desktop_languages_from(override_val: Option<&str>, env_langs: Vec<String>) -> Vec<String> {
+    if let Some(raw) = override_val {
         let trimmed = raw.trim();
         if !trimmed.is_empty()
             && !trimmed.eq_ignore_ascii_case("qps-ploc")
             && let Some(id) = crate::i18n::parse_posix_locale(trimmed)
         {
+            let mut languages = Vec::new();
             let lang = id.language.as_str().to_owned();
             if let Some(region) = id.region {
                 languages.push(format!("{lang}_{}", region.as_str()));
@@ -52,14 +54,18 @@ fn desktop_languages() -> Vec<String> {
             if !languages.contains(&lang) {
                 languages.push(lang);
             }
+            return languages;
         }
     }
-    for lang in get_languages_from_env() {
-        if !languages.contains(&lang) {
-            languages.push(lang);
-        }
-    }
-    languages
+    env_langs
+}
+
+/// Returns preferred desktop entry languages, honoring `BLUECOSM_LANG` when valid.
+fn desktop_languages() -> Vec<String> {
+    desktop_languages_from(
+        std::env::var("BLUECOSM_LANG").ok().as_deref(),
+        get_languages_from_env(),
+    )
 }
 
 impl App {
@@ -252,11 +258,20 @@ pub fn stop_starting(id: &str) -> io::Result<()> {
 
 /// Opens the first app that goes by one of these names, as a click on it in a menu does.
 pub fn open_app(names: &[String]) -> io::Result<()> {
-    let languages = desktop_languages();
-    let entries = desktop_entries(&languages);
+    let ui_languages = desktop_languages();
+    let env_languages = get_languages_from_env();
+    let mut lookup_languages = ui_languages.clone();
+    for lang in &env_languages {
+        if !lookup_languages.contains(lang) {
+            lookup_languages.push(lang.clone());
+        }
+    }
+    let entries = desktop_entries(&lookup_languages);
     let by_name = |name: &String| {
         let is_it = |entry: &&DesktopEntry| {
-            entry.exec().is_some() && entry.name(&languages).is_some_and(|it| it == *name)
+            entry.exec().is_some()
+                && (entry.name(&ui_languages).is_some_and(|it| it == *name)
+                    || entry.name(&env_languages).is_some_and(|it| it == *name))
         };
         entries.iter().find(is_it)
     };
@@ -318,4 +333,31 @@ pub fn open(file: &Path) -> Option<Picture> {
     let picture = picture.into_rgba8();
     let handle = image::Handle::from_rgba(picture.width(), picture.height(), picture.into_raw());
     Some(Picture::Image(handle))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::desktop_languages_from;
+
+    #[test]
+    fn valid_override_stops_env_fallback() {
+        let env = vec!["de_DE".to_owned(), "de".to_owned()];
+        assert_eq!(desktop_languages_from(Some("en"), env), vec!["en"]);
+
+        let env = vec!["en_US".to_owned(), "en".to_owned()];
+        assert_eq!(
+            desktop_languages_from(Some("de_AT"), env),
+            vec!["de_AT", "de"]
+        );
+    }
+
+    #[test]
+    fn blank_pseudo_or_missing_override_keeps_env() {
+        let env = vec!["fr_FR".to_owned(), "fr".to_owned()];
+        assert_eq!(desktop_languages_from(None, env.clone()), env);
+        assert_eq!(desktop_languages_from(Some(""), env.clone()), env);
+        assert_eq!(desktop_languages_from(Some("  "), env.clone()), env);
+        assert_eq!(desktop_languages_from(Some("qps-ploc"), env.clone()), env);
+        assert_eq!(desktop_languages_from(Some("C"), env.clone()), env);
+    }
 }

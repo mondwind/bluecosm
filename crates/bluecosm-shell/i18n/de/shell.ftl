@@ -10,8 +10,8 @@ lock-caps-lock = Feststelltaste ist aktiv
 lock-press-enter = Zum Entsperren Eingabetaste drücken
 lock-try-again-in = Erneut versuchen in { $seconds } s
 lock-notifications-waiting = { $count ->
-    [one] 1 neue, nach dem Entsperren sichtbar
-   *[other] { $count } neue, nach dem Entsperren sichtbar
+    [one] { $shown } neue, nach dem Entsperren sichtbar
+   *[other] { $shown } neue, nach dem Entsperren sichtbar
 }
 
 # Dock
@@ -23,7 +23,7 @@ dock-unpin = Aus dem Dock entfernen
 dock-pin = Im Dock behalten
 dock-close-windows = { $count ->
     [one] Fenster schließen
-   *[other] { $count } Fenster schließen
+   *[other] { $shown } Fenster schließen
 }
 dock-settings = Dock-Einstellungen
 
@@ -36,8 +36,8 @@ dock-launcher-placeholder = Apps, Dateien, Fenster, Rechnungen
 dock-launcher-copy-hint = Zum Kopieren Eingabetaste drücken
 dock-launcher-app = App
 dock-launcher-app-windows = { $count ->
-    [one] App, 1 Fenster
-   *[other] App, { $count } Fenster
+    [one] App, { $shown } Fenster
+   *[other] App, { $shown } Fenster
 }
 dock-launcher-system = System
 dock-launcher-settings = Einstellungen
@@ -210,22 +210,22 @@ panel-duration-hours-min = { $hours } h { $minutes } min
 panel-clipboard-empty = Kopierte Inhalte erscheinen hier.
 panel-clipboard-clear = Zwischenablage leeren
 panel-cleared-count = { $count ->
-    [one] 1 entfernt
-   *[other] { $count } entfernt
+    [one] { $shown } entfernt
+   *[other] { $shown } entfernt
 }
 panel-undo = Rückgängig
 panel-notifications-empty = Keine Benachrichtigungen
 panel-notifications-more-from = { $count ->
-    [one] 1 weitere von { $app }
-   *[other] { $count } weitere von { $app }
+    [one] { $shown } weitere von { $app }
+   *[other] { $shown } weitere von { $app }
 }
 panel-notifications-clear-app = Alle von { $app } löschen
 panel-notifications-clear-all = Alle Benachrichtigungen löschen
 
 # Leiste — Einblendungen
-panel-pop-minutes = { $minutes ->
-    [one] 1 Minute
-   *[other] { $minutes } Minuten
+panel-pop-minutes = { $count ->
+    [one] { $shown } Minute
+   *[other] { $shown } Minuten
 }
 panel-pop-power-saver-on = Energiesparmodus aktiv
 panel-pop-mic-off = Mikrofon aus
@@ -319,8 +319,8 @@ panel-hub-timer = Timer
 
 # Leiste — Hub Aufgaben
 panel-hub-todo-clear-done = { $count ->
-    [one] 1 erledigte entfernen
-   *[other] { $count } erledigte entfernen
+    [one] { $shown } erledigte entfernen
+   *[other] { $shown } erledigte entfernen
 }
 panel-hub-todo-placeholder = Etwas hinzufügen
 panel-hub-todo-when = Wann?

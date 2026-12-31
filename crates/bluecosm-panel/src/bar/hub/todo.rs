@@ -32,7 +32,14 @@ impl Bar {
         let clear = if todo.can_undo() {
             Some(fl!("panel-hub-put-back"))
         } else {
-            (done > 0).then(|| fl!("panel-hub-todo-clear-done", count = done))
+            (done > 0).then(|| {
+                let shown = self.formats.number(done as i64, 0);
+                fl!(
+                    "panel-hub-todo-clear-done",
+                    count = done,
+                    shown = shown.as_str()
+                )
+            })
         };
         let clear = clear.map(|words| word_button(kit, words, false, BUTTON, Message::ClearDone));
         let placeholder = fl!("panel-hub-todo-placeholder");

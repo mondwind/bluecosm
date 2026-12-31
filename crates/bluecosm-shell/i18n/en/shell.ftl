@@ -10,8 +10,8 @@ lock-caps-lock = Caps Lock is on
 lock-press-enter = Press Enter to unlock
 lock-try-again-in = Try again in { $seconds } s
 lock-notifications-waiting = { $count ->
-    [one] 1 new, shown after unlocking
-   *[other] { $count } new, shown after unlocking
+    [one] { $shown } new, shown after unlocking
+   *[other] { $shown } new, shown after unlocking
 }
 
 # Dock
@@ -23,7 +23,7 @@ dock-unpin = Take out of dock
 dock-pin = Keep in dock
 dock-close-windows = { $count ->
     [one] Close window
-   *[other] Close { $count } windows
+   *[other] Close { $shown } windows
 }
 dock-settings = Dock settings
 
@@ -36,8 +36,8 @@ dock-launcher-placeholder = Apps, files, windows, sums
 dock-launcher-copy-hint = Press Enter to copy
 dock-launcher-app = App
 dock-launcher-app-windows = { $count ->
-    [one] App, 1 window
-   *[other] App, { $count } windows
+    [one] App, { $shown } window
+   *[other] App, { $shown } windows
 }
 dock-launcher-system = System
 dock-launcher-settings = Settings
@@ -210,22 +210,22 @@ panel-duration-hours-min = { $hours } h { $minutes } min
 panel-clipboard-empty = What is copied shows up here.
 panel-clipboard-clear = Clear clipboard
 panel-cleared-count = { $count ->
-    [one] 1 cleared
-   *[other] { $count } cleared
+    [one] { $shown } cleared
+   *[other] { $shown } cleared
 }
 panel-undo = Undo
 panel-notifications-empty = No notifications
 panel-notifications-more-from = { $count ->
-    [one] 1 more from { $app }
-   *[other] { $count } more from { $app }
+    [one] { $shown } more from { $app }
+   *[other] { $shown } more from { $app }
 }
 panel-notifications-clear-app = Clear all from { $app }
 panel-notifications-clear-all = Clear all notifications
 
 # Panel — pop-ups
-panel-pop-minutes = { $minutes ->
-    [one] 1 minute
-   *[other] { $minutes } minutes
+panel-pop-minutes = { $count ->
+    [one] { $shown } minute
+   *[other] { $shown } minutes
 }
 panel-pop-power-saver-on = Power saver on
 panel-pop-mic-off = Microphone off
@@ -319,8 +319,8 @@ panel-hub-timer = Timer
 
 # Panel — hub to-do
 panel-hub-todo-clear-done = { $count ->
-    [one] Clear 1 done
-   *[other] Clear { $count } done
+    [one] Clear { $shown } done
+   *[other] Clear { $shown } done
 }
 panel-hub-todo-placeholder = Add something
 panel-hub-todo-when = When?

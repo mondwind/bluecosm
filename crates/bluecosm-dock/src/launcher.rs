@@ -6,6 +6,7 @@ use bluecosm_core::config::{DARK_MODE, DO_NOT_DISTURB};
 use bluecosm_core::desktop::finder::{self, Found, Habits, fit, plain};
 use bluecosm_core::desktop::sums;
 use bluecosm_core::hardware::system::{Change, System};
+use bluecosm_core::locale::region::Formats;
 use bluecosm_shell::fl;
 use bluecosm_ui::apps::{self, App, Picture};
 use bluecosm_ui::kit::{Colors, Icon};
@@ -375,6 +376,7 @@ pub struct Sources<'a> {
     pub apps: &'a [App],
     pub desk: &'a Desk,
     pub pinned: &'a [String],
+    pub formats: &'a Formats,
 }
 
 pub struct Launcher {
@@ -538,10 +540,17 @@ impl Launcher {
             let own = windows.get(app.id.as_str());
             let (about, verb) = match own.map(Vec::len) {
                 None | Some(0) => (fl!("dock-launcher-app"), fl!("dock-launcher-verb-open")),
-                Some(count) => (
-                    fl!("dock-launcher-app-windows", count = count),
-                    fl!("dock-launcher-verb-switch"),
-                ),
+                Some(count) => {
+                    let shown = sources.formats.number(count as i64, 0);
+                    (
+                        fl!(
+                            "dock-launcher-app-windows",
+                            count = count,
+                            shown = shown.as_str()
+                        ),
+                        fl!("dock-launcher-verb-switch"),
+                    )
+                }
             };
             let row = Row {
                 sign: Sign::App(app.icon.clone()),
@@ -560,7 +569,7 @@ impl Launcher {
             all.push(((fits, 0, -habit), row));
         }
         all.extend(self.windows(typed, sources));
-        all.extend(self.files(typed));
+        all.extend(self.files(typed, sources.formats));
         all.extend(self.settings(typed));
         for (index, action) in DOES.iter().enumerate() {
             let (name, also, verb) = (action.localized)();
@@ -637,7 +646,7 @@ impl Launcher {
         found
     }
 
-    fn files(&self, typed: &str) -> Vec<((u32, u32, i64), Row)> {
+    fn files(&self, typed: &str, formats: &Formats) -> Vec<((u32, u32, i64), Row)> {
         let files = self
             .files
             .iter()
@@ -646,7 +655,7 @@ impl Launcher {
             let row = Row {
                 sign: Sign::Icon(icon_of(file)),
                 name: file.name.clone(),
-                about: about(file),
+                about: about(file, formats),
                 verb: fl!("dock-launcher-verb-open"),
                 does: Does::Open(file.path.clone()),
             };
@@ -885,10 +894,30 @@ fn named_bilingual(
         }
         folded
     };
-    let name_fit = [strip_suffix(localized_name), strip_suffix(en_name)]
+    let stripped_fit = [strip_suffix(localized_name), strip_suffix(en_name)]
         .into_iter()
         .filter_map(|name| fit(&name, typed).filter(|f| *f < 4))
         .min();
+    let full_fit = [plain(localized_name), plain(en_name)]
+        .into_iter()
+        .filter_map(|name| {
+            if typed.is_empty() {
+                None
+            } else if name == typed {
+                Some(0)
+            } else if name.starts_with(typed) {
+                Some(1)
+            } else {
+                None
+            }
+        })
+        .min();
+    let name_fit = match (stripped_fit, full_fit) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    };
     let keyword_fit = [plain(localized_also), plain(en_also)]
         .into_iter()
         .filter_map(|also| {
@@ -1019,7 +1048,7 @@ fn icon_of(file: &Found) -> Icon {
 }
 
 /// Where a file is, and when it changed
-fn about(file: &Found) -> String {
+fn about(file: &Found, formats: &Formats) -> String {
     let folder = file.path.parent();
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let folder = match folder {
@@ -1035,7 +1064,6 @@ fn about(file: &Found) -> String {
     };
     let day = changed.date();
     let today = jiff::ZonedDateTime::now().date();
-    let formats = bluecosm_core::locale::region::Formats::of_env();
     let when = if day == today {
         fl!("dock-launcher-changed-today")
     } else if day == today.yesterday().unwrap_or(today) {
@@ -1074,10 +1102,12 @@ mod tests {
 
     fn names(launcher: &mut Launcher, apps: &[App], typed: &str) -> Vec<String> {
         let desk = Desk::default();
+        let formats = Formats::of("en_US", None);
         let sources = Sources {
             apps,
             desk: &desk,
             pinned: &[],
+            formats: &formats,
         };
         launcher.typed = typed.to_owned();
         launcher.find(&sources, Instant::now());
@@ -1097,13 +1127,25 @@ mod tests {
         };
         let found = names(&mut launcher, &apps, "cal");
         assert_eq!(found[..2], ["Calendar", "Calculator"]);
-        assert_eq!(found.last().unwrap(), "Search the web");
+        assert_eq!(found.last().unwrap(), &fl!("dock-launcher-web-search"));
         assert_eq!(names(&mut launcher, &apps, "browser")[0], "Firefox");
-        assert_eq!(names(&mut launcher, &apps, "dark")[0], "Dark mode");
-        assert_eq!(names(&mut launcher, &apps, "wallp")[0], "Wallpaper");
-        assert_eq!(names(&mut launcher, &apps, "reboot")[0], "Restart");
+        assert_eq!(
+            names(&mut launcher, &apps, "dark")[0],
+            fl!("dock-launcher-toggle-dark-name")
+        );
+        assert_eq!(
+            names(&mut launcher, &apps, "wallp")[0],
+            fl!("dock-launcher-page-wallpaper-name")
+        );
+        assert_eq!(
+            names(&mut launcher, &apps, "reboot")[0],
+            fl!("dock-launcher-action-restart-name")
+        );
         // Nothing dangerous comes first by chance
-        assert_ne!(names(&mut launcher, &apps, "s")[0], "Shut down");
+        assert_ne!(
+            names(&mut launcher, &apps, "s")[0],
+            fl!("dock-launcher-action-shutdown-name")
+        );
         assert!(matches!(launcher.choose(0), Some(Does::Settings(_))));
     }
 
@@ -1185,6 +1227,56 @@ mod tests {
                 "dark"
             )
             .is_some()
+        );
+        assert!(
+            named_bilingual(
+                "Netzwerkeinstellungen",
+                "lan vpn",
+                "Network settings",
+                "wired vpn",
+                "netzwerke"
+            )
+            .is_some()
+        );
+        assert!(
+            named_bilingual(
+                "Netzwerkeinstellungen",
+                "lan vpn",
+                "Network settings",
+                "wired vpn",
+                "netzwerkeinstellungen"
+            )
+            .is_some()
+        );
+        assert!(
+            named_bilingual(
+                "Netzwerkeinstellungen",
+                "lan vpn",
+                "Network settings",
+                "wired vpn",
+                "network settings"
+            )
+            .is_some()
+        );
+        assert!(
+            named_bilingual(
+                "Netzwerkeinstellungen",
+                "lan vpn",
+                "Network settings",
+                "wired vpn",
+                "settings"
+            )
+            .is_none()
+        );
+        assert!(
+            named_bilingual(
+                "Netzwerkeinstellungen",
+                "lan vpn",
+                "Network settings",
+                "wired vpn",
+                "einstellungen"
+            )
+            .is_none()
         );
         assert!(
             named_bilingual(

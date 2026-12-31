@@ -22,6 +22,7 @@ use bluecosm_core::desktop::entries::{self, Entry};
 use bluecosm_core::desktop::finder;
 use bluecosm_core::hardware::system::{self, Details, System};
 use bluecosm_core::locale::quiet;
+use bluecosm_core::locale::region::Formats;
 use bluecosm_core::single;
 use bluecosm_core::watch::{self, Part};
 use bluecosm_shell::fl;
@@ -137,6 +138,7 @@ struct Program {
     held_at: Option<Point>,
     launcher: Launcher,
     launcher_window: Option<window::Id>,
+    formats: Formats,
     /// Counts what it waits for, so that only the last one happens
     waits: u32,
     looks_at: Option<Instant>,
@@ -256,6 +258,7 @@ fn is_quiet(message: &Message) -> bool {
 
 impl Program {
     fn new(receiver: ShellReceiver) -> (Self, Task<Message>) {
+        bluecosm_shell::i18n::init();
         let mut program = Self {
             receiver,
             now: Instant::now(),
@@ -280,6 +283,7 @@ impl Program {
             held_at: None,
             launcher: Launcher::default(),
             launcher_window: None,
+            formats: Formats::of_env(),
             waits: 0,
             looks_at: None,
             draws: false,
@@ -1165,6 +1169,7 @@ impl Program {
             apps: &self.apps,
             desk: &self.desk,
             pinned: &self.pinned,
+            formats: &self.formats,
         };
         self.launcher.open(&sources, self.now);
         // Something may have been installed since
@@ -1184,6 +1189,7 @@ impl Program {
                 apps: &self.apps,
                 desk: &self.desk,
                 pinned: &self.pinned,
+                formats: &self.formats,
             };
             self.launcher.find(&sources, self.now);
             self.draws = true;
@@ -1198,6 +1204,7 @@ impl Program {
             apps: &self.apps,
             desk: &self.desk,
             pinned: &self.pinned,
+            formats: &self.formats,
         };
         let Some(does) = self.launcher.update(message, &sources, self.now) else {
             if self.launcher.wants_files() {
@@ -1355,7 +1362,10 @@ impl Program {
                     (Icon::Pin, fl!("dock-pin"), Choice::Pin(true))
                 });
             }
-            let words = (count > 0).then(|| fl!("dock-close-windows", count = count));
+            let words = (count > 0).then(|| {
+                let shown = self.formats.number(count as i64, 0);
+                fl!("dock-close-windows", count = count, shown = shown.as_str())
+            });
             rows.extend(words.map(|words| (Icon::Close, words, Choice::Close)));
         } else {
             rows.push((Icon::Settings, fl!("dock-settings"), Choice::Settings));
