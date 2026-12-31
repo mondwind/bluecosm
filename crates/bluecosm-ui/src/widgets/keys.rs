@@ -226,7 +226,7 @@ impl Colors {
     /// What can be done with a row, and what can't right now
     pub fn choices<'a, M: Clone + 'a>(
         self,
-        choices: impl IntoIterator<Item = (&'a str, Option<M>)>,
+        choices: impl IntoIterator<Item = (std::borrow::Cow<'a, str>, Option<M>)>,
     ) -> Element<'a, M> {
         let rows = choices.into_iter().map(|(name, message)| {
             let ink = if message.is_some() {
@@ -376,8 +376,8 @@ impl Colors {
     /// A line with words at both ends, and a mark at the usual place
     pub fn between_ends<'a, M: 'a>(
         self,
-        name: &'a str,
-        [low, high]: [&'a str; 2],
+        name: impl text::IntoFragment<'a>,
+        [low, high]: [impl text::IntoFragment<'a>; 2],
         value: u32,
         range: Range,
         on_change: impl Fn(u32) -> M + 'a,
@@ -578,8 +578,8 @@ impl Colors {
     /// Quiet buttons at the end of a panel, with the one that takes something away on the left
     pub fn panel_buttons<'a, M: Clone + 'a>(
         self,
-        remove: Option<(&'a str, M)>,
-        buttons: impl IntoIterator<Item = (&'a str, M)>,
+        remove: Option<(std::borrow::Cow<'a, str>, M)>,
+        buttons: impl IntoIterator<Item = (std::borrow::Cow<'a, str>, M)>,
     ) -> Element<'a, M> {
         let remove = remove.map(|(words, message)| self.ink_button(words, self.quiet, message));
         let buttons = buttons
@@ -598,7 +598,7 @@ impl Colors {
         self,
         keys: Vec<String>,
         name: String,
-        place: &'a str,
+        place: impl text::IntoFragment<'a>,
         open: Option<M>,
     ) -> Element<'a, M> {
         let content = row![
@@ -632,7 +632,7 @@ impl Colors {
     }
 
     /// The name of a field, above it
-    pub fn label<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
+    pub fn label<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
         self.words(words, SMALL, self.quiet)
     }
 

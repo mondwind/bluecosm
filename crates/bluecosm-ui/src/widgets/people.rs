@@ -30,13 +30,13 @@ pub struct Person<'a, M> {
 
 /// Something about an account to type in
 pub struct Entry<'a, M> {
-    pub name: &'a str,
+    pub name: std::borrow::Cow<'a, str>,
     pub words: &'a str,
     /// None if it can't be changed
     pub change: Option<fn(String) -> M>,
     /// Saves it, once it is something else than before
     pub save: Option<M>,
-    pub note: Option<&'a str>,
+    pub note: Option<std::borrow::Cow<'a, str>>,
     /// Whether the note says what is wrong
     pub is_wrong: bool,
 }
@@ -148,7 +148,7 @@ impl Colors {
     pub fn person<'a, M: Clone + 'a>(
         self,
         person: Person<'a, M>,
-        value: &'a str,
+        value: impl iced::widget::text::IntoFragment<'a>,
     ) -> Element<'a, M> {
         let account = person.account;
         let kind = if account.is_admin {
@@ -191,7 +191,7 @@ impl Colors {
     }
 
     pub fn entry_row<'a, M: Clone + 'a>(self, typed: Entry<'a, M>) -> Element<'a, M> {
-        let field = self.field(typed.name, typed.words);
+        let field = self.field(&typed.name, typed.words);
         let field = match typed.change {
             Some(change) => field.on_change(change),
             None => field,
@@ -221,8 +221,8 @@ impl Colors {
     /// A row with a button at its end
     pub fn button_row<'a, M: Clone + 'a>(
         self,
-        name: &'a str,
-        words: &'a str,
+        name: impl iced::widget::text::IntoFragment<'a>,
+        words: impl iced::widget::text::IntoFragment<'a>,
         press: M,
     ) -> Element<'a, M> {
         let press = button(container(self.words(words, MEDIUM, self.text)).center_y(Length::Fill))
@@ -357,7 +357,11 @@ impl Colors {
     }
 
     /// The quiet way to something that takes away, at the end of a row's settings
-    pub fn danger_row<'a, M: Clone + 'a>(self, words: &'a str, press: M) -> Element<'a, M> {
+    pub fn danger_row<'a, M: Clone + 'a>(
+        self,
+        words: impl iced::widget::text::IntoFragment<'a>,
+        press: M,
+    ) -> Element<'a, M> {
         container(self.danger_button(words, press))
             .align_right(Length::Fill)
             .padding(iced::padding::top(4))
@@ -365,7 +369,10 @@ impl Colors {
     }
 
     /// Why something isn't there, at the end of a row's settings
-    pub fn end_note<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
+    pub fn end_note<'a, M: 'a>(
+        self,
+        words: impl iced::widget::text::IntoFragment<'a>,
+    ) -> Element<'a, M> {
         let words = text(words).size(SMALL).font(self.font).color(self.quiet);
         container(words)
             .align_right(Length::Fill)

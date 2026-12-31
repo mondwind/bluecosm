@@ -22,32 +22,73 @@ use iced::{
     widget::{column, container, mouse_area},
 };
 
-use crate::{Found, Page};
+use crate::{Page, SearchItem};
 
-const ACCELERATION: &str = "Automatically adjusts tracking sensitivity based on speed";
-const NATURAL: &str = "Scroll the content, instead of the view";
-const FINGER_CLICKS: &str = "Secondary click with two fingers and middle-click with three fingers";
-const AREA_CLICKS: &str =
-    "Secondary click in bottom right corner and middle-click in bottom center";
-const NONE: &str = "No drawing tablets or pen devices detected";
-const WITH_MOUSE: &str = "Off while a mouse is plugged in";
 /// What the search finds
-const SETTINGS: &[Found] = &[
-    Found(Page::Mouse(Tab::Mouse), "Primary button"),
-    Found(Page::Mouse(Tab::Mouse), "Mouse speed"),
-    Found(Page::Mouse(Tab::Mouse), "Mouse acceleration"),
-    Found(Page::Mouse(Tab::Mouse), "Scrolling speed"),
-    Found(Page::Mouse(Tab::Mouse), "Natural scrolling"),
-    Found(Page::Mouse(Tab::Tablet), "Drawing tablet"),
+const SETTINGS: &[SearchItem] = &[
+    SearchItem {
+        page: Page::Mouse(Tab::Mouse),
+        en_name: "Primary button",
+        localized: || crate::fl!("settings-mouse-primary"),
+    },
+    SearchItem {
+        page: Page::Mouse(Tab::Mouse),
+        en_name: "Mouse speed",
+        localized: || crate::fl!("settings-mouse-speed"),
+    },
+    SearchItem {
+        page: Page::Mouse(Tab::Mouse),
+        en_name: "Mouse acceleration",
+        localized: || crate::fl!("settings-mouse-accel"),
+    },
+    SearchItem {
+        page: Page::Mouse(Tab::Mouse),
+        en_name: "Scrolling speed",
+        localized: || crate::fl!("settings-mouse-scroll-speed"),
+    },
+    SearchItem {
+        page: Page::Mouse(Tab::Mouse),
+        en_name: "Natural scrolling",
+        localized: || crate::fl!("settings-mouse-natural"),
+    },
+    SearchItem {
+        page: Page::Mouse(Tab::Tablet),
+        en_name: "Drawing tablet",
+        localized: || crate::fl!("settings-mouse-tablet"),
+    },
 ];
 /// Those are only there with a touchpad
-const TOUCHPAD_SETTINGS: &[Found] = &[
-    Found(Page::Mouse(Tab::Touchpad), "Touchpad on or off"),
-    Found(Page::Mouse(Tab::Touchpad), "Touchpad speed"),
-    Found(Page::Mouse(Tab::Touchpad), "Tap to click"),
-    Found(Page::Mouse(Tab::Touchpad), "Tap and drag"),
-    Found(Page::Mouse(Tab::Touchpad), "Disable touchpad while typing"),
-    Found(Page::Mouse(Tab::Touchpad), "Gestures"),
+const TOUCHPAD_SETTINGS: &[SearchItem] = &[
+    SearchItem {
+        page: Page::Mouse(Tab::Touchpad),
+        en_name: "Touchpad on or off",
+        localized: || crate::fl!("settings-mouse-tp-toggle"),
+    },
+    SearchItem {
+        page: Page::Mouse(Tab::Touchpad),
+        en_name: "Touchpad speed",
+        localized: || crate::fl!("settings-mouse-tp-speed"),
+    },
+    SearchItem {
+        page: Page::Mouse(Tab::Touchpad),
+        en_name: "Tap to click",
+        localized: || crate::fl!("settings-mouse-tp-tap"),
+    },
+    SearchItem {
+        page: Page::Mouse(Tab::Touchpad),
+        en_name: "Tap and drag",
+        localized: || crate::fl!("settings-mouse-tp-tap-drag"),
+    },
+    SearchItem {
+        page: Page::Mouse(Tab::Touchpad),
+        en_name: "Disable touchpad while typing",
+        localized: || crate::fl!("settings-mouse-tp-disable-typing"),
+    },
+    SearchItem {
+        page: Page::Mouse(Tab::Touchpad),
+        en_name: "Gestures",
+        localized: || crate::fl!("settings-mouse-tp-gestures"),
+    },
 ];
 const PILL: Duration = Duration::from_secs(5);
 
@@ -131,8 +172,8 @@ pub enum List {
 }
 
 struct Note {
-    words: &'static str,
-    action: Option<(&'static str, Message)>,
+    words: String,
+    action: Option<(String, Message)>,
 }
 
 pub struct State {
@@ -325,13 +366,13 @@ impl State {
     }
 
     /// Why the touchpad is off, if it is
-    fn touchpad_off(&self) -> Option<&'static str> {
+    fn touchpad_off(&self) -> Option<String> {
         match self.pointing.touchpad.state {
             Power::Enabled => None,
-            Power::Disabled => Some("Off"),
-            Power::DisabledOnExternalMouse => {
-                self.has_mouse().then_some("Off while the mouse is in")
-            }
+            Power::Disabled => Some(crate::fl!("settings-mouse-tp-off")),
+            Power::DisabledOnExternalMouse => self
+                .has_mouse()
+                .then(|| crate::fl!("settings-mouse-tp-off-mouse")),
         }
     }
 
@@ -344,7 +385,7 @@ impl State {
         Some((tablet, setup, is_on))
     }
 
-    pub fn settings(&self) -> impl Iterator<Item = &'static Found> {
+    pub fn settings(&self) -> impl Iterator<Item = &'static SearchItem> {
         let touchpad = if self.has_touchpad() {
             TOUCHPAD_SETTINGS
         } else {
@@ -441,8 +482,8 @@ impl State {
 
     fn tell(
         &mut self,
-        words: &'static str,
-        action: Option<(&'static str, Message)>,
+        words: String,
+        action: Option<(String, Message)>,
         now: Instant,
     ) -> Task<Message> {
         self.note = Some(Note { words, action });
@@ -510,30 +551,38 @@ impl State {
         }
         let before = std::mem::replace(&mut self.plugged, plugged.clone());
         self.settle(now);
-        let set_up = (self.tab != Some(Tab::Tablet)).then_some(("Set up", Message::SetUp));
+        let set_up = (self.tab != Some(Tab::Tablet))
+            .then(|| (crate::fl!("settings-mouse-pill-setup"), Message::SetUp));
         match plugged.tablets.len().cmp(&before.tablets.len()) {
             std::cmp::Ordering::Greater => {
-                return self.tell("Drawing tablet plugged in", set_up, now);
+                return self.tell(crate::fl!("settings-mouse-pill-tablet-in"), set_up, now);
             }
             std::cmp::Ordering::Less => {
                 self.open.show(None, now);
                 self.tablet = 0;
-                return self.tell("Drawing tablet unplugged", None, now);
+                return self.tell(crate::fl!("settings-mouse-pill-tablet-out"), None, now);
             }
             std::cmp::Ordering::Equal => {}
         }
         if plugged.has_mouse == before.has_mouse || !plugged.has_touchpad {
             return Task::none();
         }
-        let turn_on = ("Turn on", Message::Turn(Power::Enabled));
+        let turn_on = (
+            crate::fl!("settings-mouse-pill-turn-on"),
+            Message::Turn(Power::Enabled),
+        );
         let (words, action) = match (self.pointing.touchpad.state, plugged.has_mouse) {
-            (Power::DisabledOnExternalMouse, true) => ("Mouse plugged in. Touchpad is off", None),
-            (Power::DisabledOnExternalMouse, false) => {
-                ("Mouse unplugged. Touchpad is back on", None)
+            (Power::DisabledOnExternalMouse, true) => {
+                (crate::fl!("settings-mouse-pill-plugged-off"), None)
             }
-            (Power::Disabled, false) => ("The touchpad is still off", Some(turn_on)),
-            (_, true) => ("Mouse plugged in", None),
-            (_, false) => ("Mouse unplugged", None),
+            (Power::DisabledOnExternalMouse, false) => {
+                (crate::fl!("settings-mouse-pill-unplugged-on"), None)
+            }
+            (Power::Disabled, false) => {
+                (crate::fl!("settings-mouse-pill-still-off"), Some(turn_on))
+            }
+            (_, true) => (crate::fl!("settings-mouse-pill-mouse-in"), None),
+            (_, false) => (crate::fl!("settings-mouse-pill-mouse-out"), None),
         };
         self.tell(words, action, now)
     }
@@ -608,9 +657,13 @@ impl State {
     pub fn tabs(&self, kit: Colors) -> Element<'_, crate::Message> {
         let shown = self.tab();
         let all = [
-            (Tab::Mouse, "Mouse", true),
-            (Tab::Touchpad, "Touchpad", self.has_touchpad()),
-            (Tab::Tablet, "Tablet", true),
+            (Tab::Mouse, crate::fl!("settings-mouse-tab-mouse"), true),
+            (
+                Tab::Touchpad,
+                crate::fl!("settings-mouse-tab-touchpad"),
+                self.has_touchpad(),
+            ),
+            (Tab::Tablet, crate::fl!("settings-mouse-tab-tablet"), true),
         ];
         let tabs = all.into_iter().filter(|(.., is_there)| *is_there);
         kit.tabs(
@@ -653,9 +706,9 @@ impl State {
         let is_on = shown.as_ref().is_some_and(|(.., is_on)| *is_on);
         let screens = self.displays.iter().map(|display| Screen {
             name: if display.is_built_in {
-                "Built-in"
+                crate::fl!("settings-mouse-builtin").into()
             } else {
-                &display.id
+                display.id.as_str().into()
             },
             shape: display.shape,
             is_built_in: display.is_built_in,
@@ -673,20 +726,20 @@ impl State {
         let has_built_in = self.displays.iter().any(|display| display.is_built_in);
         let shape = shown.as_ref().and_then(|(tablet, ..)| tablet.shape);
         let caption = match (&shown, place) {
-            (None, _) => "No tablet plugged in",
-            _ if !is_on => "The tablet is off",
+            (None, _) => crate::fl!("settings-mouse-cap-none"),
+            _ if !is_on => crate::fl!("settings-mouse-cap-off"),
             // That is what COSMIC does then
             (_, None) if screen.is_some() && has_built_in => {
-                "The chosen screen is unplugged, so the pen is on the built-in one"
+                crate::fl!("settings-mouse-cap-gone-builtin")
             }
-            (_, None) if screen.is_some() => "The chosen screen is unplugged",
-            (_, None) if has_built_in => "No screen chosen, so the pen is on the built-in one",
-            (_, None) => "Choose a screen for the pen",
+            (_, None) if screen.is_some() => crate::fl!("settings-mouse-cap-gone"),
+            (_, None) if has_built_in => crate::fl!("settings-mouse-cap-none-builtin"),
+            (_, None) => crate::fl!("settings-mouse-cap-choose"),
             (_, Some(display)) => match shape.map(|shape| display.shape / shape) {
-                Some(1.04..) => "A circle on the tablet comes out a little wide",
-                Some(..=0.96) => "A circle on the tablet comes out a little narrow",
-                Some(_) => "A circle on the tablet comes out round",
-                None => "The whole tablet covers this screen",
+                Some(1.04..) => crate::fl!("settings-mouse-cap-wide"),
+                Some(..=0.96) => crate::fl!("settings-mouse-cap-narrow"),
+                Some(_) => crate::fl!("settings-mouse-cap-round"),
+                None => crate::fl!("settings-mouse-cap-cover"),
             },
         };
         let picture = TabletPicture {
@@ -694,7 +747,7 @@ impl State {
             turned: self.turned.at(now),
             awake: self.tablet_awake.at(now),
             screens: screens.collect(),
-            caption,
+            caption: caption.into(),
         };
         kit.tablet(picture, width)
     }
@@ -714,12 +767,12 @@ impl State {
                 title: None,
                 rows: vec![
                     self.primary(kit, device, None),
-                    self.speed(kit, device, "Mouse speed"),
-                    self.acceleration(kit, device, "Enable mouse acceleration"),
+                    self.speed(kit, device, crate::fl!("settings-mouse-speed")),
+                    self.acceleration(kit, device, crate::fl!("settings-mouse-enable-accel")),
                 ],
             },
             Group {
-                title: Some("Scrolling".into()),
+                title: Some(crate::fl!("settings-mouse-scrolling").into()),
                 rows: self.scrolling(kit, device),
             },
         ])
@@ -734,41 +787,51 @@ impl State {
         let taps = setup.taps();
         let mut clicks = vec![
             pick(
-                FINGER_CLICKS,
+                crate::fl!("settings-mouse-tp-click-finger"),
                 !setup.has_areas(),
                 About::FingerClicks,
                 Change::Clicks(Clicks::Clickfinger),
             ),
             pick(
-                AREA_CLICKS,
+                crate::fl!("settings-mouse-tp-click-area"),
                 setup.has_areas(),
                 About::AreaClicks,
                 Change::Clicks(Clicks::ButtonAreas),
             ),
-            toggle("Tap to click", taps.enabled, About::Tap, Change::Tap),
+            toggle(
+                crate::fl!("settings-mouse-tp-tap"),
+                taps.enabled,
+                About::Tap,
+                Change::Tap,
+            ),
         ];
         let open = self.taps.at(now);
         if open > 0.0 {
             let more = column![
-                toggle("Tap and drag", taps.drag, About::Drag, Change::Drag),
                 toggle(
-                    "Drag lock",
+                    crate::fl!("settings-mouse-tp-tap-drag"),
+                    taps.drag,
+                    About::Drag,
+                    Change::Drag,
+                ),
+                toggle(
+                    crate::fl!("settings-mouse-tp-drag-lock"),
                     taps.drag_lock,
                     About::DragLock,
-                    Change::DragLock
+                    Change::DragLock,
                 ),
             ];
             clicks.push(kit.slide(more, open, false));
         }
         let mut scrolling = vec![
             pick(
-                "Scroll with two fingers",
+                crate::fl!("settings-mouse-tp-scroll-two"),
                 !setup.scrolls_at_edge(),
                 About::TwoFingers,
                 Change::ScrollBy(ScrollBy::TwoFinger),
             ),
             pick(
-                "Scroll along the edge with one finger",
+                crate::fl!("settings-mouse-tp-scroll-edge"),
                 setup.scrolls_at_edge(),
                 About::Edge,
                 Change::ScrollBy(ScrollBy::Edge),
@@ -776,11 +839,11 @@ impl State {
         ];
         scrolling.extend(self.scrolling(kit, device));
         let swipe = if self.pointing.is_vertical {
-            "Four-finger swipe up/down"
+            crate::fl!("settings-mouse-tp-swipe-v")
         } else {
-            "Four-finger swipe left/right"
+            crate::fl!("settings-mouse-tp-swipe-h")
         };
-        let titled = |title: &'static str, rows| Group {
+        let titled = |title: String, rows| Group {
             title: Some(title.into()),
             rows,
         };
@@ -792,22 +855,25 @@ impl State {
             Group {
                 title: None,
                 rows: vec![
-                    self.primary(kit, device, Some("Sets the order of physical buttons")),
-                    self.speed(kit, device, "Touchpad speed"),
-                    self.acceleration(kit, device, "Enable touchpad acceleration"),
+                    self.primary(kit, device, Some(crate::fl!("settings-mouse-primary-note"))),
+                    self.speed(kit, device, crate::fl!("settings-mouse-tp-speed")),
+                    self.acceleration(kit, device, crate::fl!("settings-mouse-tp-enable-accel")),
                     toggle(
-                        "Disable while typing",
+                        crate::fl!("settings-mouse-tp-disable-typing-short"),
                         setup.rests_while_typing(),
                         About::Typing,
                         Change::RestsWhileTyping,
                     ),
                 ],
             },
-            titled("Click Behavior", clicks),
-            titled("Scrolling", scrolling),
+            titled(crate::fl!("settings-mouse-tp-click-behavior"), clicks),
+            titled(crate::fl!("settings-mouse-scrolling"), scrolling),
             titled(
-                "Gestures",
-                vec![over(About::Gesture, kit.told(swipe, "Switch workspaces"))],
+                crate::fl!("settings-mouse-tp-gestures"),
+                vec![over(
+                    About::Gesture,
+                    kit.told(swipe, crate::fl!("settings-mouse-tp-switch-ws")),
+                )],
             ),
         ])
     }
@@ -815,15 +881,23 @@ impl State {
     fn touchpad_power(&self, kit: Colors, now: Instant) -> Vec<Element<'_, crate::Message>> {
         let state = self.pointing.touchpad.state;
         let choices = [
-            (Power::Enabled, "On"),
-            (Power::DisabledOnExternalMouse, WITH_MOUSE),
-            (Power::Disabled, "Off"),
+            (Power::Enabled, crate::fl!("settings-mouse-tp-on")),
+            (
+                Power::DisabledOnExternalMouse,
+                crate::fl!("settings-mouse-tp-with-mouse"),
+            ),
+            (Power::Disabled, crate::fl!("settings-mouse-tp-off")),
         ];
         let value = choices.iter().find(|(power, _)| *power == state);
-        let value = value.map_or("", |(_, name)| name);
+        let value = value.map_or_else(String::new, |(_, name)| name.clone());
         let list = List::Touchpad;
         let open = self.open.at(&list, now);
-        let mut rows = vec![kit.unfold("Touchpad", value, open, Message::Toggle(list).into())];
+        let mut rows = vec![kit.unfold(
+            crate::fl!("settings-mouse-tab-touchpad"),
+            value,
+            open,
+            Message::Toggle(list).into(),
+        )];
         if open > 0.0 {
             let picks = choices.map(|(power, name)| {
                 let leaves_none = power == Power::Disabled && !self.has_mouse();
@@ -840,14 +914,18 @@ impl State {
         let asks = self.asks.at(now);
         if asks > 0.0 {
             let question = column![
-                kit.question("Turn the touchpad off?"),
-                kit.explain("No mouse is plugged in, so you would have no pointer."),
+                kit.question(crate::fl!("settings-mouse-tp-ask-title")),
+                kit.explain(crate::fl!("settings-mouse-tp-ask-body")),
                 kit.answers(vec![
-                    kit.pill("Keep it on", Pill::Plain, Some(Message::KeepOn.into())),
                     kit.pill(
-                        "Turn off",
+                        crate::fl!("settings-mouse-tp-keep-on"),
+                        Pill::Plain,
+                        Some(Message::KeepOn.into()),
+                    ),
+                    kit.pill(
+                        crate::fl!("settings-mouse-tp-turn-off"),
                         Pill::Main,
-                        Some(Message::Turn(Power::Disabled).into())
+                        Some(Message::Turn(Power::Disabled).into()),
                     ),
                 ])
             ];
@@ -860,24 +938,41 @@ impl State {
         &self,
         kit: Colors,
         device: Device,
-        note: Option<&'a str>,
+        note: Option<String>,
     ) -> Element<'a, crate::Message> {
         let is_left_handed = self.setup(device).is_left_handed();
-        let choices = [("Left", false), ("Right", true)].map(|(name, on)| {
+        let choices = [
+            (crate::fl!("settings-mouse-left"), false),
+            (crate::fl!("settings-mouse-right"), true),
+        ]
+        .map(|(name, on)| {
             let set = Message::Set(device, Change::LeftHanded(on));
             (name, on == is_left_handed, set.into())
         });
         over(
             About::Primary,
-            kit.either("Primary button", note.map(Into::into), choices),
+            kit.either(
+                crate::fl!("settings-mouse-primary"),
+                note.map(Into::into),
+                choices,
+            ),
         )
     }
 
-    fn speed<'a>(&self, kit: Colors, device: Device, name: &'a str) -> Element<'a, crate::Message> {
+    fn speed<'a>(&self, kit: Colors, device: Device, name: String) -> Element<'a, crate::Message> {
         let set = move |speed| Message::Set(device, Change::Speed(speed)).into();
         let speed = self.setup(device).speed();
         let least = u32::from(device == Device::Touchpad);
-        let line = kit.between_ends(name, ["Slow", "Fast"], speed, line(least, SPEED), set);
+        let line = kit.between_ends(
+            name,
+            [
+                crate::fl!("settings-mouse-slow"),
+                crate::fl!("settings-mouse-fast"),
+            ],
+            speed,
+            line(least, SPEED),
+            set,
+        );
         over(About::Speed, line)
     }
 
@@ -885,13 +980,18 @@ impl State {
         &self,
         kit: Colors,
         device: Device,
-        name: &'a str,
+        name: String,
     ) -> Element<'a, crate::Message> {
         let on = self.setup(device).accelerates();
         let set = Message::Set(device, Change::Accelerates).into();
         over(
             About::Acceleration,
-            kit.toggle(name, Some(ACCELERATION.into()), on, set),
+            kit.toggle(
+                name,
+                Some(crate::fl!("settings-mouse-accel-note").into()),
+                on,
+                set,
+            ),
         )
     }
 
@@ -899,15 +999,23 @@ impl State {
         let setup = self.setup(device);
         let set = move |speed| Message::Set(device, Change::ScrollSpeed(speed)).into();
         let speed = kit.between_ends(
-            "Scrolling speed",
-            ["Slow", "Fast"],
+            crate::fl!("settings-mouse-scroll-speed"),
+            [
+                crate::fl!("settings-mouse-slow"),
+                crate::fl!("settings-mouse-fast"),
+            ],
             setup.scroll_speed(),
             line(1, SCROLL_SPEED),
             set,
         );
         let on = setup.is_natural(device == Device::Touchpad);
         let natural = Message::Set(device, Change::Natural).into();
-        let natural = kit.toggle("Natural scrolling", Some(NATURAL.into()), on, natural);
+        let natural = kit.toggle(
+            crate::fl!("settings-mouse-natural"),
+            Some(crate::fl!("settings-mouse-natural-note").into()),
+            on,
+            natural,
+        );
         vec![
             over(About::Scrolling, speed),
             over(About::Scrolling, natural),
@@ -917,7 +1025,7 @@ impl State {
     fn view_tablets(&self, kit: Colors, now: Instant) -> Element<'_, crate::Message> {
         let tablets = self.tablets();
         if tablets.is_empty() {
-            return kit.centered(None, NONE);
+            return kit.centered(None, crate::fl!("settings-mouse-tablet-none"));
         }
         let mut groups = Vec::new();
         let mut paper = 0.0_f32;
@@ -927,7 +1035,12 @@ impl State {
             let setup = self.pointing.device(&tablet.id);
             let is_on = setup.state != Power::Disabled;
             let power = Message::Tablet(index, TabletChange::Power);
-            let mut rows = vec![kit.toggle("Enabled", None, is_on, power.into())];
+            let mut rows = vec![kit.toggle(
+                crate::fl!("settings-mouse-tablet-enabled"),
+                None,
+                is_on,
+                power.into(),
+            )];
             if open > 0.0 {
                 let more = self.tablet_settings(kit, now, index, tablet, &setup);
                 rows.push(kit.slide(more, open, false));
@@ -968,7 +1081,7 @@ impl State {
                 format!("{} ({})", display.name, display.id)
             }
         };
-        let mut screens = vec![(None, "Not Set".to_owned())];
+        let mut screens = vec![(None, crate::fl!("settings-mouse-tablet-not-set"))];
         screens.extend(
             self.displays
                 .iter()
@@ -976,17 +1089,21 @@ impl State {
         );
         let gone = chosen.filter(|id| self.displays.iter().all(|display| display.id != **id));
         if let Some(id) = gone {
-            screens.push((Some(id.clone()), format!("{id}, unplugged")));
+            screens.push((
+                Some(id.clone()),
+                crate::fl!("settings-mouse-tablet-unplugged", id = id.as_str()),
+            ));
         }
         let value = screens.iter().find(|(id, _)| id.as_ref() == chosen);
         let value = value.map_or(String::new(), |(_, name)| name.clone());
         let list = List::Screens(index);
         let open = self.open.at(&list, now);
         let toggle = Message::Toggle(list).into();
-        let mut content = column![kit.unfold("Map to display", value, open, toggle)];
+        let mut content =
+            column![kit.unfold(crate::fl!("settings-mouse-tablet-map"), value, open, toggle,)];
         if open > 0.0 {
             let about = gone.is_some().then(|| {
-                let words = kit.explain("The choice is kept for when the screen is back.");
+                let words = kit.explain(crate::fl!("settings-mouse-tablet-kept"));
                 container(words).padding(padding::horizontal(10).top(2).bottom(6))
             });
             let picks = screens.into_iter().map(|(id, name)| {
@@ -1005,8 +1122,8 @@ impl State {
         }
         let turn = tablet.can_turn.then(|| {
             kit.toggle(
-                "Turn it round for the left hand",
-                Some("The tablet lies upside down, buttons on the right".into()),
+                crate::fl!("settings-mouse-tablet-turn"),
+                Some(crate::fl!("settings-mouse-tablet-turn-note").into()),
                 setup.is_left_handed(),
                 Message::Tablet(index, TabletChange::TurnRound).into(),
             )
@@ -1019,7 +1136,7 @@ impl State {
         let note = self.note.as_ref().filter(|_| shown > 0.0)?;
         let action = note.action.clone();
         let offer = Offer {
-            words: note.words.to_owned(),
+            words: note.words.clone(),
             dot: None,
             action: action.map(|(name, message)| (name.into(), message.into())),
             close: Some(Message::Dismiss.into()),

@@ -8,6 +8,7 @@ use std::{
 use bluecosm_core::config::Setting;
 use bluecosm_core::hardware::banners::{self, NO_LIMIT, Place};
 use bluecosm_core::locale::quiet::{self, Cause, Length, Quiet};
+use bluecosm_core::locale::region::Formats;
 use bluecosm_ui::kit::Colors;
 use bluecosm_ui::motion::Motion;
 use bluecosm_ui::services::notify;
@@ -16,22 +17,70 @@ use bluecosm_ui::widgets::notices::{self, Banner, Notices};
 use bluecosm_ui::widgets::page::Group;
 use iced::{Element, Subscription, Task};
 
-use crate::{Found, Page};
+use crate::{Page, SearchItem};
 
-const SHARED: &str = "Quiet while the screen is shared";
 /// What the search finds
-pub const SETTINGS: &[Found] = &[
-    Found(Page::Notifications, "Do Not Disturb"),
-    Found(Page::Notifications, "Quiet hours"),
-    Found(Page::Notifications, SHARED),
-    Found(Page::Notifications, "Longest a banner stays"),
-    Found(Page::Notifications, "Banners on screen at once"),
+pub const SETTINGS: &[SearchItem] = &[
+    SearchItem {
+        page: Page::Notifications,
+        en_name: "Do Not Disturb",
+        localized: || crate::fl!("settings-notifications-dnd"),
+    },
+    SearchItem {
+        page: Page::Notifications,
+        en_name: "Quiet hours",
+        localized: || crate::fl!("settings-notifications-hours"),
+    },
+    SearchItem {
+        page: Page::Notifications,
+        en_name: "Quiet while the screen is shared",
+        localized: || crate::fl!("settings-notifications-shared"),
+    },
+    SearchItem {
+        page: Page::Notifications,
+        en_name: "Longest a banner stays",
+        localized: || crate::fl!("settings-notifications-longest"),
+    },
+    SearchItem {
+        page: Page::Notifications,
+        en_name: "Banners on screen at once",
+        localized: || crate::fl!("settings-notifications-at-once"),
+    },
 ];
-const LENGTHS: [(&str, Length); 3] = [
-    ("For 1 hour", Length::Hour),
-    ("Until morning", Length::Morning),
-    ("Until I turn it off", Length::Open),
-];
+const LENGTHS: [Length; 3] = [Length::Hour, Length::Morning, Length::Open];
+
+fn length_label(length: Length, formats: &Formats) -> String {
+    match length {
+        Length::Hour => crate::fl!(
+            "settings-notifications-for-hour",
+            hours = formats.number(1, 0)
+        ),
+        Length::Morning => crate::fl!("settings-notifications-until-morning"),
+        Length::Open => crate::fl!("settings-notifications-until-off"),
+    }
+}
+
+fn kind_label(kind: Kind) -> String {
+    match kind {
+        Kind::Low => crate::fl!("settings-notifications-low"),
+        Kind::Normal => crate::fl!("settings-notifications-normal"),
+        Kind::Urgent => crate::fl!("settings-notifications-urgent"),
+    }
+}
+
+fn place_words(place: Place) -> String {
+    match (place.across, place.down) {
+        (0, 0) => crate::fl!("settings-notifications-place-tl"),
+        (1, 0) => crate::fl!("settings-notifications-place-t"),
+        (_, 0) => crate::fl!("settings-notifications-place-tr"),
+        (0, 1) => crate::fl!("settings-notifications-place-l"),
+        (1, 1) => crate::fl!("settings-notifications-place-c"),
+        (_, 1) => crate::fl!("settings-notifications-place-r"),
+        (0, _) => crate::fl!("settings-notifications-place-bl"),
+        (1, _) => crate::fl!("settings-notifications-place-b"),
+        (_, _) => crate::fl!("settings-notifications-place-br"),
+    }
+}
 const PILL: Duration = Duration::from_secs(6);
 /// At most this many banners
 const MANY: u32 = 6;
@@ -72,10 +121,10 @@ pub enum Kind {
     Urgent,
 }
 
-const KINDS: [(Kind, &str, Setting<Option<u32>>); 3] = [
-    (Kind::Low, "Low priority", banners::LOW),
-    (Kind::Normal, "Normal", banners::NORMAL),
-    (Kind::Urgent, "Urgent", banners::URGENT),
+const KINDS: [(Kind, Setting<Option<u32>>); 3] = [
+    (Kind::Low, banners::LOW),
+    (Kind::Normal, banners::NORMAL),
+    (Kind::Urgent, banners::URGENT),
 ];
 
 /// A banner that was sent to try it
@@ -98,6 +147,7 @@ impl Test {
 }
 
 pub struct State {
+    formats: Formats,
     here: bool,
     quiet: Quiet,
     /// What it was when it was on, for the words that slide away
@@ -135,6 +185,7 @@ fn report<T>(result: io::Result<T>) -> Option<T> {
 impl State {
     pub fn new() -> Self {
         let mut state = Self {
+            formats: Formats::of_env(),
             here: false,
             quiet: Quiet::default(),
             shown_quiet: Quiet::default(),
@@ -162,7 +213,7 @@ impl State {
         self.hours = quiet::HOURS.read();
         self.between = quiet::BETWEEN.read();
         self.while_shared = quiet::WHILE_SHARED.read();
-        self.times = KINDS.map(|(_, _, time)| time.read());
+        self.times = KINDS.map(|(_, time)| time.read());
         self.most = banners::MOST.read();
         self.most_per_app = banners::MOST_PER_APP.read();
         self.place = if self.in_clock {
@@ -276,10 +327,13 @@ impl State {
         if !before.is_on || quiet.is_on || quiet.held == 0 {
             return Task::none();
         }
-        self.note = match quiet.held {
-            1 => "1 notification arrived while quiet".to_owned(),
-            held => format!("{held} notifications arrived while quiet"),
-        };
+        let count = u64::from(quiet.held);
+        let shown = self.formats.number(i64::from(quiet.held), 0);
+        self.note = crate::fl!(
+            "settings-notifications-arrived",
+            count = count,
+            shown = shown.as_str()
+        );
         self.notes += 1;
         self.pill.go(1.0, now);
         let notes = self.notes;
@@ -311,7 +365,7 @@ impl State {
             Message::Time(kind, place) => {
                 let time = banners::time_at(place);
                 self.times[kind as usize] = time;
-                report(KINDS[kind as usize].2.write(time));
+                report(KINDS[kind as usize].1.write(time));
             }
             Message::Most(most) => {
                 self.most = most;
@@ -374,18 +428,23 @@ impl State {
             .collect();
         let quiet = self.quiet;
         let caption = match (quiet.is_on, quiet.by) {
-            (true, None) => "Do Not Disturb: banners are held back".to_owned(),
-            (true, Some(Cause::Hours)) => "Quiet hours: banners are held back".to_owned(),
-            (true, Some(Cause::Sharing)) => "Screen shared: banners are held back".to_owned(),
-            (false, _) if self.in_clock => "Notifications show in the clock".to_owned(),
+            (true, None) => crate::fl!("settings-notifications-caption-dnd"),
+            (true, Some(Cause::Hours)) => crate::fl!("settings-notifications-caption-hours"),
+            (true, Some(Cause::Sharing)) => crate::fl!("settings-notifications-caption-sharing"),
+            (false, _) if self.in_clock => crate::fl!("settings-notifications-caption-clock"),
             (false, _) => {
-                let place = self.place.words();
-                let bell = if self.place.by_bell {
-                    ", by the panel's bell"
+                let place = place_words(self.place);
+                if self.place.by_bell {
+                    crate::fl!(
+                        "settings-notifications-caption-place-bell",
+                        place = place.as_str()
+                    )
                 } else {
-                    ""
-                };
-                format!("Banners appear {place}{bell}")
+                    crate::fl!(
+                        "settings-notifications-caption-place",
+                        place = place.as_str()
+                    )
+                }
             }
         };
         let notices = Notices {
@@ -394,8 +453,11 @@ impl State {
             most: if self.in_clock { 1 } else { self.most },
             quiet: self.quiet_shown.at(now),
             held: match self.shown_quiet.held {
-                0 => "Quiet".to_owned(),
-                held => format!("{held} held back"),
+                0 => crate::fl!("settings-notifications-quiet"),
+                held => {
+                    let shown = self.formats.number(i64::from(held), 0);
+                    crate::fl!("settings-notifications-held", shown = shown.as_str())
+                }
             },
             caption,
         };
@@ -404,30 +466,49 @@ impl State {
 
     pub fn view(&self, kit: Colors, now: Instant) -> Element<'_, crate::Message> {
         let press = Message::DoNotDisturb.into();
-        let mut quiet = vec![kit.toggle("Do Not Disturb", None, self.quiet.is_on, press)];
+        let mut quiet = vec![kit.toggle(
+            crate::fl!("settings-notifications-dnd"),
+            None,
+            self.quiet.is_on,
+            press,
+        )];
         let open = self.quiet_shown.at(now);
         if open > 0.0 {
             let shown = self.shown_quiet;
             let lengths = self.lengths_shown.at(now);
             let chips = (lengths > 0.0).then(|| {
-                let chips = LENGTHS.map(|(name, length)| {
+                let chips = LENGTHS.map(|length| {
                     let press = Message::For(length).into();
-                    (name.to_owned(), shown.length() == length, press)
+                    (
+                        length_label(length, &self.formats),
+                        shown.length() == length,
+                        press,
+                    )
                 });
                 let opens = self.quiet.is_on && self.quiet.by.is_none();
                 kit.slide(kit.chips(chips), lengths, opens)
             });
-            let below = kit.below(words(shown), chips);
+            let below = kit.below(words(shown, &self.formats), chips);
             quiet.push(kit.slide(below, open, self.quiet.is_on));
         }
 
-        let mut by_itself =
-            vec![kit.toggle("Quiet hours", None, self.hours, Message::Hours.into())];
+        let mut by_itself = vec![kit.toggle(
+            crate::fl!("settings-notifications-hours"),
+            None,
+            self.hours,
+            Message::Hours.into(),
+        )];
         let open = self.hours_shown.at(now);
         if open > 0.0 {
             let (from, to) = self.between;
             let clock = |minutes: u32| bluecosm_core::locale::day::clock(minutes as f32);
-            let words = format!("Every day from {} to {}", clock(from), clock(to));
+            let from_text = clock(from);
+            let to_text = clock(to);
+            let words = crate::fl!(
+                "settings-notifications-between",
+                from = from_text.as_str(),
+                to = to_text.as_str()
+            );
             let from = notices::half_of(from, false).min(notices::HALVES - 1);
             let to = notices::half_of(to, true).max(from + 1);
             let line = kit.night(words, (from, to), |from, to| {
@@ -435,40 +516,48 @@ impl State {
             });
             by_itself.push(kit.slide(line, open, self.hours));
         }
-        by_itself.push(kit.toggle(SHARED, None, self.while_shared, Message::WhileShared.into()));
+        by_itself.push(kit.toggle(
+            crate::fl!("settings-notifications-shared"),
+            None,
+            self.while_shared,
+            Message::WhileShared.into(),
+        ));
 
-        let times = KINDS.map(|(kind, name, setting)| {
+        let times = KINDS.map(|(kind, setting)| {
             let place = banners::time_place(self.times[kind as usize]);
             let usual = banners::time_place(setting.usual());
             let set = move |place| Message::Time(kind, place).into();
-            let value = banners::time_name(place);
-            kit.amount(name, value, [place, NO_LIMIT], Some(usual), set)
+            let value = match banners::time_at(place) {
+                Some(ms) => {
+                    let seconds = self.formats.number(i64::from(ms / 1000), 0);
+                    crate::fl!("settings-notifications-seconds", seconds = seconds.as_str())
+                }
+                None => crate::fl!("settings-notifications-no-limit"),
+            };
+            kit.amount(kind_label(kind), value, [place, NO_LIMIT], Some(usual), set)
         });
-        let count = |name, value: u32, usual: u32, set: fn(u32) -> Message| {
+        let count = |name: String, value: u32, usual: u32, set: fn(u32) -> Message| {
             let places = [value.saturating_sub(1), MANY - 1];
-            kit.amount(
-                name,
-                value.to_string(),
-                places,
-                Some(usual - 1),
-                move |place| set(place + 1).into(),
-            )
+            let shown = self.formats.number(i64::from(value), 0);
+            kit.amount(name, shown, places, Some(usual - 1), move |place| {
+                set(place + 1).into()
+            })
         };
         let counts = vec![
             count(
-                "On screen at once",
+                crate::fl!("settings-notifications-on-screen"),
                 self.most,
                 banners::MOST.usual(),
                 Message::Most,
             ),
             count(
-                "From one app",
+                crate::fl!("settings-notifications-from-one-app"),
                 self.most_per_app,
                 banners::MOST_PER_APP.usual(),
                 Message::MostPerApp,
             ),
         ];
-        let group = |title: &'static str, rows| Group {
+        let group = |title: String, rows| Group {
             title: Some(title.into()),
             rows,
         };
@@ -477,12 +566,12 @@ impl State {
                 title: None,
                 rows: quiet,
             },
-            group("Go quiet by itself", by_itself),
-            group("Longest a banner stays", times.into()),
+            group(crate::fl!("settings-notifications-auto-group"), by_itself),
+            group(crate::fl!("settings-notifications-longest"), times.into()),
         ];
         // The clock shows one at a time
         if !self.in_clock {
-            groups.push(group("At most", counts));
+            groups.push(group(crate::fl!("settings-notifications-at-most"), counts));
         }
         kit.groups(groups)
     }
@@ -501,14 +590,20 @@ impl State {
 }
 
 /// How long it is quiet
-fn words(quiet: Quiet) -> String {
-    let formats = bluecosm_core::locale::region::Formats::of_env();
-    let until = quiet.until.map(|ts| quiet::clock(ts, &formats));
+fn words(quiet: Quiet, formats: &Formats) -> String {
+    let until = quiet.until.map(|ts| quiet::clock(ts, formats));
     match (quiet.by, until) {
-        (Some(Cause::Hours), Some(until)) => format!("Quiet hours, until {until}"),
-        (Some(Cause::Hours), None) => "Quiet hours".to_owned(),
-        (Some(Cause::Sharing), _) => "On while the screen is shared".to_owned(),
-        (None, Some(until)) => format!("On until {until}"),
-        (None, None) => "On until you turn it off".to_owned(),
+        (Some(Cause::Hours), Some(until)) => {
+            crate::fl!(
+                "settings-notifications-state-hours-until",
+                until = until.as_str()
+            )
+        }
+        (Some(Cause::Hours), None) => crate::fl!("settings-notifications-state-hours"),
+        (Some(Cause::Sharing), _) => crate::fl!("settings-notifications-state-sharing"),
+        (None, Some(until)) => {
+            crate::fl!("settings-notifications-state-until", until = until.as_str())
+        }
+        (None, None) => crate::fl!("settings-notifications-state-open"),
     }
 }

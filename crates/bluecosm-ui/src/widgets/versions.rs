@@ -52,7 +52,7 @@ impl Colors {
     /// Something with a note under its name, and something at the end that isn't part of the row
     pub fn noted<'a, M: 'a>(
         self,
-        name: &'a str,
+        name: impl text::IntoFragment<'a>,
         note: impl text::IntoFragment<'a>,
         end: impl Into<Element<'a, M>>,
     ) -> Element<'a, M> {

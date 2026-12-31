@@ -218,7 +218,7 @@ impl Colors {
     pub fn about_app<'a, M: Clone + 'a>(
         self,
         opens: String,
-        switches: impl IntoIterator<Item = (&'a str, bool, M)>,
+        switches: impl IntoIterator<Item = (std::borrow::Cow<'a, str>, bool, M)>,
         foot: String,
         remove: Option<M>,
     ) -> Element<'a, M> {
@@ -250,8 +250,8 @@ impl Colors {
     pub fn ask<'a, M: Clone + 'a>(
         self,
         question: String,
-        words: &'a str,
-        [(no, cancel), (yes, go)]: [(&'a str, M); 2],
+        words: impl iced::widget::text::IntoFragment<'a>,
+        [(no, cancel), (yes, go)]: [(std::borrow::Cow<'a, str>, M); 2],
     ) -> Element<'a, M> {
         let answers = self.answers(vec![
             self.pill(no, crate::widgets::page::Pill::Plain, Some(cancel)),
@@ -264,8 +264,8 @@ impl Colors {
     /// One of several choices, with what it means under its name
     pub fn pick_told<'a, M: Clone + 'a>(
         self,
-        name: &'a str,
-        note: &'a str,
+        name: impl iced::widget::text::IntoFragment<'a>,
+        note: impl iced::widget::text::IntoFragment<'a>,
         on: bool,
         message: M,
     ) -> Element<'a, M> {
@@ -274,10 +274,9 @@ impl Colors {
         } else {
             space().width(CHECK).into()
         };
-        let several = |words, size, color| text(words).size(size).font(self.font).color(color);
         let words = column![
-            several(name, TEXT, self.text),
-            several(note, SMALL, self.quiet)
+            text(name).size(TEXT).font(self.font).color(self.text),
+            text(note).size(SMALL).font(self.font).color(self.quiet)
         ]
         .spacing(2);
         let content = row![check, words].spacing(10).align_y(Alignment::Center);
@@ -327,7 +326,11 @@ impl Colors {
     }
 
     /// A Wayland app, an X11 app and an X11 game next to each other
-    pub fn x11_looks<'a, M: 'a>(self, looks: Looks, caption: &'a str) -> Element<'a, M> {
+    pub fn x11_looks<'a, M: 'a>(
+        self,
+        looks: Looks,
+        caption: impl iced::widget::text::IntoFragment<'a>,
+    ) -> Element<'a, M> {
         let small = if self.is_narrow { 0.55 } else { 1.0 };
         let game = if self.is_narrow {
             crate::fl!("common-shelf-x11-game")
@@ -407,7 +410,7 @@ impl Colors {
     fn drawn<'a, M: 'a>(
         self,
         picture: impl Into<Element<'a, M>>,
-        caption: &'a str,
+        caption: impl iced::widget::text::IntoFragment<'a>,
         ink: Color,
     ) -> Element<'a, M> {
         let caption = text(caption).size(SMALL).font(self.font).color(ink);
@@ -422,7 +425,7 @@ impl Colors {
     pub fn x11_hears<'a, M: 'a>(
         self,
         heard: Heard,
-        caption: &'a str,
+        caption: impl iced::widget::text::IntoFragment<'a>,
         is_warning: bool,
     ) -> Element<'a, M> {
         let small = if self.is_narrow { 0.55 } else { 1.0 };

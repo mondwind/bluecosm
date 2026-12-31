@@ -42,7 +42,7 @@ const TOO_MUCH: f32 = 0.86;
 
 /// A volume that can be set
 pub struct Volume<'a, M> {
-    pub name: &'a str,
+    pub name: std::borrow::Cow<'a, str>,
     pub is_microphone: bool,
     pub value: u32,
     /// 150 if it is amplified
@@ -82,7 +82,7 @@ impl Colors {
         let point = volume.point.clone();
         let before = START - 5.0;
         let mute = container(self.mute(&volume)).width(before).into();
-        let name = (volume.name, NAME);
+        let name = (volume.name.clone(), NAME);
         let line = row(self.volume_line(volume));
         let content = self.line_row(Some((mute, before)), name, line, self.row);
         mouse_area(content)
@@ -144,7 +144,7 @@ impl Colors {
 
     pub fn app_volume<'a, M: Clone + 'a>(self, app: AppVolume<'a, M>) -> Element<'a, M> {
         let point = app.volume.point.clone();
-        let name = self.fit(app.volume.name, TEXT, APP_NAME);
+        let name = self.fit(&app.volume.name, TEXT, APP_NAME);
         let note = if app.volume.muted {
             crate::fl!("common-muted")
         } else {

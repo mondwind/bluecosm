@@ -9,14 +9,31 @@ use bluecosm_ui::motion::Shown;
 use bluecosm_ui::widgets::page::{Group, Pill};
 use iced::{Element, Task};
 
-use crate::{Found, Page};
+use crate::{Page, SearchItem};
 
-const MACHINES: &str = "Run virtual machines";
-
-pub const SETTINGS: &[Found] = &[
-    Found(Page::Extras, "Optional apps"),
-    Found(Page::Extras, MACHINES),
+pub const SETTINGS: &[SearchItem] = &[
+    SearchItem {
+        page: Page::Extras,
+        en_name: "Optional apps",
+        localized: || crate::fl!("settings-extras-title"),
+    },
+    SearchItem {
+        page: Page::Extras,
+        en_name: "Run virtual machines",
+        localized: || crate::fl!("settings-extras-vms-run"),
+    },
 ];
+
+fn app_description(app: &extras::App) -> String {
+    match app.name {
+        "Steam" => crate::fl!("settings-extras-desc-steam"),
+        "Firefox" => crate::fl!("settings-extras-desc-firefox"),
+        "Brave" => crate::fl!("settings-extras-desc-brave"),
+        "Vivaldi" => crate::fl!("settings-extras-desc-vivaldi"),
+        "Zed" => crate::fl!("settings-extras-desc-zed"),
+        _ => app.description.to_owned(),
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -150,7 +167,7 @@ impl State {
 
     pub fn view(&self, kit: Colors, now: Instant) -> Element<'_, crate::Message> {
         let Some(apps) = &self.apps else {
-            return kit.centered(None, "Reading the installed apps…");
+            return kit.centered(None, crate::fl!("settings-extras-reading"));
         };
         let mut rows = Vec::new();
         let problem = self.problem.as_deref();
@@ -159,39 +176,53 @@ impl State {
             let app = entry.app;
             let is_idle = self.changing.is_none();
             let end = match (self.changing, entry.installed) {
-                (Some(name), Some(_)) if name == app.name => kit.end_words("Removing…"),
-                (Some(name), None) if name == app.name => kit.end_words("Installing…"),
+                (Some(name), Some(_)) if name == app.name => {
+                    kit.end_words(crate::fl!("settings-extras-removing"))
+                }
+                (Some(name), None) if name == app.name => {
+                    kit.end_words(crate::fl!("settings-extras-installing"))
+                }
                 (_, Some(_)) => {
                     let ask = is_idle.then(|| Message::AskRemove(app.name).into());
-                    kit.pill("Remove", Pill::Plain, ask)
+                    kit.pill(crate::fl!("settings-extras-remove"), Pill::Plain, ask)
                 }
                 (_, None) => {
                     let install = is_idle.then(|| Message::Install(*entry).into());
-                    kit.pill("Install", Pill::Other, install)
+                    kit.pill(crate::fl!("settings-extras-install"), Pill::Other, install)
                 }
             };
-            rows.push(kit.noted(app.name, app.description, end));
+            rows.push(kit.noted(app.name, app_description(&app), end));
             let open = self.asked.at(&app.name, now);
             if open > 0.0 {
                 let answers = [
-                    ("Keep it", Message::Cancel.into()),
-                    ("Remove", Message::Remove(*entry).into()),
+                    (
+                        crate::fl!("settings-extras-keep").into(),
+                        Message::Cancel.into(),
+                    ),
+                    (
+                        crate::fl!("settings-extras-remove").into(),
+                        Message::Remove(*entry).into(),
+                    ),
                 ];
-                let words = "The app is uninstalled. Your files and settings for it stay.";
-                let ask = kit.ask(format!("Remove {}?", app.name), words, answers);
+                let words = crate::fl!("settings-extras-remove-body");
+                let ask = kit.ask(
+                    crate::fl!("settings-extras-remove-title", name = app.name),
+                    words,
+                    answers,
+                );
                 let opens = self.asked.current() == Some(&app.name);
                 rows.push(kit.slide(ask, open, opens));
             }
         }
         let mut groups = vec![Group {
-            title: Some("From Flathub and Homebrew".into()),
+            title: Some(crate::fl!("settings-extras-group-sources").into()),
             rows,
         }];
         groups.extend(self.machines.map(|on| Group {
-            title: Some("Virtual machines".into()),
+            title: Some(crate::fl!("settings-extras-vms").into()),
             rows: vec![kit.toggle(
-                MACHINES,
-                Some("Virtual Machine Manager runs other systems in a window. Nothing of it runs while this is off.".into()),
+                crate::fl!("settings-extras-vms-run"),
+                Some(crate::fl!("settings-extras-vms-note").into()),
                 on,
                 Message::Machines(!on).into(),
             )],

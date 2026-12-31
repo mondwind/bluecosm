@@ -269,9 +269,9 @@ impl Colors {
     /// The last answer is the one you most likely want.
     pub fn timed_question<'a, M: Clone + 'a>(
         self,
-        (question, words): (&'a str, String),
+        (question, words): (impl text::IntoFragment<'a>, String),
         left: f32,
-        answers: [(&'a str, M); 2],
+        answers: [(std::borrow::Cow<'a, str>, M); 2],
         maximized: bool,
         shown: f32,
     ) -> Element<'a, M> {
@@ -859,7 +859,7 @@ impl Colors {
     /// Something that is wrong, with a button that may help
     pub fn issue<'a, M: 'a>(
         self,
-        words: &'a str,
+        words: impl text::IntoFragment<'a>,
         button: Option<Element<'a, M>>,
     ) -> Element<'a, M> {
         let words = text(words).size(TEXT).font(self.font).color(self.text);
@@ -1116,9 +1116,9 @@ impl Colors {
     }
 
     /// A field to type in, with a line around it that lights up while you type
-    pub fn field<'a, M: Clone + 'a>(self, hint: &str, words: &'a str) -> Field<'a, M> {
+    pub fn field<'a, M: Clone + 'a>(self, hint: impl AsRef<str>, words: &'a str) -> Field<'a, M> {
         let input = self
-            .input(hint, words)
+            .input(hint.as_ref(), words)
             .padding(iced::padding::vertical(9).left(10).right(10))
             .style(move |_: &Theme, status| {
                 let focused = matches!(status, text_input::Status::Focused { .. });

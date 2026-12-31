@@ -41,7 +41,19 @@ impl Category {
         Self::Custom,
     ];
 
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
+        match self {
+            Self::Accessibility => crate::fl!("settings-sc-cat-a11y"),
+            Self::Windows => crate::fl!("settings-sc-cat-windows"),
+            Self::Move => crate::fl!("settings-sc-cat-move"),
+            Self::Navigation => crate::fl!("settings-sc-cat-nav"),
+            Self::System => crate::fl!("settings-sc-cat-system"),
+            Self::Tiling => crate::fl!("settings-sc-cat-tiling"),
+            Self::Custom => crate::fl!("settings-sc-cat-custom"),
+        }
+    }
+
+    pub fn en_name(self) -> &'static str {
         match self {
             Self::Accessibility => "Accessibility",
             Self::Windows => "Manage windows",
@@ -153,7 +165,16 @@ impl Category {
     }
 }
 
-fn side(direction: Direction) -> &'static str {
+fn side(direction: Direction) -> String {
+    match direction {
+        Direction::Left => crate::fl!("settings-sc-side-left"),
+        Direction::Right => crate::fl!("settings-sc-side-right"),
+        Direction::Up => crate::fl!("settings-sc-side-up"),
+        Direction::Down => crate::fl!("settings-sc-side-down"),
+    }
+}
+
+fn en_side(direction: Direction) -> &'static str {
     match direction {
         Direction::Left => "left",
         Direction::Right => "right",
@@ -168,6 +189,76 @@ pub const SWITCH_LAYOUT: Action = Action::System(System::InputSourceSwitch);
 /// What an action is called. The user's own have a name in their shortcut.
 #[expect(deprecated, reason = "old settings can still have them")]
 pub fn name(action: &Action) -> String {
+    match action {
+        Action::Close => crate::fl!("settings-sc-close"),
+        Action::Debug => crate::fl!("settings-sc-debug"),
+        Action::Disable => crate::fl!("settings-sc-disable"),
+        Action::Focus(to) => match to {
+            FocusDirection::Left => crate::fl!("settings-sc-focus-left"),
+            FocusDirection::Right => crate::fl!("settings-sc-focus-right"),
+            FocusDirection::Up => crate::fl!("settings-sc-focus-up"),
+            FocusDirection::Down => crate::fl!("settings-sc-focus-down"),
+            FocusDirection::In => crate::fl!("settings-sc-focus-in"),
+            FocusDirection::Out => crate::fl!("settings-sc-focus-out"),
+        },
+        Action::LastWorkspace => crate::fl!("settings-sc-last-workspace"),
+        Action::Maximize => crate::fl!("settings-sc-maximize"),
+        Action::Fullscreen => crate::fl!("settings-sc-fullscreen"),
+        Action::MigrateWorkspaceToNextOutput => crate::fl!("settings-sc-migrate-next"),
+        Action::MigrateWorkspaceToPreviousOutput => crate::fl!("settings-sc-migrate-prev"),
+        Action::MigrateWorkspaceToOutput(to) => {
+            crate::fl!("settings-sc-migrate-output", side = side(*to))
+        }
+        Action::Minimize => crate::fl!("settings-sc-minimize"),
+        Action::Move(to) => crate::fl!("settings-sc-move", side = side(*to)),
+        Action::MoveToLastWorkspace | Action::SendToLastWorkspace => {
+            crate::fl!("settings-sc-move-last-ws")
+        }
+        Action::MoveToNextOutput | Action::SendToNextOutput => {
+            crate::fl!("settings-sc-move-next-display")
+        }
+        Action::MoveToPreviousOutput | Action::SendToPreviousOutput => {
+            crate::fl!("settings-sc-move-prev-display")
+        }
+        Action::MoveToNextWorkspace | Action::SendToNextWorkspace => {
+            crate::fl!("settings-sc-move-next-ws")
+        }
+        Action::MoveToPreviousWorkspace | Action::SendToPreviousWorkspace => {
+            crate::fl!("settings-sc-move-prev-ws")
+        }
+        Action::MoveToOutput(to) | Action::SendToOutput(to) => {
+            crate::fl!("settings-sc-move-output", side = side(*to))
+        }
+        Action::MoveToWorkspace(number) | Action::SendToWorkspace(number) => {
+            crate::fl!("settings-sc-move-ws", number = u64::from(*number))
+        }
+        Action::NextOutput => crate::fl!("settings-sc-next-output"),
+        Action::PreviousOutput => crate::fl!("settings-sc-prev-output"),
+        Action::NextWorkspace => crate::fl!("settings-sc-next-ws"),
+        Action::PreviousWorkspace => crate::fl!("settings-sc-prev-ws"),
+        Action::Orientation(Orientation::Horizontal) => crate::fl!("settings-sc-orient-h"),
+        Action::Orientation(Orientation::Vertical) => crate::fl!("settings-sc-orient-v"),
+        Action::Resizing(ResizeDirection::Inwards) => crate::fl!("settings-sc-resize-in"),
+        Action::Resizing(ResizeDirection::Outwards) => crate::fl!("settings-sc-resize-out"),
+        Action::SwapWindow => crate::fl!("settings-sc-swap"),
+        Action::SwitchOutput(to) => crate::fl!("settings-sc-switch-output", side = side(*to)),
+        Action::System(system) => system_name(system),
+        Action::Spawn(command) => command.clone(),
+        Action::Terminate => crate::fl!("settings-sc-terminate"),
+        Action::ToggleOrientation => crate::fl!("settings-sc-toggle-orient"),
+        Action::ToggleStacking => crate::fl!("settings-sc-toggle-stacking"),
+        Action::ToggleSticky => crate::fl!("settings-sc-toggle-sticky"),
+        Action::ToggleTiling => crate::fl!("settings-sc-toggle-tiling"),
+        Action::ToggleWindowFloating => crate::fl!("settings-sc-toggle-floating"),
+        Action::Workspace(number) => crate::fl!("settings-sc-ws", number = u64::from(*number)),
+        Action::ZoomIn => crate::fl!("settings-sc-zoom-in"),
+        Action::ZoomOut => crate::fl!("settings-sc-zoom-out"),
+    }
+}
+
+/// Canonical English name for bilingual Settings search.
+#[expect(deprecated, reason = "old settings can still have them")]
+pub fn en_name(action: &Action) -> String {
     let name = match action {
         Action::Close => "Close window",
         Action::Debug => "Debug",
@@ -186,10 +277,10 @@ pub fn name(action: &Action) -> String {
         Action::MigrateWorkspaceToNextOutput => "Migrate workspace to next output",
         Action::MigrateWorkspaceToPreviousOutput => "Migrate workspace to previous output",
         Action::MigrateWorkspaceToOutput(to) => {
-            return format!("Migrate workspace to output {}", side(*to));
+            return format!("Migrate workspace to output {}", en_side(*to));
         }
         Action::Minimize => "Minimize window",
-        Action::Move(to) => return format!("Move window {}", side(*to)),
+        Action::Move(to) => return format!("Move window {}", en_side(*to)),
         Action::MoveToLastWorkspace | Action::SendToLastWorkspace => {
             "Move window to last workspace"
         }
@@ -204,7 +295,7 @@ pub fn name(action: &Action) -> String {
             "Move window to previous workspace"
         }
         Action::MoveToOutput(to) | Action::SendToOutput(to) => {
-            return format!("Move window one monitor {}", side(*to));
+            return format!("Move window one monitor {}", en_side(*to));
         }
         Action::MoveToWorkspace(number) | Action::SendToWorkspace(number) => {
             return format!("Move window to workspace {number}");
@@ -218,8 +309,8 @@ pub fn name(action: &Action) -> String {
         Action::Resizing(ResizeDirection::Inwards) => "Resize window inwards",
         Action::Resizing(ResizeDirection::Outwards) => "Resize window outwards",
         Action::SwapWindow => "Swap window",
-        Action::SwitchOutput(to) => return format!("Switch to output {}", side(*to)),
-        Action::System(system) => system_name(system),
+        Action::SwitchOutput(to) => return format!("Switch to output {}", en_side(*to)),
+        Action::System(system) => system_en_name(system),
         Action::Spawn(command) => return command.clone(),
         Action::Terminate => "Terminate",
         Action::ToggleOrientation => "Toggle orientation",
@@ -234,7 +325,40 @@ pub fn name(action: &Action) -> String {
     name.to_owned()
 }
 
-fn system_name(system: &System) -> &'static str {
+fn system_name(system: &System) -> String {
+    match system {
+        System::AppLibrary => crate::fl!("settings-sc-sys-app-library"),
+        System::BrightnessDown => crate::fl!("settings-sc-sys-brightness-down"),
+        System::BrightnessUp => crate::fl!("settings-sc-sys-brightness-up"),
+        System::DisplayToggle => crate::fl!("settings-sc-sys-display-toggle"),
+        System::HomeFolder => crate::fl!("settings-sc-sys-home"),
+        System::InputSourceSwitch => crate::fl!("settings-sc-sys-input-source"),
+        System::KeyboardBrightnessDown => crate::fl!("settings-sc-sys-kbd-down"),
+        System::KeyboardBrightnessUp => crate::fl!("settings-sc-sys-kbd-up"),
+        System::Launcher => crate::fl!("settings-sc-sys-launcher"),
+        System::LockScreen => crate::fl!("settings-sc-sys-lock"),
+        System::LogOut => crate::fl!("settings-sc-sys-logout"),
+        System::Mute => crate::fl!("settings-sc-sys-mute"),
+        System::MuteMic => crate::fl!("settings-sc-sys-mute-mic"),
+        System::PlayPause => crate::fl!("settings-sc-sys-play-pause"),
+        System::PlayNext => crate::fl!("settings-sc-sys-play-next"),
+        System::PlayPrev => crate::fl!("settings-sc-sys-play-prev"),
+        System::PowerOff => crate::fl!("settings-sc-sys-power-off"),
+        System::ScreenReader => crate::fl!("settings-sc-sys-screen-reader"),
+        System::Screenshot => crate::fl!("settings-sc-sys-screenshot"),
+        System::Suspend => crate::fl!("settings-sc-sys-suspend"),
+        System::Terminal => crate::fl!("settings-sc-sys-terminal"),
+        System::TouchpadToggle => crate::fl!("settings-sc-sys-touchpad"),
+        System::VolumeLower => crate::fl!("settings-sc-sys-volume-down"),
+        System::VolumeRaise => crate::fl!("settings-sc-sys-volume-up"),
+        System::WebBrowser => crate::fl!("settings-sc-sys-browser"),
+        System::WindowSwitcher => crate::fl!("settings-sc-sys-win-switch"),
+        System::WindowSwitcherPrevious => crate::fl!("settings-sc-sys-win-switch-prev"),
+        System::WorkspaceOverview => crate::fl!("settings-sc-sys-overview"),
+    }
+}
+
+fn system_en_name(system: &System) -> &'static str {
     match system {
         System::AppLibrary => "Open the app library",
         System::BrightnessDown => "Decrease display brightness",

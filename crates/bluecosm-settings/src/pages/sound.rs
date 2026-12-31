@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use bluecosm_core::locale::region::Formats;
 use bluecosm_ui::apps::{self, Picture};
 use bluecosm_ui::kit::Colors;
 use bluecosm_ui::motion::{Motion, Shown};
@@ -16,21 +17,50 @@ use bluecosm_ui::widgets::mixer::{AppVolume, Balance, Volume};
 use bluecosm_ui::widgets::page::Group;
 use iced::{Element, Subscription, Task, event, widget::column, window};
 
-use crate::{Found, Page};
+use crate::{Page, SearchItem};
 
-const OUTPUT: &str = "Output device";
-const INPUT: &str = "Input device";
-const LOUDER: &str = "Amplification";
 /// What the search finds
-pub const SETTINGS: &[Found] = &[
-    Found(Page::Sound, "Output volume"),
-    Found(Page::Sound, OUTPUT),
-    Found(Page::Sound, "Balance"),
-    Found(Page::Sound, "Input volume"),
-    Found(Page::Sound, INPUT),
-    Found(Page::Sound, LOUDER),
-    Found(Page::SoundApps, "Volume of applications"),
-    Found(Page::SoundCards, "Profiles of sound cards"),
+pub const SETTINGS: &[SearchItem] = &[
+    SearchItem {
+        page: Page::Sound,
+        en_name: "Output volume",
+        localized: || crate::fl!("settings-sound-output-volume"),
+    },
+    SearchItem {
+        page: Page::Sound,
+        en_name: "Output device",
+        localized: || crate::fl!("settings-sound-output-device"),
+    },
+    SearchItem {
+        page: Page::Sound,
+        en_name: "Balance",
+        localized: || crate::fl!("settings-sound-balance"),
+    },
+    SearchItem {
+        page: Page::Sound,
+        en_name: "Input volume",
+        localized: || crate::fl!("settings-sound-input-volume"),
+    },
+    SearchItem {
+        page: Page::Sound,
+        en_name: "Input device",
+        localized: || crate::fl!("settings-sound-input-device"),
+    },
+    SearchItem {
+        page: Page::Sound,
+        en_name: "Amplification",
+        localized: || crate::fl!("settings-sound-amplification"),
+    },
+    SearchItem {
+        page: Page::SoundApps,
+        en_name: "Volume of applications",
+        localized: || crate::fl!("settings-sound-apps-volume"),
+    },
+    SearchItem {
+        page: Page::SoundCards,
+        en_name: "Profiles of sound cards",
+        localized: || crate::fl!("settings-sound-cards-profiles"),
+    },
 ];
 /// How long the sound may take to settle after something is plugged in
 const SETTLE: Duration = Duration::from_millis(400);
@@ -100,6 +130,7 @@ struct Pill {
 }
 
 pub struct State {
+    formats: Formats,
     /// Whether the page is open, or one inside it
     here: bool,
     /// Whether the level of the microphone shows. Nothing listens to it otherwise.
@@ -133,6 +164,7 @@ fn icon_name(app: &App<'_>) -> String {
 impl State {
     pub fn new() -> Self {
         Self {
+            formats: Formats::of_env(),
             here: false,
             listens: false,
             focused: true,
@@ -361,15 +393,28 @@ impl State {
         };
         let back = self.sound.way_to(&old).is_some();
         let words = if back {
-            format!("Playing on {} now", new.title())
+            let device = new.title();
+            crate::fl!("settings-sound-moved", device = device.as_ref())
         } else {
-            format!("{}. Playing on {}", old.gone(), new.title())
+            let gone = old.gone();
+            let device = new.title();
+            crate::fl!(
+                "settings-sound-gone-moved",
+                gone = gone.as_str(),
+                device = device.as_ref()
+            )
         };
         let mut shown = Motion::new(0.0, 220);
         shown.restart(0.0, 1.0, now);
         self.pill = Some(Pill {
             words,
-            back: back.then(|| (format!("Use {}", old.short_title()), old)),
+            back: back.then(|| {
+                let device = old.short_title();
+                (
+                    crate::fl!("settings-sound-use", device = device.as_ref()),
+                    old,
+                )
+            }),
             shown,
         });
         self.pills += 1;
@@ -399,7 +444,7 @@ impl State {
     fn volume<'a>(
         &self,
         line: Line,
-        name: &'a str,
+        name: impl Into<std::borrow::Cow<'a, str>>,
         (id, node): (u32, &sound::Node),
         now: Instant,
     ) -> Volume<'a, crate::Message> {
@@ -408,7 +453,7 @@ impl State {
             Line::App(_) => Direction::Output,
         };
         Volume {
-            name,
+            name: name.into(),
             is_microphone: direction == Direction::Input,
             value: node.volume,
             max: self.most(direction),
@@ -445,11 +490,17 @@ impl State {
         let list = List::Devices(direction);
         let devices = self.sound.devices(direction);
         let (name, nothing) = match direction {
-            Direction::Output => (OUTPUT, "No output device"),
-            Direction::Input => (INPUT, "No input device"),
+            Direction::Output => (
+                crate::fl!("settings-sound-output-device"),
+                crate::fl!("settings-sound-no-output"),
+            ),
+            Direction::Input => (
+                crate::fl!("settings-sound-input-device"),
+                crate::fl!("settings-sound-no-input"),
+            ),
         };
         let chosen = devices.iter().find(|(_, _, chosen)| *chosen);
-        let value = chosen.map_or(nothing.to_owned(), |(_, name, _)| name.clone());
+        let value = chosen.map_or(nothing, |(_, name, _)| name.clone());
         let open = self.open.at(&list, now);
         let row = kit.unfold(name, value, open, Message::Toggle(list).into());
         let slide = self.slide(kit, list, now, || {
@@ -463,8 +514,14 @@ impl State {
 
     fn amplification<'a>(&self, kit: Colors, direction: Direction) -> Element<'a, crate::Message> {
         kit.toggle(
-            LOUDER,
-            Some("Allows raising the volume to 150%".into()),
+            crate::fl!("settings-sound-amplification"),
+            Some(
+                crate::fl!(
+                    "settings-sound-amplification-note",
+                    percent = self.formats.number(150, 0)
+                )
+                .into(),
+            ),
             self.is_amplified(direction),
             Message::Amplify(direction).into(),
         )
@@ -473,10 +530,9 @@ impl State {
     /// Instead of everything, when COSMIC's service isn't there
     fn missing<'a>(&self, kit: Colors) -> Option<Element<'a, crate::Message>> {
         (!self.sound.is_connected()).then(|| {
-            let words = "COSMIC’s sound service isn’t running.";
             kit.groups([Group {
                 title: None,
-                rows: vec![kit.centered(None, words)],
+                rows: vec![kit.centered(None, crate::fl!("settings-sound-no-service"))],
             }])
         })
     }
@@ -491,7 +547,12 @@ impl State {
         let device = self.sound.device(Direction::Output);
         if let Some(device) = device {
             let line = Line::Device(Direction::Output);
-            output.push(kit.volume(self.volume(line, "Output volume", device, now)));
+            output.push(kit.volume(self.volume(
+                line,
+                crate::fl!("settings-sound-output-volume"),
+                device,
+                now,
+            )));
         }
         output.extend(self.devices(kit, Direction::Output, now));
         if let Some((id, node)) = device {
@@ -504,7 +565,7 @@ impl State {
         }
         output.push(self.amplification(kit, Direction::Output));
         groups.push(Group {
-            title: Some("Output".into()),
+            title: Some(crate::fl!("settings-sound-output").into()),
             rows: output,
         });
 
@@ -512,13 +573,18 @@ impl State {
             let mut input = Vec::new();
             if let Some(device) = self.sound.device(Direction::Input) {
                 let line = Line::Device(Direction::Input);
-                input.push(kit.volume(self.volume(line, "Input volume", device, now)));
+                input.push(kit.volume(self.volume(
+                    line,
+                    crate::fl!("settings-sound-input-volume"),
+                    device,
+                    now,
+                )));
                 input.push(kit.level(self.level));
             }
             input.extend(self.devices(kit, Direction::Input, now));
             input.push(self.amplification(kit, Direction::Input));
             groups.push(Group {
-                title: Some("Input".into()),
+                title: Some(crate::fl!("settings-sound-input").into()),
                 rows: input,
             });
         }
@@ -565,14 +631,18 @@ impl State {
         for app in self.sound.apps() {
             let (id, list) = (app.id, List::App(app.id));
             let volume = self.volume(Line::App(id), app.name(), (id, app.node), now);
-            rows.push(kit.app_volume(AppVolume {
-                volume,
-                icon: self.icon(&icon_name(&app)),
-                note: app.title().unwrap_or("Playing").to_owned(),
-                still: muted,
-                open: self.open.at(&list, now),
-                more: Message::Toggle(list).into(),
-            }));
+            rows.push(
+                kit.app_volume(AppVolume {
+                    volume,
+                    icon: self.icon(&icon_name(&app)),
+                    note: app
+                        .title()
+                        .map_or_else(|| crate::fl!("settings-sound-playing"), str::to_owned),
+                    still: muted,
+                    open: self.open.at(&list, now),
+                    more: Message::Toggle(list).into(),
+                }),
+            );
             rows.extend(self.slide(kit, list, now, || {
                 let output = self.sound.output_of(&app);
                 let outputs = self.sound.devices(Direction::Output).into_iter();
@@ -581,14 +651,14 @@ impl State {
                     kit.pick(name, output == Some(device), choose.into())
                 });
                 let set = move |value| Message::Do(Command::Balance(id, value)).into();
-                column![kit.caption(OUTPUT)]
+                column![kit.caption(crate::fl!("settings-sound-output-device"))]
                     .extend(outputs)
                     .push(kit.small_balance(app.node.balance(), set))
                     .into()
             }));
         }
         if rows.is_empty() {
-            rows.push(kit.centered(None, "No applications are using sound"));
+            rows.push(kit.centered(None, crate::fl!("settings-sound-no-apps")));
         }
         kit.groups([Group { title: None, rows }])
     }
@@ -613,7 +683,7 @@ impl State {
             }));
         }
         if rows.is_empty() {
-            rows.push(kit.centered(None, "No sound card has profiles"));
+            rows.push(kit.centered(None, crate::fl!("settings-sound-no-cards")));
         }
         kit.groups([Group { title: None, rows }])
     }

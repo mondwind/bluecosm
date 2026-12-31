@@ -18,18 +18,50 @@ use iced::{
     widget::{column, operation},
 };
 
-use crate::{Found, Page};
+use crate::{Page, SearchItem};
 
-pub const SETTINGS: &[Found] = &[
-    Found(Page::Users, "Add user"),
-    Found(Page::Users, "Full name"),
-    Found(Page::Users, "Username"),
-    Found(Page::Users, "Change password"),
-    Found(Page::Users, "Administrator"),
-    Found(Page::Users, "Remove user"),
-    Found(Page::Users, "Choose profile image"),
+pub const SETTINGS: &[SearchItem] = &[
+    SearchItem {
+        page: Page::Users,
+        en_name: "Add user",
+        localized: || crate::fl!("settings-users-add"),
+    },
+    SearchItem {
+        page: Page::Users,
+        en_name: "Full name",
+        localized: || crate::fl!("settings-users-full-name"),
+    },
+    SearchItem {
+        page: Page::Users,
+        en_name: "Username",
+        localized: || crate::fl!("settings-users-username"),
+    },
+    SearchItem {
+        page: Page::Users,
+        en_name: "Change password",
+        localized: || crate::fl!("settings-users-change-password"),
+    },
+    SearchItem {
+        page: Page::Users,
+        en_name: "Administrator",
+        localized: || crate::fl!("settings-users-admin"),
+    },
+    SearchItem {
+        page: Page::Users,
+        en_name: "Remove user",
+        localized: || crate::fl!("settings-users-remove"),
+    },
+    SearchItem {
+        page: Page::Users,
+        en_name: "Choose profile image",
+        localized: || crate::fl!("settings-users-choose-image"),
+    },
 ];
-const AUTO: Found = Found(Page::Users, "Log in automatically");
+const AUTO: SearchItem = SearchItem {
+    page: Page::Users,
+    en_name: "Log in automatically",
+    localized: || crate::fl!("settings-users-auto-login"),
+};
 const PILL: Duration = Duration::from_secs(6);
 /// The login screen in miniature has room for this many
 const FACES: usize = 4;
@@ -194,7 +226,7 @@ impl State {
             || (self.panel.current().is_some() && self.panel.is_moving(now))
     }
 
-    pub fn settings(&self) -> impl Iterator<Item = &'static Found> {
+    pub fn settings(&self) -> impl Iterator<Item = &'static SearchItem> {
         SETTINGS.iter().chain(self.can_auto.then_some(&AUTO))
     }
 
@@ -242,18 +274,19 @@ impl State {
         &mut self,
         asked: impl Future<Output = Asked> + Send + 'static,
         done: impl Into<String>,
-        failed: &'static str,
+        failed_log: &'static str,
+        failed_ui: String,
     ) -> Task<Message> {
         self.is_busy = true;
         self.changes += 1;
         let done = done.into();
         let answer = async move {
             asked.await.map(|()| done).map_err(|why| {
-                eprintln!("{failed}: {why}");
+                eprintln!("{failed_log}: {why}");
                 if accounts::was_refused(&why) {
-                    "That needs an administrator’s password".to_owned()
+                    crate::fl!("settings-users-err-admin")
                 } else {
-                    failed.to_owned()
+                    failed_ui
                 }
             })
         };
@@ -265,14 +298,14 @@ impl State {
     }
 
     /// Why this can't be the username of an account, or of a new one
-    fn wrong_user(&self, name: &str, id: Option<u64>) -> Option<&'static str> {
+    fn wrong_user(&self, name: &str, id: Option<u64>) -> Option<String> {
         let mut others = self.all.iter().filter(|other| Some(other.id) != id);
         if name.is_empty() {
             None
         } else if !accounts::is_username(name) {
-            Some("Invalid username")
+            Some(crate::fl!("settings-users-err-invalid-user"))
         } else if others.any(|other| other.user == name) {
-            Some("That username is taken")
+            Some(crate::fl!("settings-users-err-taken"))
         } else {
             None
         }
@@ -355,9 +388,14 @@ impl State {
                 self.new.full = self.new.full.trim().to_owned();
                 self.new.password.clone_from(&self.password);
                 let new = std::mem::take(&mut self.new);
-                let done = format!("{} was added", new.full);
+                let done = crate::fl!("settings-users-added", name = new.full.as_str());
                 self.show(None, now);
-                return self.ask(accounts::add(new), done, "The account wasn’t added");
+                return self.ask(
+                    accounts::add(new),
+                    done,
+                    "The account wasn't added",
+                    crate::fl!("settings-users-err-add"),
+                );
             }
             Message::Add => {}
 
@@ -391,7 +429,12 @@ impl State {
                 let name = self.full.trim().to_owned();
                 self.full.clone_from(&name);
                 let set = accounts::set_full_name(account, name);
-                return self.ask(set, "", "The name wasn’t changed");
+                return self.ask(
+                    set,
+                    "",
+                    "The name wasn't changed",
+                    crate::fl!("settings-users-err-name"),
+                );
             }
             Message::SaveUser if self.is_changed_user(&account) => {
                 let name = self.user.clone();
@@ -406,23 +449,35 @@ impl State {
                 return self.ask(
                     set,
                     "",
-                    "The username wasn’t changed. Is that account in use?",
+                    "The username wasn't changed",
+                    crate::fl!("settings-users-err-username"),
                 );
             }
             Message::SavePassword if self.has_password() => {
                 let password = std::mem::take(&mut self.password);
                 self.forget(now);
-                let done = format!("Password changed for {}", account.name());
+                let done = crate::fl!("settings-users-password-changed", name = account.name());
                 let set = accounts::set_password(account, password);
-                return self.ask(set, done, "The password wasn’t changed");
+                return self.ask(
+                    set,
+                    done,
+                    "The password wasn't changed",
+                    crate::fl!("settings-users-err-password"),
+                );
             }
             Message::Color(color) => {
                 let set = accounts::set_color(account, color);
-                return self.ask(set, "", "The picture wasn’t changed");
+                return self.ask(
+                    set,
+                    "",
+                    "The picture wasn't changed",
+                    crate::fl!("settings-users-err-picture"),
+                );
             }
             Message::ChooseFile => {
-                let chosen = async {
-                    let chosen = files::open("Choose profile image", PICTURES).await;
+                let title = crate::fl!("settings-users-choose-image");
+                let chosen = async move {
+                    let chosen = files::open(&title, PICTURES).await;
                     chosen
                         .inspect_err(|why| eprintln!("The file window didn't open: {why}"))
                         .ok()
@@ -433,7 +488,12 @@ impl State {
             Message::File(Some(file)) => {
                 self.panel.show(None, now);
                 let set = accounts::set_picture(account, file);
-                return self.ask(set, "", "That picture can’t be used");
+                return self.ask(
+                    set,
+                    "",
+                    "That picture can't be used",
+                    crate::fl!("settings-users-err-picture-file"),
+                );
             }
             Message::Admin => {
                 let is_admin = !account.is_admin;
@@ -442,7 +502,12 @@ impl State {
                     shown.is_admin = is_admin;
                 }
                 let set = accounts::set_admin(account, is_admin);
-                return self.ask(set, "", "The account wasn’t changed");
+                return self.ask(
+                    set,
+                    "",
+                    "The account wasn't changed",
+                    crate::fl!("settings-users-err-change"),
+                );
             }
             Message::Auto if self.auto.as_ref() != Some(&account.user) => {
                 return self.update(Message::Panel(Panel::Auto), now);
@@ -450,21 +515,31 @@ impl State {
             Message::Auto => {
                 self.forget(now);
                 self.auto = None;
-                return self.ask(auto(None), "", "Automatic login wasn’t changed");
+                return self.ask(
+                    auto(None),
+                    "",
+                    "Automatic login wasn't changed",
+                    crate::fl!("settings-users-err-auto"),
+                );
             }
             Message::AutoYes => {
                 self.forget(now);
                 self.auto = Some(account.user.clone());
                 let set = auto(Some(account.user));
-                return self.ask(set, "", "Automatic login wasn’t changed");
+                return self.ask(
+                    set,
+                    "",
+                    "Automatic login wasn't changed",
+                    crate::fl!("settings-users-err-auto"),
+                );
             }
             Message::Remove if !account.is_mine && !self.is_only_admin(&account) => {
                 let keeps = self.keeps_files;
                 let name = account.name();
                 let done = if keeps {
-                    format!("{name} was removed. Their files are kept")
+                    crate::fl!("settings-users-removed-keep", name = name)
                 } else {
-                    format!("{name} and their files were removed")
+                    crate::fl!("settings-users-removed-all", name = name)
                 };
                 let logs_in = self.auto.as_ref() == Some(&account.user);
                 self.forget(now);
@@ -474,7 +549,12 @@ impl State {
                     }
                     accounts::remove(account, !keeps).await
                 };
-                return self.ask(remove, done, "The account wasn’t removed");
+                return self.ask(
+                    remove,
+                    done,
+                    "The account wasn't removed",
+                    crate::fl!("settings-users-err-remove"),
+                );
             }
             _ => {}
         }
@@ -486,8 +566,8 @@ impl State {
     pub fn picture(&self, kit: Colors, width: f32, now: Instant) -> Element<'_, crate::Message> {
         let auto = self.all.iter().find(|one| self.logs_in(one));
         let caption = match auto {
-            Some(account) => format!("Starts straight into {}’s account", account.name()),
-            None => "The login screen".to_owned(),
+            Some(account) => crate::fl!("settings-users-caption-auto", name = account.name()),
+            None => crate::fl!("settings-users-caption-login"),
         };
         let people = self.all.iter().take(FACES);
         let people = people.map(|account| self.person(account, now));
@@ -512,7 +592,11 @@ impl State {
         for account in &self.all {
             let person = self.person(account, now);
             let open = person.open;
-            let value = if account.is_mine { "You" } else { "" };
+            let value = if account.is_mine {
+                crate::fl!("settings-users-you")
+            } else {
+                String::new()
+            };
             let opens = self.open.current() == Some(&List::Account(account.id));
             rows.push(kit.person(person, value));
             if open > 0.0 {
@@ -521,13 +605,16 @@ impl State {
         }
         let open = self.open.at(&List::New, now);
         let opens = self.open.current() == Some(&List::New);
-        rows.push(kit.add_row("Add user", Message::Toggle(List::New).into()));
+        rows.push(kit.add_row(
+            crate::fl!("settings-users-add"),
+            Message::Toggle(List::New).into(),
+        ));
         // It is there from the start, so that its field can be ready for typing
         if opens || open > 0.0 {
             rows.push(kit.slide(self.view_new(kit), open, opens));
         }
         kit.groups([Group {
-            title: Some("Users".into()),
+            title: Some(crate::fl!("settings-users-title").into()),
             rows,
         }])
     }
@@ -575,7 +662,10 @@ impl State {
                 press: Message::Color(index).into(),
                 point: None,
             });
-            let file = kit.quiet_row("Choose profile image", Message::ChooseFile.into());
+            let file = kit.quiet_row(
+                crate::fl!("settings-users-choose-image"),
+                Message::ChooseFile.into(),
+            );
             column![kit.dots(dots), file].into()
         });
         let wrong = self.wrong_user(user, Some(account.id));
@@ -583,51 +673,65 @@ impl State {
         let password = panel(Panel::Password, &|| {
             let save = self.has_password().then_some(Message::SavePassword);
             let answers = kit.answers(vec![
-                kit.pill("Cancel", Pill::Plain, Some(Message::Cancel.into())),
-                kit.pill("Save", Pill::Main, save.clone().map(Into::into)),
+                kit.pill(
+                    crate::fl!("settings-users-cancel"),
+                    Pill::Plain,
+                    Some(Message::Cancel.into()),
+                ),
+                kit.pill(
+                    crate::fl!("settings-users-save"),
+                    Pill::Main,
+                    save.clone().map(Into::into),
+                ),
             ]);
             let fields = kit.new_password(self.password(save), SECRET);
             kit.under_field(column![fields, answers].spacing(6))
         });
         let admin = if self.is_only_admin(account) {
-            kit.told("Administrator", "The only one, so it stays")
+            kit.told(
+                crate::fl!("settings-users-admin"),
+                crate::fl!("settings-users-admin-only"),
+            )
         } else {
             kit.toggle(
-                "Administrator",
-                Some(ADMIN.into()),
+                crate::fl!("settings-users-admin"),
+                Some(crate::fl!("settings-users-admin-note").into()),
                 account.is_admin,
                 Message::Admin.into(),
             )
         };
         let auto = self.can_auto.then(|| {
             kit.toggle(
-                "Log in automatically",
-                Some("No password at start-up".into()),
+                crate::fl!("settings-users-auto-login"),
+                Some(crate::fl!("settings-users-auto-login-note").into()),
                 self.logs_in(account),
                 Message::Auto.into(),
             )
         });
         let ask_auto = panel(Panel::Auto, &|| {
-            let what = format!(
-                "Anyone who turns on this computer gets into {}’s account.",
-                account.name()
-            );
+            let what = crate::fl!("settings-users-auto-login-body", name = account.name());
             let answers = kit.answers(vec![
-                kit.pill("Cancel", Pill::Plain, Some(Message::Cancel.into())),
                 kit.pill(
-                    "Log in automatically",
+                    crate::fl!("settings-users-cancel"),
+                    Pill::Plain,
+                    Some(Message::Cancel.into()),
+                ),
+                kit.pill(
+                    crate::fl!("settings-users-auto-login"),
                     Pill::Main,
                     Some(Message::AutoYes.into()),
                 ),
             ]);
-            let question = kit.question("Skip the password at start-up?");
+            let question = kit.question(crate::fl!("settings-users-auto-login-title"));
             kit.under(column![question, kit.explain(what), answers].spacing(6))
         });
         let end = if account.is_mine {
-            (self.all.len() > 1).then(|| kit.end_note("You can’t remove the account you are using"))
+            (self.all.len() > 1)
+                .then(|| kit.end_note(crate::fl!("settings-users-cant-remove-self")))
         } else {
             let can_go = !self.is_only_admin(account);
-            can_go.then(|| kit.danger_row("Remove user", press(Panel::Remove)))
+            can_go
+                .then(|| kit.danger_row(crate::fl!("settings-users-remove"), press(Panel::Remove)))
         };
         let ask_remove = panel(Panel::Remove, &|| {
             kit.remove_person(Removal {
@@ -642,7 +746,7 @@ impl State {
         column![kit.picture_row(account, press(Panel::Picture))]
             .push(picture)
             .push(kit.entry_row(Entry {
-                name: "Full name",
+                name: crate::fl!("settings-users-full-name").into(),
                 words: full,
                 change: Some(|words| Message::Full(words).into()),
                 save: save(opens && self.is_changed_full(account), Message::SaveFull),
@@ -650,18 +754,22 @@ impl State {
                 is_wrong: false,
             }))
             .push(kit.entry_row(Entry {
-                name: "Username",
+                name: crate::fl!("settings-users-username").into(),
                 words: user,
                 change: (!account.is_mine).then_some(|words| Message::User(words).into()),
                 save: save(opens && self.is_changed_user(account), Message::SaveUser),
                 note: if account.is_mine {
-                    Some("Log in as someone else to change it")
+                    Some(crate::fl!("settings-users-username-other").into())
                 } else {
-                    wrong
+                    wrong.map(Into::into)
                 },
                 is_wrong: !account.is_mine,
             }))
-            .push(kit.button_row("Password", "Change password", press(Panel::Password)))
+            .push(kit.button_row(
+                crate::fl!("settings-users-password"),
+                crate::fl!("settings-users-change-password"),
+                press(Panel::Password),
+            ))
             .push(password)
             .push(admin)
             .push(auto)
@@ -674,27 +782,35 @@ impl State {
     fn view_new(&self, kit: Colors) -> Element<'_, crate::Message> {
         let add = self.can_add().then_some(Message::Add);
         let full = kit
-            .field("Full name", &self.new.full)
+            .field(crate::fl!("settings-users-full-name"), &self.new.full)
             .on_change(|words| Message::NewFull(words).into())
             .id(FULL);
         let user = kit
-            .field("Username", &self.new.user)
+            .field(crate::fl!("settings-users-username"), &self.new.user)
             .on_change(|words| Message::NewUser(words).into());
         let wrong = self.wrong_user(&self.new.user, None);
         let suggested = !self.new.user.is_empty() && !self.is_own_user;
         let note = match wrong {
             Some(wrong) => Some(kit.wrong(wrong)),
-            None => suggested.then(|| kit.explain("Suggested from the name")),
+            None => suggested.then(|| kit.explain(crate::fl!("settings-users-suggested"))),
         };
         let answers = kit.answers(vec![
-            kit.pill("Cancel", Pill::Plain, Some(Message::Cancel.into())),
-            kit.pill("Add user", Pill::Main, add.clone().map(Into::into)),
+            kit.pill(
+                crate::fl!("settings-users-cancel"),
+                Pill::Plain,
+                Some(Message::Cancel.into()),
+            ),
+            kit.pill(
+                crate::fl!("settings-users-add"),
+                Pill::Main,
+                add.clone().map(Into::into),
+            ),
         ]);
         let password = kit.new_password(self.password(add), SECRET);
         let fields = column![full, user].push(note).push(password).spacing(6);
         let admin = kit.toggle(
-            "Administrator",
-            Some(ADMIN.into()),
+            crate::fl!("settings-users-admin"),
+            Some(crate::fl!("settings-users-admin-note").into()),
             self.new.is_admin,
             Message::NewAdmin.into(),
         );
@@ -713,8 +829,6 @@ impl State {
         (shown > 0.0).then(|| kit.offer(offer, shown))
     }
 }
-
-const ADMIN: &str = "Administrators can change settings for all users, add and remove other users";
 
 /// Lets this account in without a password at start-up, or none
 async fn auto(user: Option<String>) -> Asked {
