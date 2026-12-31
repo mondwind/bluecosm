@@ -160,30 +160,30 @@ common-leave-body = Geöffnete Apps werden geschlossen. Offene Arbeit vorher sic
 
 # Energie / Akku / Laden
 common-unit-days = { $count ->
-    [one] 1 Tag
-   *[other] { $count } Tage
+    [one] { $shown } Tag
+   *[other] { $shown } Tage
 }
 common-unit-hours = { $count ->
-    [one] 1 Stunde
-   *[other] { $count } Stunden
+    [one] { $shown } Stunde
+   *[other] { $shown } Stunden
 }
 common-unit-minutes = { $count ->
-    [one] 1 Minute
-   *[other] { $count } Minuten
+    [one] { $shown } Minute
+   *[other] { $shown } Minuten
 }
 common-charge-cycles = { $count ->
-    [one] 1 Ladezyklus
-   *[other] { $count } Ladezyklen
+    [one] { $shown } Ladezyklus
+   *[other] { $shown } Ladezyklen
 }
 common-charge-hours-and-minutes = { $hours } und { $minutes }
-common-charge-about-5-min = etwa 5 min
+common-charge-about-5-min = etwa { $minutes } min
 common-charge-about-min = etwa { $minutes } min
 common-charge-about-h = etwa { $hours } h
 common-charge-about-h-min = etwa { $hours } h { $minutes } min
-common-charge-ago-30m = vor 30 Minuten
-common-charge-ago-hours = { $hours ->
-    [one] vor 1 Stunde
-   *[other] vor { $hours } Stunden
+common-charge-ago-30m = vor { $minutes } Minuten
+common-charge-ago-hours = { $count ->
+    [one] vor { $shown } Stunde
+   *[other] vor { $shown } Stunden
 }
 common-charge-ago-half-hours = vor { $hours }½ Stunden
 common-charge-away-screen-and-sleep-on = { $when ->
@@ -221,8 +221,8 @@ common-charge-plugged-in = Am Stromnetz
 common-charge-past-value = { $when }: { $percent }%
 common-charge-past-unknown = { $when }: unbekannt
 common-charge-past-legend = Grün während des Ladens
-common-charge-12h-ago-short = vor 12 h
-common-charge-12h-ago = vor 12 Stunden
+common-charge-12h-ago-short = vor { $hours } h
+common-charge-12h-ago = vor { $hours } Stunden
 common-charge-health-good = Gut
 common-charge-health-good-note = Arbeitet wie erwartet
 common-charge-health-worn = Abgenutzt

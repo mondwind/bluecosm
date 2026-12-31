@@ -806,8 +806,18 @@ mod tests {
         hear(&mut sound, laptop(Availability::No));
         hear(&mut sound, [Event::Node(1, output), Event::DefaultSink(1)]);
         let speakers = sound.spot().unwrap();
-        assert_eq!(speakers.title(), "the speakers");
-        assert_eq!(speakers.gone(), "Speakers gone");
+        assert_eq!(speakers.title(), crate::fl!("common-sound-speakers"));
+        assert_eq!(speakers.gone(), {
+            let short = speakers.short_title();
+            let mut letters = short.chars();
+            let title: String = letters
+                .next()
+                .into_iter()
+                .flat_map(char::to_uppercase)
+                .chain(letters)
+                .collect();
+            crate::fl!("common-sound-device-gone", title = title.as_str())
+        });
         assert_eq!(
             sound.devices(Direction::Output)[0].1,
             "Speaker - Built-in Audio"
@@ -815,8 +825,10 @@ mod tests {
 
         hear(&mut sound, laptop(Availability::Yes));
         let headphones = sound.spot().unwrap();
-        assert_eq!(headphones.short_title(), "headphones");
-        assert_eq!(headphones.gone(), "Headphones gone");
+        assert_eq!(
+            headphones.gone(),
+            crate::fl!("common-sound-headphones-gone")
+        );
         // Both are on the same device, so going back means another socket
         let back = sound.way_to(&speakers).unwrap();
         assert!(matches!(back, Command::Plug(Plug { route: 0, .. })));

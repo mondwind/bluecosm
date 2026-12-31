@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use bluecosm_core::hardware::power::{
     self, Batteries, ButtonLight, LightAt, MINUTE, Mode, Power, SLOTS,
 };
+use bluecosm_core::locale::region::Formats;
 use bluecosm_ui::kit::Colors;
 use bluecosm_ui::motion::{Motion, Shown};
 use bluecosm_ui::widgets::charge::{self, Away, ModeRow, PowerSource};
@@ -97,6 +98,7 @@ struct Times {
 }
 
 pub struct State {
+    formats: Formats,
     here: bool,
     /// None until it has been read for the first time
     reading: Option<Reading>,
@@ -153,6 +155,7 @@ impl Times {
 impl State {
     pub fn new() -> Self {
         Self {
+            formats: Formats::of_env(),
             here: false,
             reading: None,
             looks: 0,
@@ -441,17 +444,23 @@ impl State {
         };
         let batteries = &reading.batteries;
         if let Some(own) = &batteries.own {
-            group("Battery", vec![kit.battery(own)]);
+            group("Battery", vec![kit.battery(own, &self.formats)]);
             if let Some(past) = batteries.past {
                 let point = |pointed| Message::Point(pointed).into();
-                group("Last 12 hours", vec![kit.past(past, self.pointed, point)]);
+                group(
+                    "Last 12 hours",
+                    vec![kit.past(past, self.pointed, &self.formats, point)],
+                );
             }
             if let Some(health) = own.health {
-                group("Battery health", vec![kit.health(health)]);
+                group("Battery health", vec![kit.health(health, &self.formats)]);
             }
         }
         if !batteries.gadgets.is_empty() {
-            let rows = batteries.gadgets.iter().map(|gadget| kit.gadget(gadget));
+            let rows = batteries
+                .gadgets
+                .iter()
+                .map(|gadget| kit.gadget(gadget, &self.formats));
             group("Connected devices", rows.collect());
         }
         group("Power mode", self.modes(kit, reading));
@@ -483,13 +492,16 @@ impl State {
                 } else {
                     None
                 };
-                kit.power_mode(ModeRow {
-                    mode,
-                    on,
-                    why,
-                    left: left.map(|left| mode.estimate(power.mode, left)),
-                    press: Message::Mode(mode).into(),
-                })
+                kit.power_mode(
+                    ModeRow {
+                        mode,
+                        on,
+                        why,
+                        left: left.map(|left| mode.estimate(power.mode, left)),
+                        press: Message::Mode(mode).into(),
+                    },
+                    &self.formats,
+                )
             })
             .collect();
         if own.is_some() && power.modes.contains(&Mode::Saver) {
@@ -525,7 +537,7 @@ impl State {
             (true, false) => PowerSource::PluggedIn,
         };
         let set = |away| Message::Away(away).into();
-        let mut rows = vec![kit.away(away.words(source), away, set)];
+        let mut rows = vec![kit.away(away.words(source, &self.formats), away, set)];
         let suspend = if has_battery {
             "Automatic suspend when plugged in"
         } else {
@@ -542,13 +554,13 @@ impl State {
         }
         for (list, name, time, times) in all {
             let open = self.open.at(&list, now);
-            let value = charge::time_name(time);
+            let value = charge::time_name(time, &self.formats);
             rows.push(kit.unfold(name, value, open, Message::Toggle(list).into()));
             if open > 0.0 {
                 let chips = times.iter().map(|minutes| {
                     let one = minutes.map(|minutes| minutes * MINUTE);
                     let pick = Message::Pick(list, one).into();
-                    (charge::time_name(one), one == time, pick)
+                    (charge::time_name(one, &self.formats), one == time, pick)
                 });
                 let opens = self.open.current() == Some(&list);
                 rows.push(kit.slide(kit.chips(chips), open, opens));

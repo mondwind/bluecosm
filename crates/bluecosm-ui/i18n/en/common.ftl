@@ -160,30 +160,30 @@ common-leave-body = Open apps close. Save work first.
 
 # Power / battery / charge
 common-unit-days = { $count ->
-    [one] 1 day
-   *[other] { $count } days
+    [one] { $shown } day
+   *[other] { $shown } days
 }
 common-unit-hours = { $count ->
-    [one] 1 hour
-   *[other] { $count } hours
+    [one] { $shown } hour
+   *[other] { $shown } hours
 }
 common-unit-minutes = { $count ->
-    [one] 1 minute
-   *[other] { $count } minutes
+    [one] { $shown } minute
+   *[other] { $shown } minutes
 }
 common-charge-cycles = { $count ->
-    [one] 1 charge cycle
-   *[other] { $count } charge cycles
+    [one] { $shown } charge cycle
+   *[other] { $shown } charge cycles
 }
 common-charge-hours-and-minutes = { $hours } and { $minutes }
-common-charge-about-5-min = about 5 min
+common-charge-about-5-min = about { $minutes } min
 common-charge-about-min = about { $minutes } min
 common-charge-about-h = about { $hours } h
 common-charge-about-h-min = about { $hours } h { $minutes } min
-common-charge-ago-30m = 30 minutes ago
-common-charge-ago-hours = { $hours ->
-    [one] 1 hour ago
-   *[other] { $hours } hours ago
+common-charge-ago-30m = { $minutes } minutes ago
+common-charge-ago-hours = { $count ->
+    [one] { $shown } hour ago
+   *[other] { $shown } hours ago
 }
 common-charge-ago-half-hours = { $hours }½ hours ago
 common-charge-away-screen-and-sleep-on = { $when ->
@@ -221,8 +221,8 @@ common-charge-plugged-in = Plugged in
 common-charge-past-value = { $when }: { $percent }%
 common-charge-past-unknown = { $when }: not known
 common-charge-past-legend = Green while charging
-common-charge-12h-ago-short = 12 h ago
-common-charge-12h-ago = 12 hours ago
+common-charge-12h-ago-short = { $hours } h ago
+common-charge-12h-ago = { $hours } hours ago
 common-charge-health-good = Good
 common-charge-health-good-note = Working as expected
 common-charge-health-worn = Worn

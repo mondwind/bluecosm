@@ -2,6 +2,7 @@
 //! modes, and the line for when nobody uses the computer.
 
 use crate::kit::IconExt as _;
+use bluecosm_core::locale::region::Formats;
 use std::time::{Duration, Instant};
 
 use iced::{
@@ -111,12 +112,12 @@ impl Away {
     }
 
     /// What happens when stepping away, localized for the given power source.
-    pub fn words(self, source: PowerSource) -> String {
+    pub fn words(self, source: PowerSource, formats: &Formats) -> String {
         let when = source.key();
         match (self.screen, self.sleep) {
             (None, None) => crate::fl!("common-charge-away-screen-and-sleep-on", when = when),
             (None, Some(sleep)) => {
-                let sleep = time_name(Some(sleep));
+                let sleep = time_name(Some(sleep), formats);
                 crate::fl!(
                     "common-charge-away-sleep-screen-on",
                     when = when,
@@ -124,7 +125,7 @@ impl Away {
                 )
             }
             (Some(_), Some(sleep)) if self.sleeps_first() => {
-                let sleep = time_name(Some(sleep));
+                let sleep = time_name(Some(sleep), formats);
                 crate::fl!(
                     "common-charge-away-sleep-first",
                     when = when,
@@ -132,7 +133,7 @@ impl Away {
                 )
             }
             (Some(screen), None) => {
-                let screen = time_name(Some(screen));
+                let screen = time_name(Some(screen), formats);
                 crate::fl!(
                     "common-charge-away-screen-only",
                     when = when,
@@ -140,8 +141,8 @@ impl Away {
                 )
             }
             (Some(screen), Some(sleep)) => {
-                let screen = time_name(Some(screen));
-                let sleep = time_name(Some(sleep));
+                let screen = time_name(Some(screen), formats);
+                let sleep = time_name(Some(sleep), formats);
                 crate::fl!(
                     "common-charge-away-screen-and-sleep",
                     when = when,
@@ -154,34 +155,53 @@ impl Away {
 }
 
 /// The name of a time in milliseconds. None is never.
-pub fn time_name(time: Option<u32>) -> String {
+pub fn time_name(time: Option<u32>, formats: &Formats) -> String {
     let Some(time) = time else {
         return crate::fl!("common-never");
     };
     let minutes = (time + MINUTE / 2) / MINUTE;
     if minutes > 0 && minutes.is_multiple_of(60) {
         let count = u64::from(minutes / 60);
-        crate::fl!("common-unit-hours", count = count)
+        let shown = formats.number(i64::from(minutes / 60), 0);
+        crate::fl!("common-unit-hours", count = count, shown = shown.as_str())
     } else {
         let count = u64::from(minutes);
-        crate::fl!("common-unit-minutes", count = count)
+        let shown = formats.number(i64::from(minutes), 0);
+        crate::fl!("common-unit-minutes", count = count, shown = shown.as_str())
     }
 }
 
 /// How long something still takes. From a day on, hours don't matter.
-fn span(time: Duration) -> String {
+fn span(time: Duration, formats: &Formats) -> String {
     let minutes = (time.as_secs() + 30) / 60;
     let (hours, rest) = (minutes / 60, minutes % 60);
     match (hours, rest) {
         (24.., _) => {
             let count = (hours + 12) / 24;
-            crate::fl!("common-unit-days", count = count)
+            let shown = formats.number(i64::try_from(count).unwrap_or(0), 0);
+            crate::fl!("common-unit-days", count = count, shown = shown.as_str())
         }
-        (0, _) => crate::fl!("common-unit-minutes", count = minutes),
-        (_, 0) => crate::fl!("common-unit-hours", count = hours),
+        (0, _) => {
+            let shown = formats.number(i64::try_from(minutes).unwrap_or(0), 0);
+            crate::fl!(
+                "common-unit-minutes",
+                count = minutes,
+                shown = shown.as_str()
+            )
+        }
+        (_, 0) => {
+            let shown = formats.number(i64::try_from(hours).unwrap_or(0), 0);
+            crate::fl!("common-unit-hours", count = hours, shown = shown.as_str())
+        }
         _ => {
-            let h = crate::fl!("common-unit-hours", count = hours);
-            let m = crate::fl!("common-unit-minutes", count = rest);
+            let h_shown = formats.number(i64::try_from(hours).unwrap_or(0), 0);
+            let m_shown = formats.number(i64::try_from(rest).unwrap_or(0), 0);
+            let h = crate::fl!("common-unit-hours", count = hours, shown = h_shown.as_str());
+            let m = crate::fl!(
+                "common-unit-minutes",
+                count = rest,
+                shown = m_shown.as_str()
+            );
             crate::fl!(
                 "common-charge-hours-and-minutes",
                 hours = h.as_str(),
@@ -192,34 +212,54 @@ fn span(time: Duration) -> String {
 }
 
 /// About how long something takes, in steps of ten minutes
-fn about(time: Duration) -> String {
+fn about(time: Duration, formats: &Formats) -> String {
     let tens = (time.as_secs() + 300) / 600;
     match (tens / 6, tens % 6 * 10) {
-        (0, 0) => crate::fl!("common-charge-about-5-min"),
-        (0, minutes) => crate::fl!("common-charge-about-min", minutes = minutes),
-        (hours, 0) => crate::fl!("common-charge-about-h", hours = hours),
+        (0, 0) => {
+            let minutes = formats.number(5, 0);
+            crate::fl!("common-charge-about-5-min", minutes = minutes.as_str())
+        }
+        (0, minutes) => {
+            let minutes = formats.number(i64::try_from(minutes).unwrap_or(0), 0);
+            crate::fl!("common-charge-about-min", minutes = minutes.as_str())
+        }
+        (hours, 0) => {
+            let hours = formats.number(i64::try_from(hours).unwrap_or(0), 0);
+            crate::fl!("common-charge-about-h", hours = hours.as_str())
+        }
         (hours, minutes) => {
+            let hours = formats.number(i64::try_from(hours).unwrap_or(0), 0);
+            let minutes = formats.number(i64::try_from(minutes).unwrap_or(0), 0);
             crate::fl!(
                 "common-charge-about-h-min",
-                hours = hours,
-                minutes = minutes
+                hours = hours.as_str(),
+                minutes = minutes.as_str()
             )
         }
     }
 }
 
 /// When a slot of the past was
-fn ago(index: usize) -> String {
+fn ago(index: usize, formats: &Formats) -> String {
     match SLOTS - 1 - index {
         0 => crate::fl!("common-now"),
-        1 => crate::fl!("common-charge-ago-30m"),
+        1 => {
+            let minutes = formats.number(30, 0);
+            crate::fl!("common-charge-ago-30m", minutes = minutes.as_str())
+        }
         halves if halves % 2 == 0 => {
             let hours = halves / 2;
-            crate::fl!("common-charge-ago-hours", hours = hours)
+            let count = u64::try_from(hours).unwrap_or(0);
+            let shown = formats.number(i64::try_from(hours).unwrap_or(0), 0);
+            crate::fl!(
+                "common-charge-ago-hours",
+                count = count,
+                shown = shown.as_str()
+            )
         }
         halves => {
-            let hours = halves / 2;
-            crate::fl!("common-charge-ago-half-hours", hours = hours)
+            let hours = formats.number(i64::try_from(halves / 2).unwrap_or(0), 0);
+            crate::fl!("common-charge-ago-half-hours", hours = hours.as_str())
         }
     }
 }
@@ -260,16 +300,16 @@ impl Colors {
     }
 
     /// The charge of the computer
-    pub fn battery<'a, M: 'a>(self, battery: &Battery) -> Element<'a, M> {
+    pub fn battery<'a, M: 'a>(self, battery: &Battery, formats: &Formats) -> Element<'a, M> {
         let words = match (battery.flow, battery.left) {
             (Flow::Full, _) => crate::fl!("common-charge-full"),
             (Flow::Waiting, _) => crate::fl!("common-charge-not-charging"),
             (Flow::Charging, Some(left)) => {
-                let duration = span(left);
+                let duration = span(left, formats);
                 crate::fl!("common-charge-until-full", duration = duration.as_str())
             }
             (Flow::Discharging, Some(left)) => {
-                let duration = span(left);
+                let duration = span(left, formats);
                 crate::fl!("common-charge-until-empty", duration = duration.as_str())
             }
             (Flow::Charging | Flow::Discharging, None) => String::new(),
@@ -283,11 +323,14 @@ impl Colors {
             Flow::Charging => crate::fl!("common-charge-charging"),
             Flow::Full | Flow::Waiting => crate::fl!("common-charge-plugged-in"),
         };
-        let percent = text(format!("{:.0}%", battery.percent))
-            .size(30)
-            .line_height(1.2)
-            .font(self.bold())
-            .color(self.text);
+        let percent = text(format!(
+            "{}%",
+            formats.number(battery.percent.round() as i64, 0)
+        ))
+        .size(30)
+        .line_height(1.2)
+        .font(self.bold())
+        .color(self.text);
         let source = row![]
             .push(plug)
             .push(self.words(source, MEDIUM, self.quiet))
@@ -317,6 +360,7 @@ impl Colors {
         self,
         past: [Slot; SLOTS],
         pointed: Option<usize>,
+        formats: &Formats,
         on_point: impl Fn(Option<usize>) -> M + 'a,
     ) -> Element<'a, M> {
         let bars = past.map(|slot| {
@@ -325,8 +369,8 @@ impl Colors {
         });
         let (words, tint) = match pointed.and_then(|index| Some((index, past.get(index)?))) {
             Some((index, Some((percent, _)))) => {
-                let when = ago(index);
-                let percent = format!("{percent:.0}");
+                let when = ago(index, formats);
+                let percent = formats.number(percent.round() as i64, 0);
                 (
                     crate::fl!(
                         "common-charge-past-value",
@@ -337,7 +381,7 @@ impl Colors {
                 )
             }
             Some((index, None)) => {
-                let when = ago(index);
+                let when = ago(index, formats);
                 (
                     crate::fl!("common-charge-past-unknown", when = when.as_str()),
                     self.text,
@@ -345,10 +389,11 @@ impl Colors {
             }
             None => (crate::fl!("common-charge-past-legend"), self.quiet),
         };
+        let hours = formats.number(12, 0);
         let first = if self.is_narrow {
-            crate::fl!("common-charge-12h-ago-short")
+            crate::fl!("common-charge-12h-ago-short", hours = hours.as_str())
         } else {
-            crate::fl!("common-charge-12h-ago")
+            crate::fl!("common-charge-12h-ago", hours = hours.as_str())
         };
         let words = row![
             container(self.words(first, 11.5, self.quiet)).width(Length::Fill),
@@ -368,7 +413,7 @@ impl Colors {
     }
 
     /// How much the battery still holds of what it held when it was new
-    pub fn health<'a, M: 'a>(self, health: Health) -> Element<'a, M> {
+    pub fn health<'a, M: 'a>(self, health: Health, formats: &Formats) -> Element<'a, M> {
         let (status, advice, color) = match health.percent {
             80.0.. => (
                 crate::fl!("common-charge-health-good"),
@@ -391,10 +436,13 @@ impl Colors {
                 .background(color)
                 .border(border::rounded(4))
         });
-        let percent = text(format!("{:.0}%", health.percent))
-            .size(TEXT)
-            .font(self.bold())
-            .color(self.text);
+        let percent = text(format!(
+            "{}%",
+            formats.number(health.percent.round() as i64, 0)
+        ))
+        .size(TEXT)
+        .font(self.bold())
+        .color(self.text);
         let top = row![
             dot,
             self.words(status, TEXT, self.text),
@@ -413,8 +461,8 @@ impl Colors {
             empty: self.unfilled(),
             waves: false,
         };
-        let holds_now = format!("{:.1}", health.holds);
-        let holds_new = format!("{:.1}", health.held);
+        let holds_now = formats.number((health.holds * 10.0).round() as i64, 1);
+        let holds_new = formats.number((health.held * 10.0).round() as i64, 1);
         let holds = crate::fl!(
             "common-charge-holds",
             holds = holds_now.as_str(),
@@ -422,8 +470,13 @@ impl Colors {
         );
         let cycles = health.cycles.map(|cycles| {
             let count = u64::try_from(cycles).unwrap_or(0);
+            let shown = formats.number(i64::from(cycles), 0);
             self.words(
-                crate::fl!("common-charge-cycles", count = count),
+                crate::fl!(
+                    "common-charge-cycles",
+                    count = count,
+                    shown = shown.as_str()
+                ),
                 SMALL,
                 self.quiet,
             )
@@ -440,9 +493,9 @@ impl Colors {
     }
 
     /// Something else with a battery
-    pub fn gadget<'a, M: 'a>(self, gadget: &Gadget) -> Element<'a, M> {
+    pub fn gadget<'a, M: 'a>(self, gadget: &Gadget, formats: &Formats) -> Element<'a, M> {
         let left = gadget.left.map(|left| {
-            let duration = span(left);
+            let duration = span(left, formats);
             let label = if gadget.flow == Flow::Charging {
                 crate::fl!("common-charge-until-full", duration = duration.as_str())
             } else {
@@ -469,15 +522,23 @@ impl Colors {
         .push(left)
         .push((!self.is_narrow).then(|| container(line).width(96)))
         .push(
-            container(self.words(format!("{:.0}%", gadget.percent), MEDIUM, self.text))
-                .align_right(40),
+            container(self.words(
+                format!("{}%", formats.number(gadget.percent.round() as i64, 0)),
+                MEDIUM,
+                self.text,
+            ))
+            .align_right(40),
         )
         .spacing(10)
         .align_y(Alignment::Center);
         container(content).center_y(40).padding([0.0, EDGE]).into()
     }
 
-    pub fn power_mode<'a, M: Clone + 'a>(self, mode: ModeRow<'a, M>) -> Element<'a, M> {
+    pub fn power_mode<'a, M: Clone + 'a>(
+        self,
+        mode: ModeRow<'a, M>,
+        formats: &Formats,
+    ) -> Element<'a, M> {
         let (icon, note) = match mode.mode {
             Mode::Saver => (Icon::Leaf, crate::fl!("common-charge-mode-saver")),
             Mode::Balanced => (Icon::Scale, crate::fl!("common-charge-mode-balanced")),
@@ -487,10 +548,10 @@ impl Colors {
         let ink = if on { self.accent } else { self.quiet };
         let (note, left) = match (mode.why, mode.left) {
             (Some(why), left) => (why.to_owned(), left),
-            (None, Some(left)) if self.is_narrow => (about(left), None),
+            (None, Some(left)) if self.is_narrow => (about(left, formats), None),
             (None, left) => (note, left),
         };
-        let left = left.map(|left| self.words(about(left), MEDIUM, self.quiet));
+        let left = left.map(|left| self.words(about(left, formats), MEDIUM, self.quiet));
         let check: Element<'a, M> = if on {
             self.sized(Icon::Check, self.accent, CHECK)
         } else {
@@ -1237,39 +1298,118 @@ mod tests {
 
     #[test]
     fn names_times() {
-        let minutes = |count| time_name(Some(count * MINUTE));
-        assert_eq!(minutes(1), "1 minute");
-        assert_eq!(minutes(60), "1 hour");
-        assert_eq!(minutes(90), "90 minutes");
-        assert_eq!(minutes(120), "2 hours");
-        assert_eq!(time_name(None), "Never");
-        let left = |minutes: u64| span(Duration::from_secs(minutes * 60));
-        assert_eq!(left(250), "4 hours and 10 minutes");
-        assert_eq!(left(60), "1 hour");
-        assert_eq!(left(25 * 60), "1 day");
-        assert_eq!(left(0), "0 minutes");
-        let guess = |minutes: u64| about(Duration::from_secs(minutes * 60));
-        assert_eq!(guess(251), "about 4 h 10 min");
-        assert_eq!(guess(2), "about 5 min");
-        assert_eq!(guess(118), "about 2 h");
-        assert_eq!(ago(23), "Now");
-        assert_eq!(ago(18), "2½ hours ago");
-        assert_eq!(ago(21), "1 hour ago");
+        let en = Formats::of("en_US", None);
+        let de = Formats::of("de_DE", None);
+        let minutes = |count| time_name(Some(count * MINUTE), &en);
+        assert_eq!(
+            minutes(1),
+            crate::fl!("common-unit-minutes", count = 1u64, shown = "1")
+        );
+        assert_eq!(
+            minutes(60),
+            crate::fl!("common-unit-hours", count = 1u64, shown = "1")
+        );
+        assert_eq!(
+            minutes(90),
+            crate::fl!("common-unit-minutes", count = 90u64, shown = "90")
+        );
+        assert_eq!(
+            minutes(120),
+            crate::fl!("common-unit-hours", count = 2u64, shown = "2")
+        );
+        assert_eq!(time_name(None, &en), crate::fl!("common-never"));
+        let left = |minutes: u64| span(Duration::from_secs(minutes * 60), &en);
+        let h4 = crate::fl!("common-unit-hours", count = 4u64, shown = "4");
+        let m10 = crate::fl!("common-unit-minutes", count = 10u64, shown = "10");
+        assert_eq!(
+            left(250),
+            crate::fl!(
+                "common-charge-hours-and-minutes",
+                hours = h4.as_str(),
+                minutes = m10.as_str()
+            )
+        );
+        assert_eq!(
+            left(60),
+            crate::fl!("common-unit-hours", count = 1u64, shown = "1")
+        );
+        assert_eq!(
+            left(25 * 60),
+            crate::fl!("common-unit-days", count = 1u64, shown = "1")
+        );
+        assert_eq!(
+            left(0),
+            crate::fl!("common-unit-minutes", count = 0u64, shown = "0")
+        );
+        let guess = |minutes: u64| about(Duration::from_secs(minutes * 60), &en);
+        assert_eq!(
+            guess(251),
+            crate::fl!("common-charge-about-h-min", hours = "4", minutes = "10")
+        );
+        assert_eq!(
+            guess(2),
+            crate::fl!("common-charge-about-5-min", minutes = "5")
+        );
+        assert_eq!(guess(118), crate::fl!("common-charge-about-h", hours = "2"));
+        assert_eq!(ago(23, &en), crate::fl!("common-now"));
+        assert_eq!(
+            ago(18, &en),
+            crate::fl!("common-charge-ago-half-hours", hours = "2")
+        );
+        assert_eq!(
+            ago(21, &en),
+            crate::fl!("common-charge-ago-hours", count = 1u64, shown = "1")
+        );
+        assert_eq!(en.number((45.3_f64 * 10.0).round() as i64, 1), "45.3");
+        assert_eq!(de.number((45.3_f64 * 10.0).round() as i64, 1), "45,3");
     }
 
     #[test]
     fn says_what_happens_first() {
+        let en = Formats::of("en_US", None);
         let words = |screen: Option<u32>, sleep: Option<u32>| {
             let away = Away {
                 screen: screen.map(|minutes| minutes * MINUTE),
                 sleep: sleep.map(|minutes| minutes * MINUTE),
             };
-            away.words(PowerSource::Always)
+            away.words(PowerSource::Always, &en)
         };
-        assert!(words(Some(5), Some(20)).ends_with("and the computer sleeps after 20 minutes."));
-        assert!(words(Some(30), Some(15)).contains("before the screen would turn off"));
-        assert!(words(None, Some(15)).contains("with the screen on until then"));
-        assert!(words(Some(5), None).ends_with("the computer stays on."));
+        let m5 = time_name(Some(5 * MINUTE), &en);
+        let m15 = time_name(Some(15 * MINUTE), &en);
+        let m20 = time_name(Some(20 * MINUTE), &en);
+        assert_eq!(
+            words(Some(5), Some(20)),
+            crate::fl!(
+                "common-charge-away-screen-and-sleep",
+                when = "always",
+                screen = m5.as_str(),
+                sleep = m20.as_str()
+            )
+        );
+        assert_eq!(
+            words(Some(30), Some(15)),
+            crate::fl!(
+                "common-charge-away-sleep-first",
+                when = "always",
+                sleep = m15.as_str()
+            )
+        );
+        assert_eq!(
+            words(None, Some(15)),
+            crate::fl!(
+                "common-charge-away-sleep-screen-on",
+                when = "always",
+                sleep = m15.as_str()
+            )
+        );
+        assert_eq!(
+            words(Some(5), None),
+            crate::fl!(
+                "common-charge-away-screen-only",
+                when = "always",
+                screen = m5.as_str()
+            )
+        );
     }
 
     #[test]

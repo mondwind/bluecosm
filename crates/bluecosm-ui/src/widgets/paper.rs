@@ -246,7 +246,7 @@ mod tests {
         assert_eq!((paper.ink[0].size, paper.ink[50].size), (1.5, 9.5));
         paper.up(now);
         assert_eq!(paper.pressure, 0.0);
-        assert_eq!(paper.words(), "Press harder for a thicker line");
+        assert_eq!(paper.words(), crate::fl!("common-paper-pressure-hint"));
     }
 
     #[test]

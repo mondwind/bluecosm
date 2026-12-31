@@ -836,27 +836,53 @@ mod tests {
     fn says_which_way_the_page_goes() {
         let mut setup = Setup::default();
         let says = |setup: &Setup, kind, about| hands(setup, kind, about).caption();
-        let mouse = "Roll towards you and the page goes ";
-        assert_eq!(says(&setup, MOUSE, About::Scrolling), format!("{mouse}up"));
-        let pad = "Two fingers up, the page goes up";
-        assert_eq!(says(&setup, TOUCHPAD, About::Scrolling), pad);
+        let up = crate::fl!("common-hands-dir-up");
+        let down = crate::fl!("common-hands-dir-down");
+        let two = crate::fl!("common-hands-scroll-two");
+        let edge = crate::fl!("common-hands-scroll-edge");
+        assert_eq!(
+            says(&setup, MOUSE, About::Scrolling),
+            crate::fl!("common-hands-mouse-scroll", direction = up.as_str())
+        );
+        assert_eq!(
+            says(&setup, TOUCHPAD, About::Scrolling),
+            crate::fl!(
+                "common-hands-touchpad-scroll",
+                fingers = two.as_str(),
+                direction = up.as_str()
+            )
+        );
         setup.set_natural(true);
         assert_eq!(
             says(&setup, MOUSE, About::Scrolling),
-            format!("{mouse}down")
+            crate::fl!("common-hands-mouse-scroll", direction = down.as_str())
         );
         setup.set_natural(false);
         setup.set_scroll_by(ScrollBy::Edge);
-        let edge = "One finger up, the page goes down";
-        assert_eq!(says(&setup, TOUCHPAD, About::Scrolling), edge);
+        assert_eq!(
+            says(&setup, TOUCHPAD, About::Scrolling),
+            crate::fl!(
+                "common-hands-touchpad-scroll",
+                fingers = edge.as_str(),
+                direction = down.as_str()
+            )
+        );
     }
 
     #[test]
     fn shows_the_buttons_as_they_are() {
         let mut setup = Setup::default();
         setup.set_left_handed(true);
-        let words = "The right button clicks, the left one opens menus";
-        assert_eq!(hands(&setup, MOUSE, About::Nothing).caption(), words);
+        let first = crate::fl!("common-hands-first-right");
+        let second = crate::fl!("common-hands-side-left");
+        assert_eq!(
+            hands(&setup, MOUSE, About::Nothing).caption(),
+            crate::fl!(
+                "common-hands-primary-mouse",
+                first = first.as_str(),
+                right = second.as_str()
+            )
+        );
         setup.set_clicks(Clicks::ButtonAreas);
         let zones = hands(&setup, TOUCHPAD, About::Nothing).zones(crate::kit::colors(true));
         assert_eq!(zones.len(), 2);

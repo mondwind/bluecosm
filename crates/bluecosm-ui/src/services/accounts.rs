@@ -416,7 +416,7 @@ pub async fn add(new: New) -> zbus::Result<()> {
         return Err(why);
     }
     let made = give_picture(&path, move || {
-        draw(&new.full, new.color).ok_or_else(|| failed(crate::fl!("common-error-draw-avatar")))
+        draw(&new.full, new.color).ok_or_else(|| failed("Could not draw avatar image"))
     });
     if let Err(why) = made.await {
         eprintln!("The new account has no picture: {why}");

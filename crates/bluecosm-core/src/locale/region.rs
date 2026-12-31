@@ -214,7 +214,8 @@ impl MoCatalog {
     }
 }
 
-/// Expands a POSIX locale string (e.g. `zh_CN.UTF-8` or `sr_RS@latin`) into `/usr/share/locale/` candidates.
+/// Expands a POSIX or BCP-47 locale string (e.g. `zh_CN.UTF-8`, `de-DE`, or `sr_RS@latin`)
+/// into `/usr/share/locale/` candidates.
 fn locale_dir_candidates(raw: &str) -> Vec<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -225,7 +226,7 @@ fn locale_dir_candidates(raw: &str) -> Vec<String> {
     if place.eq_ignore_ascii_case("C") || place.eq_ignore_ascii_case("POSIX") {
         return Vec::new();
     }
-    let (lang, region) = place.split_once('_').unwrap_or((place, ""));
+    let (lang, region) = place.split_once(['_', '-']).unwrap_or((place, ""));
     let mut out = Vec::new();
     let mut push = |cand: String| {
         if !cand.is_empty() && !out.contains(&cand) {
@@ -245,8 +246,20 @@ fn locale_dir_candidates(raw: &str) -> Vec<String> {
     out
 }
 
+/// True when a locale string names English, such as `en`, `en_US.UTF-8`, or `en-GB`.
+fn is_english(raw: &str) -> bool {
+    let base = raw.trim().split(['.', '@']).next().unwrap_or(raw);
+    base.split(['_', '-'])
+        .next()
+        .is_some_and(|lang| lang.eq_ignore_ascii_case("en"))
+}
+
 /// Resolves active UI locale directory candidates following Bluecosm's env precedence.
 fn ui_locale_candidates() -> Vec<String> {
+    ui_locale_candidates_from(|key| env::var(key).ok())
+}
+
+fn ui_locale_candidates_from(get: impl Fn(&str) -> Option<String>) -> Vec<String> {
     let mut out = Vec::new();
     let mut push_all = |raw: &str| {
         for cand in locale_dir_candidates(raw) {
@@ -255,7 +268,7 @@ fn ui_locale_candidates() -> Vec<String> {
             }
         }
     };
-    if let Ok(override_lang) = env::var("BLUECOSM_LANG") {
+    if let Some(override_lang) = get("BLUECOSM_LANG") {
         let trimmed = override_lang.trim();
         if !trimmed.is_empty() {
             if trimmed.eq_ignore_ascii_case("qps-ploc") {
@@ -265,7 +278,7 @@ fn ui_locale_candidates() -> Vec<String> {
             return out;
         }
     }
-    if let Ok(lc_all) = env::var("LC_ALL") {
+    if let Some(lc_all) = get("LC_ALL") {
         let trimmed = lc_all.trim();
         if !trimmed.is_empty() {
             let base = trimmed.split('.').next().unwrap_or(trimmed);
@@ -276,18 +289,24 @@ fn ui_locale_candidates() -> Vec<String> {
             return out;
         }
     }
-    if let Ok(languages) = env::var("LANGUAGE") {
+    if let Some(languages) = get("LANGUAGE") {
         for part in languages.split(':') {
             let base = part.trim().split('.').next().unwrap_or(part);
             if base.eq_ignore_ascii_case("C") || base.eq_ignore_ascii_case("POSIX") {
                 return out;
             }
             push_all(part);
+            if is_english(part) {
+                return out;
+            }
         }
     }
     for var in ["LC_MESSAGES", "LANG"] {
-        if let Ok(val) = env::var(var) {
+        if let Some(val) = get(var) {
             push_all(&val);
+            if is_english(&val) {
+                return out;
+            }
         }
     }
     out
@@ -1054,6 +1073,36 @@ mod tests {
             fallbacks(&codes.map(str::to_owned)),
             "de_AT:de:de_DE:en_US:en"
         );
+    }
+
+    #[test]
+    fn normalizes_hyphenated_locales_and_stops_at_english() {
+        assert_eq!(locale_dir_candidates("de-DE"), vec!["de_DE", "de"]);
+        assert_eq!(
+            locale_dir_candidates("sr-RS@latin"),
+            vec!["sr_RS@latin", "sr@latin", "sr_RS", "sr"]
+        );
+
+        let from = |pairs: &[(&str, &str)]| {
+            let map: HashMap<_, _> = pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            ui_locale_candidates_from(|key| map.get(key).cloned())
+        };
+        assert_eq!(
+            from(&[("LANGUAGE", "en_US.UTF-8"), ("LANG", "de_DE.UTF-8")]),
+            vec!["en_US", "en"]
+        );
+        assert_eq!(
+            from(&[("LANGUAGE", "de:en"), ("LANG", "fr_FR.UTF-8")]),
+            vec!["de", "en"]
+        );
+        assert_eq!(
+            from(&[("LC_MESSAGES", "en_GB"), ("LANG", "de_DE.UTF-8")]),
+            vec!["en_GB", "en"]
+        );
+        assert_eq!(from(&[("BLUECOSM_LANG", "de-DE")]), vec!["de_DE", "de"]);
     }
 
     fn build_mo(pairs: &[(&str, &str)], big_endian: bool) -> Vec<u8> {

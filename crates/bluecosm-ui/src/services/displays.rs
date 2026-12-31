@@ -565,8 +565,14 @@ output "eDP-1" enabled=#true {
         let all = read(LIST);
         let ids: Vec<_> = all.iter().map(|display| display.id.as_str()).collect();
         assert_eq!(ids, ["eDP-1", "DP-2", "HDMI-A-1"]);
-        assert_eq!(all[0].name(), "13.5″ laptop display");
-        assert_eq!(all[1].name(), "27.2″ DP-2 external display");
+        assert_eq!(
+            all[0].name(),
+            crate::fl!("common-display-laptop-sized", inches = "13.5″ ")
+        );
+        assert_eq!(
+            all[1].name(),
+            crate::fl!("common-display-external", inches = "27.2″ ", id = "DP-2")
+        );
         assert_eq!(all[2].short_name(), "HDMI-A-1");
         assert_eq!((all[0].scale, all[0].adapts), (150, Adapts::Always));
         assert_eq!(all[1].adaptive, Adaptive::Automatic);

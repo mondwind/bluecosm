@@ -427,10 +427,18 @@ impl Colors {
     ) -> Element<'a, M> {
         let small = if self.is_narrow { 0.55 } else { 1.0 };
         let key = |words: String, width: f32, on: f32, ring: f32| {
-            let size = if words.len() > 1 { 10.5 } else { 12.0 };
+            let cell_width = width * small;
+            let base = if words.len() > 1 { 10.5 } else { 12.0 } * mix(0.55, 1.0, small);
+            let measured = self.width(&words, base);
+            let room = (cell_width - 4.0).max(1.0);
+            let size = if measured > room {
+                (base * room / measured).max(5.5)
+            } else {
+                base
+            };
             let ink = between(self.quiet, self.accent, on);
-            container(self.words(words, size * mix(0.55, 1.0, small), ink))
-                .center_x(width * small)
+            container(self.words(words, size, ink))
+                .center_x(cell_width)
                 .center_y(25)
                 .style(move |_: &Theme| {
                     container::Style::default()
