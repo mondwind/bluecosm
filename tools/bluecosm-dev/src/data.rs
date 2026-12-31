@@ -91,7 +91,7 @@ pub const LOCALE_PRESETS: &[(&str, &str)] = &[
     ("", "System default"),
     ("en_US.UTF-8", "English (US)"),
     ("de_DE.UTF-8", "Deutsch (DE)"),
-    ("qps_PLOC.UTF-8", "Pseudolocale (qps-ploc)"),
+    ("qps-ploc", "Pseudolocale (qps-ploc)"),
 ];
 
 /// A build, disk, container, or check action shown in the Build & Artifacts tab.
@@ -270,6 +270,7 @@ pub fn repo_root() -> PathBuf {
 pub fn classify_pr_files(files: &[String]) -> PrMode {
     let needs_full = files.iter().any(|f| {
         f == "Containerfile"
+            || f == "shell/Containerfile"
             || f == "image-template.env"
             || f == "Justfile"
             || f.starts_with("build_files/")
@@ -615,6 +616,10 @@ detached
         );
         assert_eq!(
             classify_pr_files(&["Containerfile".into()]),
+            PrMode::FullBuild
+        );
+        assert_eq!(
+            classify_pr_files(&["shell/Containerfile".into()]),
             PrMode::FullBuild
         );
     }

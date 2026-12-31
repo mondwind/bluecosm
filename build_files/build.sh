@@ -2,8 +2,10 @@
 set -ouex pipefail
 
 # Optional CI-persisted DNF cache mounted outside /var/cache so it is not shadowed.
+# Written as a temporary drop-in and removed by cleanup.sh so it never persists in the image.
 if [[ -d /dnf-cache ]]; then
-    dnf5 config-manager setopt cachedir=/dnf-cache keepcache=1
+    install -d /etc/dnf/libdnf5.conf.d
+    printf '[main]\ncachedir=/dnf-cache\nkeepcache=1\ncountme=false\n' > /etc/dnf/libdnf5.conf.d/99-ci-cache.conf
 fi
 
 cp -av /ctx/system_files/. /

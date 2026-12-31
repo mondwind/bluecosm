@@ -1,9 +1,11 @@
 use std::io::{BufRead, BufReader};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use crate::data::{
     CiRun, DiskArtifact, PullRequest, VmEntry, Worktree, load_ci_runs, load_disk_artifacts,
@@ -28,30 +30,58 @@ pub enum Event {
     CiRunsLoaded(Result<Vec<CiRun>, String>),
 }
 
-/// Handle to cancel a currently running background subprocess.
+/// Handle to cancel a currently running background subprocess and its whole process group.
 #[derive(Clone, Default)]
 pub struct ActiveProcess {
-    child: Arc<Mutex<Option<Child>>>,
+    inner: Arc<Mutex<Option<(u32, Child)>>>,
+}
+
+fn signal_process_group(pgid: u32, signal: &str) {
+    let target = format!("-{pgid}");
+    let _ = Command::new("kill")
+        .args([signal, "--", &target])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 impl ActiveProcess {
     pub fn set(&self, child: Child) {
-        if let Ok(mut guard) = self.child.lock() {
-            *guard = Some(child);
+        let pgid = child.id();
+        if let Ok(mut guard) = self.inner.lock() {
+            *guard = Some((pgid, child));
         }
     }
 
     pub fn take(&self) -> Option<Child> {
-        self.child.lock().ok().and_then(|mut g| g.take())
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take().map(|(_, c)| c))
     }
 
+    /// Terminate the task's entire process group (parent + all descendants) so inherited
+    /// stdout/stderr pipes close promptly and the workbench can accept new tasks.
     pub fn cancel(&self) -> bool {
-        if let Ok(mut guard) = self.child.lock()
-            && let Some(child) = guard.as_mut()
+        let pgid = self
+            .inner
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|(id, _)| *id));
+        let Some(pgid) = pgid else {
+            return false;
+        };
+
+        signal_process_group(pgid, "-TERM");
+        thread::sleep(Duration::from_millis(80));
+        signal_process_group(pgid, "-KILL");
+
+        if let Ok(mut guard) = self.inner.lock()
+            && let Some((_, child)) = guard.as_mut()
         {
-            return child.kill().is_ok();
+            let _ = child.kill();
         }
-        false
+        true
     }
 }
 
@@ -88,7 +118,7 @@ pub fn spawn_refresh(repo: &Path, tx: Sender<Event>) {
     });
 }
 
-/// Run a command in a background thread, streaming stdout and stderr line-by-line.
+/// Run a command in a background thread inside its own process group, streaming stdout and stderr.
 pub fn spawn_command(
     label: String,
     program: String,
@@ -109,7 +139,8 @@ pub fn spawn_command(
             .current_dir(&cwd)
             .envs(envs)
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::piped())
+            .process_group(0);
 
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -172,4 +203,57 @@ pub fn spawn_command(
             code,
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::Instant;
+
+    use super::*;
+
+    #[test]
+    fn cancels_descendant_processes_promptly() {
+        let (tx, rx) = mpsc::channel();
+        let handle = ActiveProcess::default();
+        spawn_command(
+            "descendant-test".into(),
+            "bash".into(),
+            vec!["-c".into(), "echo ready; sleep 60".into()],
+            Vec::new(),
+            std::env::temp_dir(),
+            handle.clone(),
+            tx,
+        );
+
+        let start = Instant::now();
+        let mut saw_ready = false;
+        while start.elapsed() < Duration::from_secs(5) {
+            if let Ok(Event::LogLine { line, .. }) = rx.recv_timeout(Duration::from_millis(200))
+                && line == "ready"
+            {
+                saw_ready = true;
+                break;
+            }
+        }
+        assert!(saw_ready, "child did not print ready");
+
+        assert!(handle.cancel(), "cancel should report active process");
+
+        let cancel_start = Instant::now();
+        let mut finished = false;
+        while cancel_start.elapsed() < Duration::from_secs(5) {
+            if let Ok(Event::TaskFinished { success, .. }) =
+                rx.recv_timeout(Duration::from_millis(200))
+            {
+                assert!(!success);
+                finished = true;
+                break;
+            }
+        }
+        assert!(
+            finished,
+            "TaskFinished did not arrive promptly after cancel"
+        );
+    }
 }

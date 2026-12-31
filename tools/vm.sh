@@ -25,14 +25,8 @@ cd "${repo}"
 export LIBVIRT_DEFAULT_URI=qemu:///session
 
 # Another name (with another VM_SSH_PORT) gives a second VM next to the first
-name="${VM_NAME:-bluecosm}"
 image="localhost/bluecosm:testing"
 default_remote_image="${IMAGE:-ghcr.io/mondwind/bluecosm:testing}"
-dir="${repo}/output/vm"
-[[ "${name}" == bluecosm ]] || dir+="-${name}"
-base="${dir}/base.qcow2" # as built, never booted
-disk="${dir}/disk.qcow2" # what the VM changes, on top of the base
-key="${dir}/id_ed25519"
 memory="${VM_MEMORY:-4096}"
 cpus="${VM_CPUS:-4}"
 worktree="${WORKTREE:-${repo}}"
@@ -75,15 +69,27 @@ current_port() {
     echo "${p:-2222}"
 }
 
+# Set all VM-scoped paths together whenever the target VM changes.
+select_vm() {
+    name=$1
+    dir="${repo}/output/vm"
+    [[ "${name}" == bluecosm ]] || dir+="-${name}"
+    base="${dir}/base.qcow2" # as built, never booted
+    disk="${dir}/disk.qcow2" # what the VM changes, on top of the base
+    key="${dir}/id_ed25519"
+    port=$(current_port)
+}
+
 allocate_free_port() {
-    local p=2223 used="" vm_dir existing
+    local p=2223 used="" vm_dir existing listeners=""
     for vm_dir in "${repo}"/output/vm "${repo}"/output/vm-*; do
         [[ -d "${vm_dir}" && -f "${vm_dir}/port" ]] || continue
         existing=$(<"${vm_dir}/port")
         used+=" ${existing} "
     done
+    listeners=$(ss -ltnH 2>/dev/null | awk '{print $4}' || true)
     while ((p < 2350)); do
-        if [[ "${used}" != *" ${p} "* ]] && ! ss -ltnH 2>/dev/null | awk '{print $4}' | grep -qE ":${p}$"; then
+        if [[ "${used}" != *" ${p} "* ]] && ! grep -qE ":${p}$" <<<"${listeners}"; then
             echo "${p}"
             return
         fi
@@ -92,7 +98,23 @@ allocate_free_port() {
     die "no free SSH port found between 2223 and 2349"
 }
 
-port=$(current_port)
+# Atomically reserve and persist an SSH port for a VM directory under flock.
+reserve_port() {
+    local vm_dir=$1 lock_file="${repo}/output/.port.lock" reserved=""
+    mkdir -p "${repo}/output" "${vm_dir}"
+    exec 9>"${lock_file}"
+    flock -x 9
+    if [[ -f "${vm_dir}/port" ]]; then
+        reserved=$(<"${vm_dir}/port")
+    else
+        reserved=$(allocate_free_port)
+        printf '%s' "${reserved}" >"${vm_dir}/port"
+    fi
+    exec 9>&-
+    echo "${reserved}"
+}
+
+select_vm "${VM_NAME:-bluecosm}"
 
 in_vm() {
     ssh -i "${key}" -p "${port}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no \
@@ -281,7 +303,11 @@ start() {
     [[ -f "${dir}/revision" ]] && rev_desc=$(<"${dir}/revision")
     echo "VM '${name}' is up (SSH port ${port}). Built from: ${rev_desc}"
     if [[ -f "${dir}/overlay" ]]; then
-        echo "Live overlay: $(<"${dir}/overlay")"
+        if in_vm 'findmnt -n -o FSTYPE /usr | grep -qx overlay' 2>/dev/null; then
+            echo "Live overlay: $(<"${dir}/overlay")"
+        else
+            rm -f "${dir}/overlay"
+        fi
     fi
 }
 
@@ -314,62 +340,64 @@ sync_vm() {
     fi
     start
 
-    local target_dir="${wt}/target/${profile}" stage
-    stage=$(mktemp -d)
-    # shellcheck disable=SC2064
-    trap "rm -rf '${stage}'; trap - RETURN" RETURN
+    local target_dir="${wt}/target/${profile}"
+    # Subshell scopes the EXIT trap so staging cleanup runs even on set -e or interrupts.
+    (
+        stage=$(mktemp -d)
+        trap 'rm -rf "${stage}"' EXIT
 
-    install -d "${stage}/usr/bin" "${stage}/usr/libexec/bluecosm/session-bin" \
-        "${stage}/usr/share/wayland-sessions" "${stage}/usr/lib/systemd/user" \
-        "${stage}/usr/share/bluecosm/session/applications" \
-        "${stage}/usr/share/polkit-1/actions" "${stage}/usr/share/polkit-1/rules.d" \
-        "${stage}/etc/geoclue/conf.d"
+        install -d "${stage}/usr/bin" "${stage}/usr/libexec/bluecosm/session-bin" \
+            "${stage}/usr/share/wayland-sessions" "${stage}/usr/lib/systemd/user" \
+            "${stage}/usr/share/bluecosm/session/applications" \
+            "${stage}/usr/share/polkit-1/actions" "${stage}/usr/share/polkit-1/rules.d" \
+            "${stage}/etc/geoclue/conf.d"
 
-    local bin
-    for bin in \
-        bluecosm-panel \
-        bluecosm-dock \
-        bluecosm-lock \
-        bluecosm-quick-settings \
-        bluecosm-settings \
-        bluecosm-display-numbers \
-        bluecosm-saver; do
-        install -m755 "${target_dir}/${bin}" "${stage}/usr/bin/${bin}"
-    done
-    install -m755 "${target_dir}/bluecosm-helper" "${stage}/usr/libexec/bluecosm/bluecosm-helper"
-    install -m755 "${target_dir}/bluecosm-pam-worker" "${stage}/usr/libexec/bluecosm/bluecosm-pam-worker"
-    install -m755 "${target_dir}/bluecosm-auto-login" "${stage}/usr/libexec/bluecosm-auto-login"
+        local bin
+        for bin in \
+            bluecosm-panel \
+            bluecosm-dock \
+            bluecosm-lock \
+            bluecosm-quick-settings \
+            bluecosm-settings \
+            bluecosm-display-numbers \
+            bluecosm-saver; do
+            install -m755 "${target_dir}/${bin}" "${stage}/usr/bin/${bin}"
+        done
+        install -m755 "${target_dir}/bluecosm-helper" "${stage}/usr/libexec/bluecosm/bluecosm-helper"
+        install -m755 "${target_dir}/bluecosm-pam-worker" "${stage}/usr/libexec/bluecosm/bluecosm-pam-worker"
+        install -m755 "${target_dir}/bluecosm-auto-login" "${stage}/usr/libexec/bluecosm-auto-login"
 
-    install -m755 "${wt}/shell/system/bluecosm-session.sh" "${stage}/usr/libexec/bluecosm/bluecosm-session"
-    install -m755 "${wt}/shell/system/session-panel.sh" "${stage}/usr/libexec/bluecosm/session-bin/cosmic-panel"
-    install -m755 "${wt}/shell/system/session-notifications.sh" "${stage}/usr/libexec/bluecosm/session-bin/cosmic-notifications"
-    install -m755 "${wt}/shell/system/session-greeter.sh" "${stage}/usr/libexec/bluecosm/session-bin/cosmic-greeter"
-    install -m755 "${wt}/shell/system/session-launcher.sh" "${stage}/usr/libexec/bluecosm/session-bin/cosmic-launcher"
-    install -m644 "${wt}/shell/system/bluecosm.desktop" "${stage}/usr/share/wayland-sessions/bluecosm.desktop"
-    install -m644 -t "${stage}/usr/lib/systemd/user" \
-        "${wt}/shell/system/bluecosm-session.target" \
-        "${wt}/shell/system/bluecosm-dock.service" \
-        "${wt}/shell/system/bluecosm-saver.service"
-    install -m644 "${wt}/shell/system/settings.desktop" \
-        "${stage}/usr/share/bluecosm/session/applications/com.system76.CosmicSettings.desktop"
-    install -m644 -t "${stage}/usr/share/polkit-1/actions" \
-        "${wt}/crates/bluecosm-helpers/system/io.github.mondwind.Bluecosm.policy" \
-        "${wt}/crates/bluecosm-helpers/system/org.bluecosm.auto-login.policy"
-    install -m644 "${wt}/shell/system/time-zone.rules" "${stage}/usr/share/polkit-1/rules.d/bluecosm-time-zone.rules"
-    install -m644 "${wt}/shell/system/geoclue.conf" "${stage}/etc/geoclue/conf.d/90-bluecosm.conf"
+        install -m755 "${wt}/shell/system/bluecosm-session.sh" "${stage}/usr/libexec/bluecosm/bluecosm-session"
+        install -m755 "${wt}/shell/system/session-panel.sh" "${stage}/usr/libexec/bluecosm/session-bin/cosmic-panel"
+        install -m755 "${wt}/shell/system/session-notifications.sh" "${stage}/usr/libexec/bluecosm/session-bin/cosmic-notifications"
+        install -m755 "${wt}/shell/system/session-greeter.sh" "${stage}/usr/libexec/bluecosm/session-bin/cosmic-greeter"
+        install -m755 "${wt}/shell/system/session-launcher.sh" "${stage}/usr/libexec/bluecosm/session-bin/cosmic-launcher"
+        install -m644 "${wt}/shell/system/bluecosm.desktop" "${stage}/usr/share/wayland-sessions/bluecosm.desktop"
+        install -m644 -t "${stage}/usr/lib/systemd/user" \
+            "${wt}/shell/system/bluecosm-session.target" \
+            "${wt}/shell/system/bluecosm-dock.service" \
+            "${wt}/shell/system/bluecosm-saver.service"
+        install -m644 "${wt}/shell/system/settings.desktop" \
+            "${stage}/usr/share/bluecosm/session/applications/com.system76.CosmicSettings.desktop"
+        install -m644 -t "${stage}/usr/share/polkit-1/actions" \
+            "${wt}/crates/bluecosm-helpers/system/io.github.mondwind.Bluecosm.policy" \
+            "${wt}/crates/bluecosm-helpers/system/org.bluecosm.auto-login.policy"
+        install -m644 "${wt}/shell/system/time-zone.rules" "${stage}/usr/share/polkit-1/rules.d/bluecosm-time-zone.rules"
+        install -m644 "${wt}/shell/system/geoclue.conf" "${stage}/etc/geoclue/conf.d/90-bluecosm.conf"
 
-    if [[ -d "${wt}/system_files" ]]; then
-        cp -a "${wt}/system_files/." "${stage}/"
-    fi
+        if [[ -d "${wt}/system_files" ]]; then
+            cp -a "${wt}/system_files/." "${stage}/"
+        fi
 
-    echo "vm: ensuring writable /usr overlay via bootc usr-overlay..."
-    in_vm 'if ! findmnt -n -o FSTYPE /usr | grep -qx overlay; then bootc usr-overlay; fi'
+        echo "vm: ensuring writable /usr overlay via bootc usr-overlay..."
+        in_vm 'if ! findmnt -n -o FSTYPE /usr | grep -qx overlay; then bootc usr-overlay; fi'
 
-    echo "vm: syncing binaries & overlays into '${name}'..."
-    tar -C "${stage}" -cf - . | in_vm 'tar -C / --no-same-owner -xf -'
+        echo "vm: syncing binaries & overlays into '${name}'..."
+        tar -C "${stage}" -cf - . | in_vm 'tar -C / --no-same-owner -xf -'
 
-    echo "vm: restoring SELinux labels & refreshing session..."
-    in_vm 'restorecon -RF /usr/bin/bluecosm-* /usr/libexec/bluecosm /usr/libexec/bluecosm-auto-login 2>/dev/null || true; systemctl daemon-reload; systemctl restart cosmic-greeter.service || true'
+        echo "vm: restoring SELinux labels & refreshing session..."
+        in_vm 'restorecon -RF /usr/bin/bluecosm-* /usr/libexec/bluecosm /usr/libexec/bluecosm-auto-login 2>/dev/null || true; systemctl daemon-reload && if systemctl list-unit-files cosmic-greeter.service >/dev/null 2>&1; then systemctl restart cosmic-greeter.service; fi'
+    )
 
     local rev_str
     rev_str="$(revision "${wt}") [${profile}]"
@@ -398,7 +426,7 @@ pr_vm() {
 
     if [[ "${mode}" == "auto" ]]; then
         files=$(jq -r '.files[].path' <<<"${info}")
-        if grep -qE '^(Containerfile|build_files/|compositor/|image-template\.env|Justfile)' <<<"${files}"; then
+        if grep -qE '^(Containerfile|shell/Containerfile|build_files/|compositor/|image-template\.env|Justfile)' <<<"${files}"; then
             needs_full=1
         fi
         if ((needs_full == 1)); then
@@ -412,26 +440,28 @@ pr_vm() {
 
     mkdir -p "${repo}/output/worktrees"
     wt_dir="${repo}/output/worktrees/pr-${pr_num}"
-    git -C "${repo}" fetch origin "pull/${pr_num}/head:refs/bluecosm-pr/${pr_num}"
+    git -C "${repo}" fetch origin "+pull/${pr_num}/head:refs/bluecosm-pr/${pr_num}"
     if [[ -d "${wt_dir}" ]]; then
         git -C "${wt_dir}" checkout --detach "refs/bluecosm-pr/${pr_num}"
     else
         git -C "${repo}" worktree add --detach "${wt_dir}" "refs/bluecosm-pr/${pr_num}"
     fi
 
-    name="bluecosm-pr-${pr_num}"
-    dir="${repo}/output/vm-${name}"
+    select_vm "bluecosm-pr-${pr_num}"
+    local created_port_file=0
     if [[ -z "${VM_SSH_PORT:-}" ]]; then
-        if [[ -f "${dir}/port" ]]; then
-            port=$(<"${dir}/port")
-        else
-            port=$(allocate_free_port)
-        fi
+        [[ -f "${dir}/port" ]] || created_port_file=1
+        port=$(reserve_port "${dir}")
     fi
     worktree="${wt_dir}"
 
     if [[ "${mode}" == "full" ]]; then
-        make_disk
+        if ! make_disk; then
+            if ((created_port_file == 1)) && [[ ! -f "${base}" ]]; then
+                rm -f "${dir}/port"
+            fi
+            return 1
+        fi
         start
     else
         sync_vm --worktree "${wt_dir}"
@@ -462,7 +492,9 @@ list_vms() {
             size_bytes=$(du -sb "${vm_dir}" 2>/dev/null | awk '{print $1}')
             size_human=$(du -sh "${vm_dir}" 2>/dev/null | awk '{print $1}')
             [[ -f "${vm_dir}/revision" ]] && rev=$(<"${vm_dir}/revision")
-            [[ -f "${vm_dir}/overlay" ]] && ov=$(<"${vm_dir}/overlay")
+            if [[ "${state}" == "running" && -f "${vm_dir}/overlay" ]]; then
+                ov=$(<"${vm_dir}/overlay")
+            fi
             updated=$(date -r "${vm_dir}" '+%Y-%m-%d %H:%M' 2>/dev/null || true)
         fi
         items+=("$(jq -cn \
@@ -492,7 +524,7 @@ list_vms() {
         rev=""
         ov=""
         [[ -f "${d}/revision" ]] && rev=$(<"${d}/revision")
-        [[ -f "${d}/overlay" ]] && ov=$(<"${d}/overlay")
+        ov=""
         vm_port=$(port_for "${entry}" "${d}")
         updated=$(date -r "${d}" '+%Y-%m-%d %H:%M' 2>/dev/null || true)
         items+=("$(jq -cn \
@@ -531,24 +563,25 @@ list_vms() {
         done
 }
 
-# Remove stale shut-off VMs, orphaned disk directories, and managed PR worktrees.
+# Remove stale shut-off VMs, orphaned disk directories, and clean managed PR worktrees.
 prune_vms() {
-    local all=0 yes=0
+    local all=0 yes=0 force=0
     while (($# > 0)); do
         case "$1" in
             --all) all=1 ;;
             --yes | -y) yes=1 ;;
+            --force) force=1 ;;
             *) die "unknown prune option: $1" ;;
         esac
         shift
     done
 
-    local json targets_vm=() targets_dir=() targets_wt=() reclaimed=0
+    local json targets_vm=() targets_dir=() targets_wt=() skipped_wt=() reclaimed=0
     json=$(list_vms --json)
 
     while IFS=$'\t' read -r n s d sz; do
         [[ -n "${n}" ]] || continue
-        if [[ "${s}" == "running" ]]; then
+        if [[ "${s}" != "shut off" && "${s}" != "orphan" ]]; then
             continue
         fi
         if [[ "${n}" == "bluecosm" && "${all}" -eq 0 ]]; then
@@ -563,9 +596,17 @@ prune_vms() {
     if [[ -d "${repo}/output/worktrees" ]]; then
         for wt in "${repo}"/output/worktrees/*; do
             [[ -d "${wt}" ]] || continue
+            if ((force == 0)) && [[ -n "$(git -C "${wt}" status --porcelain 2>/dev/null || true)" ]]; then
+                skipped_wt+=("${wt}")
+                continue
+            fi
             targets_wt+=("${wt}")
         done
     fi
+
+    for wt in "${skipped_wt[@]}"; do
+        echo "vm: preserving dirty worktree (pass --force to discard): ${wt}"
+    done
 
     if ((${#targets_vm[@]} == 0 && ${#targets_wt[@]} == 0)); then
         echo "vm: nothing to prune."
@@ -598,8 +639,10 @@ prune_vms() {
         remove_vm "${targets_vm[i]}"
         rm -rf "${targets_dir[i]}"
     done
+    local rm_args=()
+    ((force == 1)) && rm_args+=(--force)
     for wt in "${targets_wt[@]}"; do
-        git -C "${repo}" worktree remove --force "${wt}" 2>/dev/null || rm -rf "${wt}"
+        git -C "${repo}" worktree remove "${rm_args[@]}" "${wt}"
     done
     echo "vm: prune complete."
 }
@@ -637,7 +680,14 @@ preview_ui() {
     [[ -n "${XDG_RUNTIME_DIR:-}" ]] && env_args+=("XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR}")
     [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]] && env_args+=("DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS}")
     if [[ -n "${locale}" ]]; then
-        env_args+=("LANG=${locale}" "LC_ALL=${locale}")
+        case "${locale,,}" in
+            qps-ploc | qps_ploc*)
+                env_args+=("BLUECOSM_LANG=qps-ploc")
+                ;;
+            *)
+                env_args+=("LANG=${locale}" "LC_ALL=${locale}")
+                ;;
+        esac
     fi
 
     local run_args=(--manifest-path "${wt}/Cargo.toml" --bin bluecosm-settings)
@@ -699,8 +749,8 @@ tools/vm.sh [--worktree PATH] COMMAND
   preview [PAGE] [--locale LOCALE]
                      launch bluecosm-settings directly on the host desktop (~2s, no VM)
   list [--json]      list all Bluecosm VMs, overlays, ports, and disk usage
-  prune [--all] [--yes]
-                     remove shut-off non-default VMs, orphaned disks, and PR worktrees
+  prune [--all] [--yes] [--force]
+                     remove shut-off non-default VMs, orphans, and clean PR worktrees
   reset              undo everything done in the VM and start it as first built
   start | stop       start the VM and wait for it, or shut it down
   test               run tests/vm.sh inside the VM
@@ -763,7 +813,10 @@ case "${command}" in
         start
         ;;
     start) start ;;
-    stop) virsh shutdown "${name}" ;;
+    stop)
+        virsh shutdown "${name}"
+        rm -f "${dir}/overlay"
+        ;;
     test) in_vm bash -s <tests/vm.sh ;;
     screenshot) screenshot "$@" ;;
     type) type_text "$1" ;;
@@ -776,10 +829,15 @@ case "${command}" in
             --show-domain-console "${name}" >/dev/null 2>&1
         ;;
     status)
-        virsh domstate "${name}"
+        st=$(virsh domstate "${name}" 2>/dev/null || echo "unknown")
+        echo "${st}"
         echo "Built from: $(<"${dir}/revision")"
-        if [[ -f "${dir}/overlay" ]]; then
-            echo "Overlay:    $(<"${dir}/overlay")"
+        if [[ "${st}" == "running" && -f "${dir}/overlay" ]]; then
+            if in_vm 'findmnt -n -o FSTYPE /usr | grep -qx overlay' 2>/dev/null; then
+                echo "Overlay:    $(<"${dir}/overlay")"
+            else
+                rm -f "${dir}/overlay"
+            fi
         fi
         echo "SSH port:   ${port}"
         ;;

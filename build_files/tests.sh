@@ -183,13 +183,18 @@ systemd-sysusers --dry-run
 grep '192.168.150.1' /etc/libvirt/qemu/networks/autostart/default.xml
 
 ### Image metadata & os-release
-jq -e '.["image-name"] == "bluecosm" and .["image-tag"] != "" and .["fedora-version"] != ""' /usr/share/bluecosm/image-info.json
+expected_name="${IMAGE_NAME:-bluecosm}"
+jq -e --arg name "${expected_name}" \
+    '."image-name" == $name and (."image-tag" | type == "string" and length > 0) and (."fedora-version" | type == "string" and length > 0)' \
+    /usr/share/bluecosm/image-info.json
 grep -qx 'NAME="Bluecosm"' /usr/lib/os-release
 grep -qE '^PRETTY_NAME="Bluecosm ' /usr/lib/os-release
-grep -qx 'IMAGE_ID="bluecosm"' /usr/lib/os-release
+grep -qx "IMAGE_ID=\"${expected_name}\"" /usr/lib/os-release
 # Keep ID and VERSION_ID intact for bootc-image-builder (osbuild/image-builder#2866)
 grep -qx 'ID="fedora-remix"' /usr/lib/os-release
 grep -qx 'VERSION_ID=45' /usr/lib/os-release
+# Temporary CI DNF cache config must never persist in the final image
+test ! -e /etc/dnf/libdnf5.conf.d/99-ci-cache.conf
 
 ### Rust tools (uutils-coreutils & sudo-rs compatibility suite)
 /ctx/test-uutils.sh

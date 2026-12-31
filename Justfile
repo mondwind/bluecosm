@@ -108,7 +108,11 @@ build $target_image=image_name $tag=default_tag:
             fi
         done
         base_digest=$(skopeo inspect --format '{{ '{{.Digest}}' }}' "docker://${resolved_base}")
-        resolved_base="${resolved_base%:*}@${base_digest}"
+        base_no_tag="${resolved_base}"
+        if [[ "${resolved_base##*/}" == *:* ]]; then
+            base_no_tag="${resolved_base%:*}"
+        fi
+        resolved_base="${base_no_tag}@${base_digest}"
         cosign verify --new-bundle-format=false \
             --key system_files/usr/lib/pki/containers/quay.io-fedora-remix-atomic-desktops-preview.pub \
             "${resolved_base}" > /dev/null

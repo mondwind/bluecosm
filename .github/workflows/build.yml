@@ -144,6 +144,8 @@ jobs:
     needs: [plan, check_shell, parts]
     # Without anything to build, the jobs before are skipped, and that is fine
     if: ${{ !failure() && !cancelled() }}
+    outputs:
+      digest: ${{ steps.push-image.outputs.digest }}
     env:
       BASE_IMAGE: ${{ needs.plan.outputs.base }}
       COSMIC: ${{ needs.plan.outputs.cosmic }}
@@ -384,10 +386,16 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf openssh-client
 
       - name: Build test qcow2
+        env:
+          PUSHED_DIGEST: ${{ needs.build_push.outputs.digest }}
         run: |
           set -euo pipefail
           source image-template.env
-          image="${IMAGE_REGISTRY,,}/${IMAGE_NAME,,}:${DEFAULT_TAG}"
+          if [[ -n "${PUSHED_DIGEST}" ]]; then
+            image="${IMAGE_REGISTRY,,}/${IMAGE_NAME,,}@${PUSHED_DIGEST}"
+          else
+            image="${IMAGE_REGISTRY,,}/${IMAGE_NAME,,}:${DEFAULT_TAG}"
+          fi
           sudo rm -rf /var/lib/containers/storage
           sudo mkdir -p /etc/containers
           printf '[storage]\ndriver = "overlay"\nrunroot = "/run/containers/storage"\ngraphroot = "/var/lib/containers/storage"\n' \
