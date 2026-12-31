@@ -128,7 +128,7 @@ impl Colors {
             line
         };
         let number = if volume.muted {
-            "Muted".to_owned()
+            crate::fl!("common-muted")
         } else {
             format!("{value}%")
         };
@@ -146,7 +146,7 @@ impl Colors {
         let point = app.volume.point.clone();
         let name = self.fit(app.volume.name, TEXT, APP_NAME);
         let note = if app.volume.muted {
-            "Muted".to_owned()
+            crate::fl!("common-muted")
         } else {
             self.fit(&app.note, 11.5, APP_NAME - 15.0)
         };
@@ -228,8 +228,11 @@ impl Colors {
                 .padding(0)
                 .style(|_: &Theme, _| button::Style::default())
         };
-        let (left, right) = (side(Side::Left, "Left"), side(Side::Right, "Right"));
-        let test = self.ink_button("Test", self.accent, (balance.test)(None));
+        let (left, right) = (
+            side(Side::Left, crate::fl!("common-left")),
+            side(Side::Right, crate::fl!("common-right")),
+        );
+        let test = self.ink_button(crate::fl!("common-test"), self.accent, (balance.test)(None));
         let line = self
             .balance_line(balance.value, balance.set)
             .ringing(balance.playing);
@@ -239,7 +242,7 @@ impl Colors {
             container(right).align_right(30),
             container(test).align_right(NUMBER)
         ];
-        self.line_row(None, ("Balance", NAME), line, self.row)
+        self.line_row(None, (crate::fl!("common-balance"), NAME), line, self.row)
     }
 
     fn balance_line<'a, M: 'a>(self, value: u32, set: impl Fn(u32) -> M + 'a) -> Dots<'a, M> {
@@ -264,10 +267,10 @@ impl Colors {
         set: impl Fn(u32) -> M + 'a,
     ) -> Element<'a, M> {
         let content = row![
-            container(self.words("Balance", 13.0, self.text)).width(62),
-            self.words("Left", 11.5, self.quiet),
+            container(self.words(crate::fl!("common-balance"), 13.0, self.text)).width(62),
+            self.words(crate::fl!("common-left"), 11.5, self.quiet),
             self.balance_line(value, set),
-            self.words("Right", 11.5, self.quiet)
+            self.words(crate::fl!("common-right"), 11.5, self.quiet)
         ]
         .spacing(GAP)
         .align_y(Alignment::Center);
@@ -290,7 +293,12 @@ impl Colors {
             high: Some((TOO_MUCH, LOUD)),
         };
         let line = row![line, space().width(NUMBER)];
-        self.line_row(None, ("Input level", NAME), line, 30.0)
+        self.line_row(
+            None,
+            (crate::fl!("common-sound-input-level"), NAME),
+            line,
+            30.0,
+        )
     }
 
     /// The way to the volumes of apps, with those that play now
@@ -299,9 +307,13 @@ impl Colors {
         apps: Vec<(Option<&Picture>, bool)>,
         message: M,
     ) -> Element<'a, M> {
-        let quiet = apps
-            .is_empty()
-            .then(|| self.words("Nothing playing", MEDIUM, self.quiet));
+        let quiet = apps.is_empty().then(|| {
+            self.words(
+                crate::fl!("common-sound-nothing-playing"),
+                MEDIUM,
+                self.quiet,
+            )
+        });
         let apps = apps.into_iter().map(|(icon, still)| {
             row![self.app_icon(icon, 20.0), self.playing(still)]
                 .spacing(5)
@@ -314,7 +326,7 @@ impl Colors {
             .spacing(GAP)
             .align_y(Alignment::Center);
         self.page_row(
-            self.words("Applications", TEXT, self.text),
+            self.words(crate::fl!("common-sound-applications"), TEXT, self.text),
             end,
             self.row,
             message,

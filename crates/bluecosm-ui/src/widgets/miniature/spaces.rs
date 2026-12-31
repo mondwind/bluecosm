@@ -201,12 +201,12 @@ pub(super) fn over(over: Option<Over>, screen: Rectangle, scale: f32) -> Vec<Pie
                 });
             }
             let words = if types {
-                "You type “a”"
+                crate::fl!("common-mini-type-a")
             } else {
-                "Workspaces"
+                crate::fl!("common-mini-workspaces")
             };
             let words_at = place(0.0, 30.0, 200.0, 11.0 / scale.max(0.6));
-            pieces.push(Piece::words("typed", 0, words_at, words, white(0.85)));
+            pieces.push(Piece::words("typed", 0, words_at, &words, white(0.85)));
         }
         Over::Launcher => {
             let area = place(0.0, -24.0, 190.0, 26.0);

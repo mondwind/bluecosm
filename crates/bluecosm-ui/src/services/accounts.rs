@@ -306,7 +306,7 @@ fn hash(password: &str) -> io::Result<String> {
     if hashed.starts_with('$') {
         Ok(hashed)
     } else {
-        Err(io::Error::other("the system can't hash passwords"))
+        Err(io::Error::other(crate::fl!("common-error-hash-password")))
     }
 }
 
@@ -371,7 +371,7 @@ async fn give_password(account: &OwnedObjectPath, password: String) -> zbus::Res
 pub async fn set_color(account: Account, color: usize) -> zbus::Result<()> {
     let name = account.name().to_owned();
     give_picture(&account.path, move || {
-        draw(&name, color).ok_or_else(|| failed("the letter can't be drawn"))
+        draw(&name, color).ok_or_else(|| failed(crate::fl!("common-error-draw-avatar")))
     })
     .await
 }
@@ -416,7 +416,7 @@ pub async fn add(new: New) -> zbus::Result<()> {
         return Err(why);
     }
     let made = give_picture(&path, move || {
-        draw(&new.full, new.color).ok_or_else(|| failed("the letter can't be drawn"))
+        draw(&new.full, new.color).ok_or_else(|| failed(crate::fl!("common-error-draw-avatar")))
     });
     if let Err(why) = made.await {
         eprintln!("The new account has no picture: {why}");

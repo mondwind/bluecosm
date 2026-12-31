@@ -7,7 +7,7 @@ use bluecosm_core::hardware::power::{
 };
 use bluecosm_ui::kit::Colors;
 use bluecosm_ui::motion::{Motion, Shown};
-use bluecosm_ui::widgets::charge::{self, Away, ModeRow};
+use bluecosm_ui::widgets::charge::{self, Away, ModeRow, PowerSource};
 use bluecosm_ui::widgets::gallery::Offer;
 use bluecosm_ui::widgets::page::Group;
 use iced::{Element, Subscription, Task, widget::column};
@@ -519,13 +519,13 @@ impl State {
                 plugged_in
             },
         };
-        let when = match (has_battery, on_battery) {
-            (false, _) => "If",
-            (true, true) => "On battery, if",
-            (true, false) => "Plugged in, if",
+        let source = match (has_battery, on_battery) {
+            (false, _) => PowerSource::Always,
+            (true, true) => PowerSource::Battery,
+            (true, false) => PowerSource::PluggedIn,
         };
         let set = |away| Message::Away(away).into();
-        let mut rows = vec![kit.away(away.words(when), away, set)];
+        let mut rows = vec![kit.away(away.words(source), away, set)];
         let suspend = if has_battery {
             "Automatic suspend when plugged in"
         } else {

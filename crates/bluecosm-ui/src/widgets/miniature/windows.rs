@@ -161,15 +161,15 @@ impl WindowsPicture {
 
         let ink = if is_own { Color::WHITE } else { kit.text };
         let title = match (is_own, index) {
-            (true, _) => "Own header",
-            (_, FLOATING) => "Notes",
-            _ => "Files",
+            (true, _) => crate::fl!("common-mini-own-header"),
+            (_, FLOATING) => crate::fl!("common-mini-notes"),
+            _ => crate::fl!("common-mini-files"),
         };
         let middle = y + (head + 2.0) / 2.0;
         let (buttons, room) = self.buttons(kit, index, window, middle, is_own);
         let bar = looks.bar;
         if is_own || bar.title != Title::Hidden {
-            let long = kit.width(title, 11.0) + 2.0;
+            let long = kit.width(&title, 11.0) + 2.0;
             let badge = if bar.icon && !is_own { 13.0 } else { 0.0 };
             let left = match (is_own, bar.title, bar.side) {
                 (true, ..) => x + (84.0 - long) / 2.0,
@@ -189,7 +189,7 @@ impl WindowsPicture {
             }
             let area = [left + badge, middle - 5.5, long, 11.0];
             // It has a name of its own, so that it doesn't stretch into the other one
-            let words = Piece::words("title", name(usize::from(is_own)), area, title, ink);
+            let words = Piece::words("title", name(usize::from(is_own)), area, &title, ink);
             pieces.push(words.bold(has_focus));
         }
         pieces.extend(buttons);

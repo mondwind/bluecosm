@@ -265,7 +265,7 @@ impl Colors {
         let name = Short::new(entry.name, 13.0, self.font, self.text);
         let content = row![].push(check).push(name).spacing(10);
         let end = row![self.words(entry.note, SMALL, self.quiet)]
-            .push(adds.then(|| self.words("Add", SMALL, self.accent)))
+            .push(adds.then(|| self.words(crate::fl!("common-add"), SMALL, self.accent)))
             .spacing(10);
         let content = content.align_y(Alignment::Center);
         self.small_row(content, Some(end.into()), Some(entry.press))
@@ -346,7 +346,7 @@ impl Colors {
     /// A few short choices that stand together
     pub(crate) fn short_choices<'a, M: Clone + 'a, const N: usize>(
         self,
-        choices: [(&'a str, bool, M); N],
+        choices: [(impl iced::widget::text::IntoFragment<'a>, bool, M); N],
     ) -> Element<'a, M> {
         let choices = choices.map(|(name, on, message)| {
             let ink = if on { self.text } else { self.quiet };
@@ -575,11 +575,15 @@ impl Colors {
     /// The question before the session ends
     pub fn ask_to_leave<'a, M: Clone + 'a>(self, stay: M, leave: M) -> Element<'a, M> {
         let answers = self.answers(vec![
-            self.pill("Not yet", Pill::Plain, Some(stay)),
-            self.pill("Log out", Pill::Main, Some(leave)),
+            self.pill(crate::fl!("common-not-yet"), Pill::Plain, Some(stay)),
+            self.pill(crate::fl!("common-log-out"), Pill::Main, Some(leave)),
         ]);
-        let words = "Open apps close. Save your work first.";
-        let asked = column![self.question("Log out now?"), self.explain(words), answers];
+        let words = crate::fl!("common-leave-body");
+        let asked = column![
+            self.question(crate::fl!("common-leave-title")),
+            self.explain(words),
+            answers
+        ];
         container(self.under(asked.spacing(6)))
             .padding(iced::padding::top(6))
             .into()

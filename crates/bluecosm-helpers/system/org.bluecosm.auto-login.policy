@@ -4,7 +4,9 @@
 <policyconfig>
   <action id="org.bluecosm.auto-login">
     <description>Change who logs in automatically</description>
+    <description xml:lang="de">Ändern, wer automatisch angemeldet wird</description>
     <message>Authentication is needed to change who gets in without a password</message>
+    <message xml:lang="de">Zum Ändern der automatischen Anmeldung ohne Passwort ist eine Legitimierung erforderlich</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>

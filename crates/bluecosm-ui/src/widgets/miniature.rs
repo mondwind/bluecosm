@@ -255,13 +255,11 @@ impl DockPicture<'_> {
         (is_at_edge || is_on).then_some(index)
     }
 
-    fn caption(&self) -> &'static str {
+    fn caption(&self) -> String {
         match self.dock {
-            None => "The dock is off",
-            Some(dock) if dock.hides() => {
-                "A window covers it, so it hides. Point at the thin line to bring it back."
-            }
-            Some(_) => "The dock, as it will look",
+            None => crate::fl!("common-mini-dock-off"),
+            Some(dock) if dock.hides() => crate::fl!("common-mini-dock-hidden"),
+            Some(_) => crate::fl!("common-mini-dock-preview"),
         }
     }
 
@@ -426,7 +424,7 @@ impl Colors {
     fn captioned<'a, M: 'a>(
         self,
         (stage, size): (Stage<'a, M>, Size),
-        caption: &'a str,
+        caption: impl iced::widget::text::IntoFragment<'a>,
         width: f32,
     ) -> Element<'a, M> {
         let caption = iced::widget::text(caption)

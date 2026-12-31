@@ -453,7 +453,7 @@ impl Bar {
                 Some(_) if !is_muted => Icon::Headphones,
                 _ => Icon::of_volume(volume, is_muted),
             };
-            let name = spot.map_or_else(String::new, |spot| spot.short_title().to_owned());
+            let name = spot.map_or_else(String::new, |spot| spot.short_title().into_owned());
             let volume = if is_muted { 0 } else { volume };
             let mut pop = Pop::amount(icon, Amount::Part(volume), name);
             if is_muted {

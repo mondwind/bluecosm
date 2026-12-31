@@ -20,15 +20,18 @@ use crate::config;
 const SETTINGS: &str = "com.system76.CosmicSettings";
 const LANGUAGES: &str = "system_locales";
 const CODES: &str = "/usr/share/iso-codes/json";
+const LOCALES_DIR: &str = "/usr/share/locale";
 
 /// A language as it is in one country, which also stands for the region
 #[derive(Debug, Clone, PartialEq)]
 pub struct Language {
     /// What the system calls it, such as "de_DE.utf8"
     pub code: String,
-    /// "German (Germany)"
+    /// Native language name (autonym), e.g. "Deutsch" or "日本語"
+    pub native: String,
+    /// e.g. "Deutsch (Deutschland)" or "日本語 — Japanisch (Japan)"
     pub name: String,
-    /// "Germany", or "Switzerland (German)" if a country has several
+    /// "Deutschland", or "Schweiz (Deutsch)" if a country has several
     pub region: String,
 }
 
@@ -101,8 +104,234 @@ struct Code {
     common_name: String,
 }
 
-/// The names in one of the system's tables, by their short and long codes
-fn names(table: &str) -> HashMap<String, String> {
+/// Minimal bounds-checked GNU gettext `.mo` catalog reader (supports LE and BE).
+#[derive(Debug, Clone)]
+struct MoCatalog {
+    bytes: Vec<u8>,
+    big_endian: bool,
+    count: usize,
+    orig_offset: usize,
+    trans_offset: usize,
+}
+
+impl MoCatalog {
+    fn parse(bytes: Vec<u8>) -> Option<Self> {
+        if bytes.len() < 28 {
+            return None;
+        }
+        let magic = u32::from_le_bytes(bytes[0..4].try_into().ok()?);
+        let big_endian = match magic {
+            0x9504_12de => false,
+            0xde12_0495 => true,
+            _ => return None,
+        };
+        let read_u32 = |offset: usize| -> Option<u32> {
+            let slice: [u8; 4] = bytes.get(offset..offset + 4)?.try_into().ok()?;
+            Some(if big_endian {
+                u32::from_be_bytes(slice)
+            } else {
+                u32::from_le_bytes(slice)
+            })
+        };
+        let count = usize::try_from(read_u32(8)?).ok()?;
+        let orig_offset = usize::try_from(read_u32(12)?).ok()?;
+        let trans_offset = usize::try_from(read_u32(16)?).ok()?;
+        let table_bytes = count.checked_mul(8)?;
+        let orig_end = orig_offset.checked_add(table_bytes)?;
+        let trans_end = trans_offset.checked_add(table_bytes)?;
+        if orig_end > bytes.len() || trans_end > bytes.len() {
+            return None;
+        }
+        Some(Self {
+            bytes,
+            big_endian,
+            count,
+            orig_offset,
+            trans_offset,
+        })
+    }
+
+    fn load_file(path: &std::path::Path) -> Option<Self> {
+        Self::parse(fs::read(path).ok()?)
+    }
+
+    fn read_u32(&self, offset: usize) -> Option<u32> {
+        let slice: [u8; 4] = self.bytes.get(offset..offset + 4)?.try_into().ok()?;
+        Some(if self.big_endian {
+            u32::from_be_bytes(slice)
+        } else {
+            u32::from_le_bytes(slice)
+        })
+    }
+
+    fn entry_str(&self, table_offset: usize, index: usize) -> Option<&str> {
+        let entry = table_offset.checked_add(index.checked_mul(8)?)?;
+        let len = usize::try_from(self.read_u32(entry)?).ok()?;
+        let offset = usize::try_from(self.read_u32(entry + 4)?).ok()?;
+        let end = offset.checked_add(len)?;
+        std::str::from_utf8(self.bytes.get(offset..end)?).ok()
+    }
+
+    fn get(&self, msgid: &str) -> Option<&str> {
+        if msgid.is_empty() {
+            return None;
+        }
+        let target = msgid.as_bytes();
+        let (mut lo, mut hi) = (0usize, self.count);
+        let mut sorted = true;
+        let mut prev: Option<&[u8]> = None;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let Some(cand) = self.entry_str(self.orig_offset, mid).map(str::as_bytes) else {
+                sorted = false;
+                break;
+            };
+            if let Some(p) = prev
+                && cand == p
+            {
+                sorted = false;
+                break;
+            }
+            prev = Some(cand);
+            match cand.cmp(target) {
+                std::cmp::Ordering::Equal => {
+                    let translated = self.entry_str(self.trans_offset, mid)?;
+                    return (!translated.is_empty()).then_some(translated);
+                }
+                std::cmp::Ordering::Less => lo = mid + 1,
+                std::cmp::Ordering::Greater => hi = mid,
+            }
+        }
+        if !sorted {
+            for index in 0..self.count {
+                if self.entry_str(self.orig_offset, index) == Some(msgid) {
+                    let translated = self.entry_str(self.trans_offset, index)?;
+                    return (!translated.is_empty()).then_some(translated);
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Expands a POSIX locale string (e.g. `zh_CN.UTF-8` or `sr_RS@latin`) into `/usr/share/locale/` candidates.
+fn locale_dir_candidates(raw: &str) -> Vec<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let plain = plain(trimmed);
+    let (place, variant) = plain.split_once('@').unwrap_or((&plain, ""));
+    if place.eq_ignore_ascii_case("C") || place.eq_ignore_ascii_case("POSIX") {
+        return Vec::new();
+    }
+    let (lang, region) = place.split_once('_').unwrap_or((place, ""));
+    let mut out = Vec::new();
+    let mut push = |cand: String| {
+        if !cand.is_empty() && !out.contains(&cand) {
+            out.push(cand);
+        }
+    };
+    if !region.is_empty() && !variant.is_empty() {
+        push(format!("{lang}_{region}@{variant}"));
+    }
+    if !variant.is_empty() {
+        push(format!("{lang}@{variant}"));
+    }
+    if !region.is_empty() {
+        push(format!("{lang}_{region}"));
+    }
+    push(lang.to_owned());
+    out
+}
+
+/// Resolves active UI locale directory candidates following Bluecosm's env precedence.
+fn ui_locale_candidates() -> Vec<String> {
+    let mut out = Vec::new();
+    let mut push_all = |raw: &str| {
+        for cand in locale_dir_candidates(raw) {
+            if !out.contains(&cand) {
+                out.push(cand);
+            }
+        }
+    };
+    if let Ok(override_lang) = env::var("BLUECOSM_LANG") {
+        let trimmed = override_lang.trim();
+        if !trimmed.is_empty() {
+            if trimmed.eq_ignore_ascii_case("qps-ploc") {
+                return Vec::new();
+            }
+            push_all(trimmed);
+            return out;
+        }
+    }
+    if let Ok(lc_all) = env::var("LC_ALL") {
+        let trimmed = lc_all.trim();
+        if !trimmed.is_empty() {
+            let base = trimmed.split('.').next().unwrap_or(trimmed);
+            if base.eq_ignore_ascii_case("C") || base.eq_ignore_ascii_case("POSIX") {
+                return Vec::new();
+            }
+            push_all(trimmed);
+            return out;
+        }
+    }
+    if let Ok(languages) = env::var("LANGUAGE") {
+        for part in languages.split(':') {
+            let base = part.trim().split('.').next().unwrap_or(part);
+            if base.eq_ignore_ascii_case("C") || base.eq_ignore_ascii_case("POSIX") {
+                return out;
+            }
+            push_all(part);
+        }
+    }
+    for var in ["LC_MESSAGES", "LANG"] {
+        if let Ok(val) = env::var(var) {
+            push_all(&val);
+        }
+    }
+    out
+}
+
+/// Shortens an iso-codes name like `"Spanish; Castilian"` or `"Greek, Modern (1453-)"`.
+fn shorten_iso_name(name: &str) -> String {
+    name.split([';', '(', ','])
+        .next()
+        .unwrap_or(name)
+        .trim()
+        .to_owned()
+}
+
+/// Loads the first available `.mo` catalog for `domain` across `candidates` with caching.
+fn load_iso_catalog<'a>(
+    cache: &'a mut HashMap<(String, String), Option<MoCatalog>>,
+    candidates: &[String],
+    domain: &str,
+) -> Option<&'a MoCatalog> {
+    let mut found_dir: Option<String> = None;
+    for dir in candidates {
+        let key = (dir.clone(), domain.to_owned());
+        let exists = cache
+            .entry(key)
+            .or_insert_with(|| {
+                let path = std::path::Path::new(LOCALES_DIR)
+                    .join(dir)
+                    .join("LC_MESSAGES")
+                    .join(format!("{domain}.mo"));
+                MoCatalog::load_file(&path)
+            })
+            .is_some();
+        if exists {
+            found_dir = Some(dir.clone());
+            break;
+        }
+    }
+    let dir = found_dir?;
+    cache.get(&(dir, domain.to_owned()))?.as_ref()
+}
+
+/// Reads raw English iso-codes names keyed by both alpha-2 and alpha-3 codes.
+fn raw_names(table: &str) -> HashMap<String, String> {
     let read = || -> Option<HashMap<String, Vec<Code>>> {
         let words = fs::read_to_string(format!("{CODES}/iso_{table}.json")).ok()?;
         serde_json::from_str(&words)
@@ -117,15 +346,39 @@ fn names(table: &str) -> HashMap<String, String> {
         } else {
             code.common_name
         };
-        // Such as "Spanish; Castilian", "Greek, Modern (1453-)" and "Tanzania, United Republic of"
-        let short = name.split([';', '(', ',']).next().unwrap_or(&name).trim();
-        for code in [code.alpha_2, code.alpha_3] {
-            if !code.is_empty() {
-                names.insert(code, short.to_owned());
+        for key in [code.alpha_2, code.alpha_3] {
+            if !key.is_empty() {
+                names.insert(key, name.clone());
             }
         }
     }
     names
+}
+
+/// Translates raw iso-codes entries using the active UI locale's `.mo` catalog, falling back to `domains`.
+fn translate_table(
+    raw: &HashMap<String, String>,
+    cache: &mut HashMap<(String, String), Option<MoCatalog>>,
+    candidates: &[String],
+    domains: &[&str],
+) -> HashMap<String, String> {
+    raw.iter()
+        .map(|(code, msgid)| {
+            let mut translated = None;
+            for domain in domains {
+                if let Some(hit) =
+                    load_iso_catalog(cache, candidates, domain).and_then(|cat| cat.get(msgid))
+                {
+                    translated = Some(shorten_iso_name(hit));
+                    break;
+                }
+            }
+            (
+                code.clone(),
+                translated.unwrap_or_else(|| shorten_iso_name(msgid)),
+            )
+        })
+        .collect()
 }
 
 async fn list() -> Vec<Language> {
@@ -138,16 +391,65 @@ async fn list() -> Vec<Language> {
         .map(|list| String::from_utf8_lossy(&list.stdout).into_owned());
     // The tables are large
     let named = tokio::task::spawn_blocking(move || {
-        let (languages, countries) = (names("639-3"), names("3166-1"));
-        name_all(&list.unwrap_or_default(), &languages, &countries)
+        let list = list.unwrap_or_default();
+        let raw_languages = raw_names("639-3");
+        let raw_countries = raw_names("3166-1");
+        let ui_candidates = ui_locale_candidates();
+        let mut cache = HashMap::new();
+        let languages = translate_table(
+            &raw_languages,
+            &mut cache,
+            &ui_candidates,
+            &["iso_639-3", "iso_639-2"],
+        );
+        let countries =
+            translate_table(&raw_countries, &mut cache, &ui_candidates, &["iso_3166-1"]);
+        let mut autonyms = HashMap::new();
+        for line in list.lines().map(str::trim) {
+            let letters = line.split('@').next().and_then(|c| c.split_once('.'));
+            let is_modern = letters.is_some_and(|(_, letters)| {
+                letters.eq_ignore_ascii_case("utf8") || letters.eq_ignore_ascii_case("utf-8")
+            });
+            if !is_modern {
+                continue;
+            }
+            let p = plain(line);
+            let place = p.split('@').next().unwrap_or(&p);
+            let Some((lang_code, _)) = place.split_once('_') else {
+                continue;
+            };
+            let Some(msgid) = raw_languages.get(lang_code) else {
+                continue;
+            };
+            let cands = locale_dir_candidates(line);
+            let native = ["iso_639-3", "iso_639-2"].into_iter().find_map(|domain| {
+                load_iso_catalog(&mut cache, &cands, domain)
+                    .and_then(|cat| cat.get(msgid))
+                    .map(shorten_iso_name)
+            });
+            if let Some(native) = native {
+                autonyms.insert(p, native);
+            }
+        }
+        name_all_with_autonyms(&list, &languages, &countries, &autonyms)
     });
     named.await.unwrap_or_default()
 }
 
+#[cfg(test)]
 fn name_all(
     list: &str,
     languages: &HashMap<String, String>,
     countries: &HashMap<String, String>,
+) -> Vec<Language> {
+    name_all_with_autonyms(list, languages, countries, &HashMap::new())
+}
+
+fn name_all_with_autonyms(
+    list: &str,
+    languages: &HashMap<String, String>,
+    countries: &HashMap<String, String>,
+    autonyms: &HashMap<String, String>,
 ) -> Vec<Language> {
     // One language can be there with several names for its letters
     let mut codes: HashMap<String, &str> = HashMap::new();
@@ -166,6 +468,7 @@ fn name_all(
             let (place, variant) = plain.split_once('@').unwrap_or((plain, ""));
             let (language, country) = place.split_once('_')?;
             let language = languages.get(language)?.clone();
+            let native = autonyms.get(plain).cloned().unwrap_or_default();
             let language = match variant.chars().next() {
                 Some(first) => {
                     let rest = &variant[first.len_utf8()..];
@@ -173,16 +476,23 @@ fn name_all(
                 }
                 None => language,
             };
-            Some((*code, language, countries.get(country)?))
+            Some((*code, native, language, countries.get(country)?))
         })
         .collect();
     let mut all: Vec<Language> = known
         .iter()
-        .map(|(code, language, country)| {
+        .map(|(code, native, language, country)| {
             let several = known.iter().filter(|(.., other)| other == country).count() > 1;
+            let show_native = !native.is_empty() && !native.eq_ignore_ascii_case(language);
+            let name = if show_native {
+                format!("{native} — {language} ({country})")
+            } else {
+                format!("{language} ({country})")
+            };
             Language {
                 code: (*code).to_owned(),
-                name: format!("{language} ({country})"),
+                native: native.clone(),
+                name,
                 region: if several {
                     format!("{country} ({language})")
                 } else {
@@ -744,5 +1054,101 @@ mod tests {
             fallbacks(&codes.map(str::to_owned)),
             "de_AT:de:de_DE:en_US:en"
         );
+    }
+
+    fn build_mo(pairs: &[(&str, &str)], big_endian: bool) -> Vec<u8> {
+        let mut sorted: Vec<_> = pairs.to_vec();
+        sorted.sort_by_key(|(k, _)| *k);
+        let count = sorted.len() as u32;
+        let orig_offset = 28u32;
+        let trans_offset = orig_offset + count * 8;
+        let mut data_offset = trans_offset + count * 8;
+        let mut out = Vec::new();
+        let push_u32 = |buf: &mut Vec<u8>, v: u32| {
+            buf.extend_from_slice(&if big_endian {
+                v.to_be_bytes()
+            } else {
+                v.to_le_bytes()
+            });
+        };
+        push_u32(&mut out, 0x9504_12de);
+        push_u32(&mut out, 0);
+        push_u32(&mut out, count);
+        push_u32(&mut out, orig_offset);
+        push_u32(&mut out, trans_offset);
+        push_u32(&mut out, 0);
+        push_u32(&mut out, 0);
+        let mut strings = Vec::new();
+        for (orig, _) in &sorted {
+            push_u32(&mut out, orig.len() as u32);
+            push_u32(&mut out, data_offset);
+            data_offset += orig.len() as u32 + 1;
+            strings.extend_from_slice(orig.as_bytes());
+            strings.push(0);
+        }
+        for (_, trans) in &sorted {
+            push_u32(&mut out, trans.len() as u32);
+            push_u32(&mut out, data_offset);
+            data_offset += trans.len() as u32 + 1;
+            strings.extend_from_slice(trans.as_bytes());
+            strings.push(0);
+        }
+        out.extend_from_slice(&strings);
+        out
+    }
+
+    #[test]
+    fn parses_mo_catalogs_and_pairs_autonyms() {
+        for be in [false, true] {
+            let bytes = build_mo(
+                &[("", "meta"), ("German", "Deutsch"), ("Japan", "Japan")],
+                be,
+            );
+            let cat = MoCatalog::parse(bytes).expect("valid mo");
+            assert_eq!(cat.get("German"), Some("Deutsch"));
+            assert_eq!(cat.get("Japan"), Some("Japan"));
+            assert_eq!(cat.get(""), None);
+            assert_eq!(cat.get("Missing"), None);
+        }
+        assert!(MoCatalog::parse(vec![0; 10]).is_none());
+        assert!(MoCatalog::parse(vec![0; 40]).is_none());
+
+        let languages = HashMap::from([
+            ("de".to_owned(), "German".to_owned()),
+            ("ja".to_owned(), "Japanese".to_owned()),
+        ]);
+        let countries = HashMap::from([
+            ("DE".to_owned(), "Germany".to_owned()),
+            ("JP".to_owned(), "Japan".to_owned()),
+        ]);
+        let autonyms = HashMap::from([
+            ("de_DE".to_owned(), "Deutsch".to_owned()),
+            ("ja_JP".to_owned(), "日本語".to_owned()),
+        ]);
+        let all = name_all_with_autonyms(
+            "de_DE.utf8\nja_JP.utf8\n",
+            &languages,
+            &countries,
+            &autonyms,
+        );
+        assert_eq!(all[0].name, "Deutsch — German (Germany)");
+        assert_eq!(all[0].native, "Deutsch");
+        assert_eq!(all[1].name, "日本語 — Japanese (Japan)");
+        assert_eq!(all[1].native, "日本語");
+
+        // When translated name already matches autonym, do not duplicate it.
+        let same_langs = HashMap::from([("de".to_owned(), "Deutsch".to_owned())]);
+        let same = name_all_with_autonyms("de_DE.utf8\n", &same_langs, &countries, &autonyms);
+        assert_eq!(same[0].name, "Deutsch (Germany)");
+
+        // Smoke-check system iso-codes catalogs when installed.
+        let path = std::path::Path::new(LOCALES_DIR).join("de/LC_MESSAGES/iso_639-3.mo");
+        if path.is_file() {
+            let cat = MoCatalog::load_file(&path).expect("system iso_639-3.mo");
+            assert_eq!(cat.get("German"), Some("Deutsch"));
+            let cpath = std::path::Path::new(LOCALES_DIR).join("de/LC_MESSAGES/iso_3166-1.mo");
+            let ccat = MoCatalog::load_file(&cpath).expect("system iso_3166-1.mo");
+            assert_eq!(ccat.get("Germany"), Some("Deutschland"));
+        }
     }
 }

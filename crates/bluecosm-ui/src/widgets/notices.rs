@@ -118,18 +118,21 @@ impl Colors {
             let quiet = container(quiet).center(Length::Fill);
             layers = layers.push(quiet);
         }
-        let test = button(container(self.words("Send a test", 13.0, self.text)).center_y(32))
-            .on_press(test)
-            .padding([0, 16])
-            .height(32)
-            .style(move |_: &Theme, status| button::Style {
-                background: Some(match status {
-                    button::Status::Active => self.tint.into(),
-                    _ => crate::widgets::switch::between(self.tint, self.text, 0.08).into(),
-                }),
-                border: border::rounded(16.0_f32.min(self.round)),
-                ..button::Style::default()
-            });
+        let test = button(
+            container(self.words(crate::fl!("common-notices-send-test"), 13.0, self.text))
+                .center_y(32),
+        )
+        .on_press(test)
+        .padding([0, 16])
+        .height(32)
+        .style(move |_: &Theme, status| button::Style {
+            background: Some(match status {
+                button::Status::Active => self.tint.into(),
+                _ => crate::widgets::switch::between(self.tint, self.text, 0.08).into(),
+            }),
+            border: border::rounded(16.0_f32.min(self.round)),
+            ..button::Style::default()
+        });
         let (picture, height): (Element<'a, M>, f32) = if self.is_narrow {
             let both = column![layers, test].spacing(10).align_x(iced::Center);
             (both.into(), SCREEN.height + 44.0)
@@ -147,7 +150,11 @@ impl Colors {
             .shape([0.0, 0.0, BANNER.width, BANNER.height], 6, fade(self.hover))
             .outlined(fade(self.line), 1.0)
             .shape([6.0, 6.5, 8.0, 8.0], 3, fade(self.accent));
-        let words = self.words("Test notification", 9.5, fade(self.text));
+        let words = self.words(
+            crate::fl!("common-notices-test-title"),
+            9.5,
+            fade(self.text),
+        );
         let left = banner.left.map(|left| {
             let line = Progress {
                 line: Line {
@@ -189,11 +196,11 @@ impl Colors {
                 .align_x(side)
         };
         let times = row![
-            time("Noon", Horizontal::Left, 1),
-            time("18:00", Horizontal::Center, 2),
-            time("Midnight", Horizontal::Center, 2),
-            time("06:00", Horizontal::Center, 2),
-            time("Noon", Horizontal::Right, 1),
+            time(crate::fl!("common-noon"), Horizontal::Left, 1),
+            time("18:00".to_owned(), Horizontal::Center, 2),
+            time(crate::fl!("common-midnight"), Horizontal::Center, 2),
+            time("06:00".to_owned(), Horizontal::Center, 2),
+            time(crate::fl!("common-noon"), Horizontal::Right, 1),
         ];
         let line = container(Element::new(line)).padding([0, 12]);
         container(column![self.words(words, MEDIUM, self.quiet), line, times].spacing(2))

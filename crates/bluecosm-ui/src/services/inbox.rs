@@ -431,10 +431,16 @@ impl Inbox {
 pub fn age(time: SystemTime) -> String {
     let age = time.elapsed().unwrap_or(Duration::ZERO).as_secs() / 60;
     match age {
-        0 => "now".to_owned(),
-        1..60 => format!("{age} min"),
-        60..1440 => format!("{} h", age / 60),
-        _ => format!("{} d", age / 1440),
+        0 => crate::fl!("common-age-now"),
+        1..60 => crate::fl!("common-age-min", minutes = age),
+        60..1440 => {
+            let hours = age / 60;
+            crate::fl!("common-age-hours", hours = hours)
+        }
+        _ => {
+            let days = age / 1440;
+            crate::fl!("common-age-days", days = days)
+        }
     }
 }
 

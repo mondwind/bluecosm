@@ -1,6 +1,7 @@
 [Desktop Entry]
 Name=Bluecosm
 Comment=Bluecosm desktop session
+Comment[de]=Bluecosm-Desktop-Sitzung
 Exec=/usr/libexec/bluecosm/bluecosm-session
 Type=Application
 DesktopNames=COSMIC

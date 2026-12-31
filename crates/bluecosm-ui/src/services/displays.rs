@@ -81,9 +81,14 @@ impl Turn {
         (Self::ThreeQuarters, "Rotate 270°"),
     ];
 
-    pub fn label(self) -> &'static str {
-        let known = Self::ALL.iter().find(|(turn, _)| *turn == self);
-        known.map_or("Flipped", |(_, label)| label)
+    pub fn label(self) -> String {
+        match self {
+            Self::Normal => crate::fl!("common-display-standard"),
+            Self::Quarter => crate::fl!("common-display-rotate-90"),
+            Self::Half => crate::fl!("common-display-rotate-180"),
+            Self::ThreeQuarters => crate::fl!("common-display-rotate-270"),
+            Self::Flipped { .. } => crate::fl!("common-display-flipped"),
+        }
     }
 
     fn word(self) -> Option<&'static str> {
@@ -141,11 +146,15 @@ impl Display {
     pub fn name(&self) -> String {
         let inches = self.inches();
         if !self.is_built_in() {
-            format!("{inches}{} external display", self.id)
+            crate::fl!(
+                "common-display-external",
+                inches = inches.as_str(),
+                id = self.id.as_str()
+            )
         } else if inches.is_empty() {
-            "Laptop display".to_owned()
+            crate::fl!("common-display-laptop")
         } else {
-            format!("{inches}laptop display")
+            crate::fl!("common-display-laptop-sized", inches = inches.as_str())
         }
     }
 
@@ -154,9 +163,12 @@ impl Display {
         if !self.is_built_in() {
             format!("{inches}{}", self.id)
         } else if inches.is_empty() {
-            "Laptop".to_owned()
+            crate::fl!("common-display-laptop-short")
         } else {
-            format!("{inches}laptop")
+            crate::fl!(
+                "common-display-laptop-short-sized",
+                inches = inches.as_str()
+            )
         }
     }
 

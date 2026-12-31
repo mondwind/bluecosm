@@ -620,11 +620,11 @@ impl State {
             Some(Message::UseScale.into()),
         ));
 
-        let turns = Turn::ALL.map(|(turn, label)| {
+        let turns = Turn::ALL.map(|(turn, _)| {
             let on = turn == display.turn;
-            (label.to_owned(), on, Message::Turn(turn))
+            (turn.label(), on, Message::Turn(turn))
         });
-        let turn = display.turn.label().to_owned();
+        let turn = display.turn.label();
         let name = (ORIENTATION, Fold::Turn);
         rows.extend(self.choices(kit, name, turn, turns.into(), now));
 

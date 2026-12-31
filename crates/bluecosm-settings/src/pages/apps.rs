@@ -770,7 +770,7 @@ impl State {
             let mut faces = self.faces(choices);
             faces.any(|(known, is_in_use)| is_in_use && known.id == app.id)
         });
-        let opens: Vec<&str> = opens.by_ref().map(|(role, _)| role.things()).collect();
+        let opens: Vec<String> = opens.by_ref().map(|(role, _)| role.things()).collect();
         let opens = if opens.is_empty() {
             "Not the default for anything".to_owned()
         } else {

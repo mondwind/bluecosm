@@ -28,16 +28,16 @@ impl Cell {
         Self::Screenshot,
     ];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Wifi => "Wi-Fi",
-            Self::Bluetooth => "Bluetooth",
-            Self::Keyboard => "Keyboard light",
-            Self::Microphone => "Microphone",
-            Self::Quiet => "Do Not Disturb",
-            Self::DarkMode => "Dark mode",
-            Self::Airplane => "Airplane mode",
-            Self::Screenshot => "Screenshot",
+            Self::Wifi => crate::fl!("common-quick-wifi"),
+            Self::Bluetooth => crate::fl!("common-quick-bluetooth"),
+            Self::Keyboard => crate::fl!("common-quick-keyboard-light"),
+            Self::Microphone => crate::fl!("common-quick-microphone"),
+            Self::Quiet => crate::fl!("common-quick-dnd"),
+            Self::DarkMode => crate::fl!("common-quick-dark-mode"),
+            Self::Airplane => crate::fl!("common-quick-airplane"),
+            Self::Screenshot => crate::fl!("common-quick-screenshot"),
         }
     }
 

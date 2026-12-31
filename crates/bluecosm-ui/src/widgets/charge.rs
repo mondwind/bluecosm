@@ -86,54 +86,86 @@ const STOPS: [Option<u32>; 14] = [
     None,
 ];
 
+/// Power source context for away-timer summaries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerSource {
+    Always,
+    Battery,
+    PluggedIn,
+}
+
+impl PowerSource {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Always => "always",
+            Self::Battery => "battery",
+            Self::PluggedIn => "plugged",
+        }
+    }
+}
+
 impl Away {
     /// Whether the computer sleeps before the screen would turn off
     fn sleeps_first(self) -> bool {
         matches!((self.screen, self.sleep), (Some(screen), Some(sleep)) if sleep <= screen)
     }
 
-    /// What happens, after words for when it does
-    pub fn words(self, when: &str) -> String {
-        let what = match (self.screen, self.sleep) {
-            (None, None) => "the screen and the computer stay on.".to_owned(),
-            (None, Some(sleep)) => format!(
-                "the computer sleeps after {}, with the screen on until then.",
-                time_name(Some(sleep))
-            ),
-            (Some(_), Some(sleep)) if self.sleeps_first() => format!(
-                "the computer sleeps after {}, before the screen would turn off.",
-                time_name(Some(sleep))
-            ),
-            (Some(screen), None) => format!(
-                "the screen turns off after {} and the computer stays on.",
-                time_name(Some(screen))
-            ),
-            (Some(screen), Some(sleep)) => format!(
-                "the screen turns off after {} and the computer sleeps after {}.",
-                time_name(Some(screen)),
-                time_name(Some(sleep))
-            ),
-        };
-        format!("{when} you step away: {what}")
+    /// What happens when stepping away, localized for the given power source.
+    pub fn words(self, source: PowerSource) -> String {
+        let when = source.key();
+        match (self.screen, self.sleep) {
+            (None, None) => crate::fl!("common-charge-away-screen-and-sleep-on", when = when),
+            (None, Some(sleep)) => {
+                let sleep = time_name(Some(sleep));
+                crate::fl!(
+                    "common-charge-away-sleep-screen-on",
+                    when = when,
+                    sleep = sleep.as_str()
+                )
+            }
+            (Some(_), Some(sleep)) if self.sleeps_first() => {
+                let sleep = time_name(Some(sleep));
+                crate::fl!(
+                    "common-charge-away-sleep-first",
+                    when = when,
+                    sleep = sleep.as_str()
+                )
+            }
+            (Some(screen), None) => {
+                let screen = time_name(Some(screen));
+                crate::fl!(
+                    "common-charge-away-screen-only",
+                    when = when,
+                    screen = screen.as_str()
+                )
+            }
+            (Some(screen), Some(sleep)) => {
+                let screen = time_name(Some(screen));
+                let sleep = time_name(Some(sleep));
+                crate::fl!(
+                    "common-charge-away-screen-and-sleep",
+                    when = when,
+                    screen = screen.as_str(),
+                    sleep = sleep.as_str()
+                )
+            }
+        }
     }
 }
 
 /// The name of a time in milliseconds. None is never.
 pub fn time_name(time: Option<u32>) -> String {
     let Some(time) = time else {
-        return "Never".to_owned();
+        return crate::fl!("common-never");
     };
     let minutes = (time + MINUTE / 2) / MINUTE;
     if minutes > 0 && minutes.is_multiple_of(60) {
-        some((minutes / 60).into(), "hour")
+        let count = u64::from(minutes / 60);
+        crate::fl!("common-unit-hours", count = count)
     } else {
-        some(minutes.into(), "minute")
+        let count = u64::from(minutes);
+        crate::fl!("common-unit-minutes", count = count)
     }
-}
-
-fn some(count: u64, what: &str) -> String {
-    let more = if count == 1 { "" } else { "s" };
-    format!("{count} {what}{more}")
 }
 
 /// How long something still takes. From a day on, hours don't matter.
@@ -141,10 +173,21 @@ fn span(time: Duration) -> String {
     let minutes = (time.as_secs() + 30) / 60;
     let (hours, rest) = (minutes / 60, minutes % 60);
     match (hours, rest) {
-        (24.., _) => some((hours + 12) / 24, "day"),
-        (0, _) => some(minutes, "minute"),
-        (_, 0) => some(hours, "hour"),
-        _ => format!("{} and {}", some(hours, "hour"), some(rest, "minute")),
+        (24.., _) => {
+            let count = (hours + 12) / 24;
+            crate::fl!("common-unit-days", count = count)
+        }
+        (0, _) => crate::fl!("common-unit-minutes", count = minutes),
+        (_, 0) => crate::fl!("common-unit-hours", count = hours),
+        _ => {
+            let h = crate::fl!("common-unit-hours", count = hours);
+            let m = crate::fl!("common-unit-minutes", count = rest);
+            crate::fl!(
+                "common-charge-hours-and-minutes",
+                hours = h.as_str(),
+                minutes = m.as_str()
+            )
+        }
     }
 }
 
@@ -152,21 +195,32 @@ fn span(time: Duration) -> String {
 fn about(time: Duration) -> String {
     let tens = (time.as_secs() + 300) / 600;
     match (tens / 6, tens % 6 * 10) {
-        (0, 0) => "about 5 min".to_owned(),
-        (0, minutes) => format!("about {minutes} min"),
-        (hours, 0) => format!("about {hours} h"),
-        (hours, minutes) => format!("about {hours} h {minutes} min"),
+        (0, 0) => crate::fl!("common-charge-about-5-min"),
+        (0, minutes) => crate::fl!("common-charge-about-min", minutes = minutes),
+        (hours, 0) => crate::fl!("common-charge-about-h", hours = hours),
+        (hours, minutes) => {
+            crate::fl!(
+                "common-charge-about-h-min",
+                hours = hours,
+                minutes = minutes
+            )
+        }
     }
 }
 
 /// When a slot of the past was
 fn ago(index: usize) -> String {
     match SLOTS - 1 - index {
-        0 => "Now".to_owned(),
-        1 => "30 minutes ago".to_owned(),
-        2 => "1 hour ago".to_owned(),
-        halves if halves % 2 == 0 => format!("{} hours ago", halves / 2),
-        halves => format!("{}½ hours ago", halves / 2),
+        0 => crate::fl!("common-now"),
+        1 => crate::fl!("common-charge-ago-30m"),
+        halves if halves % 2 == 0 => {
+            let hours = halves / 2;
+            crate::fl!("common-charge-ago-hours", hours = hours)
+        }
+        halves => {
+            let hours = halves / 2;
+            crate::fl!("common-charge-ago-half-hours", hours = hours)
+        }
     }
 }
 
@@ -208,10 +262,16 @@ impl Colors {
     /// The charge of the computer
     pub fn battery<'a, M: 'a>(self, battery: &Battery) -> Element<'a, M> {
         let words = match (battery.flow, battery.left) {
-            (Flow::Full, _) => "Fully charged".to_owned(),
-            (Flow::Waiting, _) => "Not charging".to_owned(),
-            (Flow::Charging, Some(left)) => format!("{} until full", span(left)),
-            (Flow::Discharging, Some(left)) => format!("{} until empty", span(left)),
+            (Flow::Full, _) => crate::fl!("common-charge-full"),
+            (Flow::Waiting, _) => crate::fl!("common-charge-not-charging"),
+            (Flow::Charging, Some(left)) => {
+                let duration = span(left);
+                crate::fl!("common-charge-until-full", duration = duration.as_str())
+            }
+            (Flow::Discharging, Some(left)) => {
+                let duration = span(left);
+                crate::fl!("common-charge-until-empty", duration = duration.as_str())
+            }
             (Flow::Charging | Flow::Discharging, None) => String::new(),
         };
         let color = self.charge(battery.percent, battery.is_plugged_in());
@@ -219,9 +279,9 @@ impl Colors {
             .is_plugged_in()
             .then(|| self.sized(Icon::Plug, color, 13.0));
         let source = match battery.flow {
-            Flow::Discharging => "On battery",
-            Flow::Charging => "Charging",
-            Flow::Full | Flow::Waiting => "Plugged in",
+            Flow::Discharging => crate::fl!("common-charge-on-battery"),
+            Flow::Charging => crate::fl!("common-charge-charging"),
+            Flow::Full | Flow::Waiting => crate::fl!("common-charge-plugged-in"),
         };
         let percent = text(format!("{:.0}%", battery.percent))
             .size(30)
@@ -265,20 +325,36 @@ impl Colors {
         });
         let (words, tint) = match pointed.and_then(|index| Some((index, past.get(index)?))) {
             Some((index, Some((percent, _)))) => {
-                (format!("{}: {percent:.0}%", ago(index)), self.text)
+                let when = ago(index);
+                let percent = format!("{percent:.0}");
+                (
+                    crate::fl!(
+                        "common-charge-past-value",
+                        when = when.as_str(),
+                        percent = percent.as_str()
+                    ),
+                    self.text,
+                )
             }
-            Some((index, None)) => (format!("{}: not known", ago(index)), self.text),
-            None => ("Green while charging".to_owned(), self.quiet),
+            Some((index, None)) => {
+                let when = ago(index);
+                (
+                    crate::fl!("common-charge-past-unknown", when = when.as_str()),
+                    self.text,
+                )
+            }
+            None => (crate::fl!("common-charge-past-legend"), self.quiet),
         };
         let first = if self.is_narrow {
-            "12 h ago"
+            crate::fl!("common-charge-12h-ago-short")
         } else {
-            "12 hours ago"
+            crate::fl!("common-charge-12h-ago")
         };
         let words = row![
             container(self.words(first, 11.5, self.quiet)).width(Length::Fill),
             self.words(words, 11.5, tint),
-            container(self.words("Now", 11.5, self.quiet)).align_right(Length::Fill),
+            container(self.words(crate::fl!("common-now"), 11.5, self.quiet))
+                .align_right(Length::Fill),
         ];
         let bars = Bars {
             bars,
@@ -294,9 +370,21 @@ impl Colors {
     /// How much the battery still holds of what it held when it was new
     pub fn health<'a, M: 'a>(self, health: Health) -> Element<'a, M> {
         let (status, advice, color) = match health.percent {
-            80.0.. => ("Good", "Working as expected", GOOD),
-            60.0.. => ("Worn", "Runs shorter than when new", LOW),
-            _ => ("Replace soon", "Holds little charge", EMPTY),
+            80.0.. => (
+                crate::fl!("common-charge-health-good"),
+                crate::fl!("common-charge-health-good-note"),
+                GOOD,
+            ),
+            60.0.. => (
+                crate::fl!("common-charge-health-worn"),
+                crate::fl!("common-charge-health-worn-note"),
+                LOW,
+            ),
+            _ => (
+                crate::fl!("common-charge-health-replace"),
+                crate::fl!("common-charge-health-replace-note"),
+                EMPTY,
+            ),
         };
         let dot = container(space().width(8).height(8)).style(move |_: &Theme| {
             container::Style::default()
@@ -312,7 +400,10 @@ impl Colors {
             self.words(status, TEXT, self.text),
             container(self.words(advice, MEDIUM, self.quiet)).width(Length::Fill),
         ]
-        .push((!self.is_narrow).then(|| self.words("Capacity", MEDIUM, self.quiet)))
+        .push(
+            (!self.is_narrow)
+                .then(|| self.words(crate::fl!("common-charge-capacity"), MEDIUM, self.quiet)),
+        )
         .push(percent)
         .spacing(8)
         .align_y(Alignment::Center);
@@ -322,13 +413,20 @@ impl Colors {
             empty: self.unfilled(),
             waves: false,
         };
-        let holds = format!(
-            "Holds {:.1} Wh, {:.1} Wh when new",
-            health.holds, health.held
+        let holds_now = format!("{:.1}", health.holds);
+        let holds_new = format!("{:.1}", health.held);
+        let holds = crate::fl!(
+            "common-charge-holds",
+            holds = holds_now.as_str(),
+            new = holds_new.as_str()
         );
         let cycles = health.cycles.map(|cycles| {
             let count = u64::try_from(cycles).unwrap_or(0);
-            self.words(some(count, "charge cycle"), SMALL, self.quiet)
+            self.words(
+                crate::fl!("common-charge-cycles", count = count),
+                SMALL,
+                self.quiet,
+            )
         });
         let holds = container(self.words(holds, SMALL, self.quiet)).width(Length::Fill);
         let more: Element<'a, M> = if self.is_narrow {
@@ -344,12 +442,13 @@ impl Colors {
     /// Something else with a battery
     pub fn gadget<'a, M: 'a>(self, gadget: &Gadget) -> Element<'a, M> {
         let left = gadget.left.map(|left| {
-            let end = if gadget.flow == Flow::Charging {
-                "full"
+            let duration = span(left);
+            let label = if gadget.flow == Flow::Charging {
+                crate::fl!("common-charge-until-full", duration = duration.as_str())
             } else {
-                "empty"
+                crate::fl!("common-charge-until-empty", duration = duration.as_str())
             };
-            self.words(format!("{} until {end}", span(left)), MEDIUM, self.quiet)
+            self.words(label, MEDIUM, self.quiet)
         });
         let plugged_in = matches!(gadget.flow, Flow::Charging | Flow::Full);
         let line = Progress {
@@ -380,16 +479,16 @@ impl Colors {
 
     pub fn power_mode<'a, M: Clone + 'a>(self, mode: ModeRow<'a, M>) -> Element<'a, M> {
         let (icon, note) = match mode.mode {
-            Mode::Saver => (Icon::Leaf, "Reduced power usage and silent performance"),
-            Mode::Balanced => (Icon::Scale, "Quiet performance and moderate power usage"),
-            Mode::Performance => (Icon::Zap, "Peak performance and power usage"),
+            Mode::Saver => (Icon::Leaf, crate::fl!("common-charge-mode-saver")),
+            Mode::Balanced => (Icon::Scale, crate::fl!("common-charge-mode-balanced")),
+            Mode::Performance => (Icon::Zap, crate::fl!("common-charge-mode-fast")),
         };
         let on = mode.on;
         let ink = if on { self.accent } else { self.quiet };
         let (note, left) = match (mode.why, mode.left) {
             (Some(why), left) => (why.to_owned(), left),
             (None, Some(left)) if self.is_narrow => (about(left), None),
-            (None, left) => (note.to_owned(), left),
+            (None, left) => (note, left),
         };
         let left = left.map(|left| self.words(about(left), MEDIUM, self.quiet));
         let check: Element<'a, M> = if on {
@@ -1165,7 +1264,7 @@ mod tests {
                 screen: screen.map(|minutes| minutes * MINUTE),
                 sleep: sleep.map(|minutes| minutes * MINUTE),
             };
-            away.words("If")
+            away.words(PowerSource::Always)
         };
         assert!(words(Some(5), Some(20)).ends_with("and the computer sleeps after 20 minutes."));
         assert!(words(Some(30), Some(15)).contains("before the screen would turn off"));

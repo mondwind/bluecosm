@@ -378,14 +378,16 @@ impl Colors {
         done: M,
         parts: Vec<Element<'a, M>>,
     ) -> Element<'a, M> {
-        let done = button(container(self.words("Done", SMALL, self.accent)).center_y(28))
-            .on_press(done)
-            .padding([0, 12])
-            .style(move |_: &Theme, status| button::Style {
-                background: (status != button::Status::Active).then(|| self.hover.into()),
-                border: border::rounded(14),
-                ..button::Style::default()
-            });
+        let done = button(
+            container(self.words(crate::fl!("common-done"), SMALL, self.accent)).center_y(28),
+        )
+        .on_press(done)
+        .padding([0, 12])
+        .style(move |_: &Theme, status| button::Style {
+            background: (status != button::Status::Active).then(|| self.hover.into()),
+            border: border::rounded(14),
+            ..button::Style::default()
+        });
         let top = row![title, space().width(Length::Fill), done].align_y(Alignment::Center);
         let top = container(top).padding(iced::padding::left(INSET).right(6));
         let content = parts.into_iter().fold(column![top], |content, part| {
