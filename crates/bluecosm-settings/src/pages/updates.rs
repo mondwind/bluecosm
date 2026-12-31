@@ -4,6 +4,7 @@
 use std::time::Instant;
 
 use bluecosm_core::attempt::Line;
+use bluecosm_core::locale::region::Formats;
 use bluecosm_core::system::leftovers::{self, Leftovers, Room, size};
 use bluecosm_core::system::updates::{self, Error, Status, Version};
 use bluecosm_ui::kit::Colors;
@@ -12,15 +13,29 @@ use bluecosm_ui::widgets::page::{Group, Pill};
 use bluecosm_ui::widgets::versions::Standing;
 use iced::{Element, Task};
 
-use crate::{Found, Page};
+use crate::{Page, SearchItem};
 
-const AUTOMATIC: &str = "Automatic updates";
-
-pub const SETTINGS: &[Found] = &[
-    Found(Page::Updates, "Update now"),
-    Found(Page::Updates, AUTOMATIC),
-    Found(Page::Previous, "Go back to the previous version"),
-    Found(Page::Space, "Remove what isn’t used"),
+pub const SETTINGS: &[SearchItem] = &[
+    SearchItem {
+        page: Page::Updates,
+        en_name: "Update now",
+        localized: || crate::fl!("settings-updates-update-now"),
+    },
+    SearchItem {
+        page: Page::Updates,
+        en_name: "Automatic updates",
+        localized: || crate::fl!("settings-updates-automatic"),
+    },
+    SearchItem {
+        page: Page::Previous,
+        en_name: "Go back to the previous version",
+        localized: || crate::fl!("settings-updates-previous-action"),
+    },
+    SearchItem {
+        page: Page::Space,
+        en_name: "Remove what isn’t used",
+        localized: || crate::fl!("settings-updates-remove-unused"),
+    },
 ];
 
 /// How things stand, unless that can’t be read. It is large for a message.
@@ -85,6 +100,7 @@ impl Busy {
 }
 
 pub struct State {
+    formats: Formats,
     page: Option<Page>,
     /// None until it has been read
     status: Option<Status>,
@@ -113,6 +129,7 @@ fn find() -> Task<Message> {
 impl State {
     pub fn new() -> Self {
         Self {
+            formats: Formats::of_env(),
             page: None,
             status: None,
             automatic: false,
@@ -341,11 +358,19 @@ impl State {
             .is_some_and(|status| status.staged.is_some());
         let (title, words, buttons) = match question {
             Question::Restart => (
-                "Restart now?".to_owned(),
-                "Save your work first. All open apps will close.".to_owned(),
+                crate::fl!("settings-updates-restart-title"),
+                crate::fl!("settings-updates-restart-body"),
                 vec![
-                    kit.pill("Cancel", Pill::Plain, Some(Message::Cancel.into())),
-                    kit.pill("Restart", Pill::Main, Some(Message::Restart.into())),
+                    kit.pill(
+                        crate::fl!("settings-updates-cancel"),
+                        Pill::Plain,
+                        Some(Message::Cancel.into()),
+                    ),
+                    kit.pill(
+                        crate::fl!("settings-updates-restart"),
+                        Pill::Main,
+                        Some(Message::Restart.into()),
+                    ),
                 ],
             ),
             Question::Rollback if self.automatic => {
@@ -355,10 +380,14 @@ impl State {
                     crate::fl!("settings-rollback-pause-note")
                 };
                 (
-                    "Go back to the previous version?".to_owned(),
+                    crate::fl!("settings-updates-rollback-title"),
                     note,
                     vec![
-                        kit.pill("Cancel", Pill::Plain, Some(Message::Cancel.into())),
+                        kit.pill(
+                            crate::fl!("settings-updates-cancel"),
+                            Pill::Plain,
+                            Some(Message::Cancel.into()),
+                        ),
                         kit.pill(
                             crate::fl!("settings-rollback-keep-updates"),
                             Pill::Plain,
@@ -373,26 +402,39 @@ impl State {
                 )
             }
             Question::Rollback => (
-                "Go back to the previous version?".to_owned(),
+                crate::fl!("settings-updates-rollback-title"),
                 if drops {
-                    "It starts at the next restart, and the update that is ready is dropped. Your files and apps \
-                     stay as they are."
-                        .to_owned()
+                    crate::fl!("settings-updates-rollback-drops-body")
                 } else {
-                    "It starts at the next restart. Your files and apps stay as they are."
-                        .to_owned()
+                    crate::fl!("settings-updates-rollback-body")
                 },
                 vec![
-                    kit.pill("Cancel", Pill::Plain, Some(Message::Cancel.into())),
-                    kit.pill("Go back", Pill::Main, Some(Message::Rollback.into())),
+                    kit.pill(
+                        crate::fl!("settings-updates-cancel"),
+                        Pill::Plain,
+                        Some(Message::Cancel.into()),
+                    ),
+                    kit.pill(
+                        crate::fl!("settings-updates-go-back"),
+                        Pill::Main,
+                        Some(Message::Rollback.into()),
+                    ),
                 ],
             ),
             Question::CleanUp => (
-                "Remove what isn’t used?".to_owned(),
-                "Everything on this page goes. Flatpak downloads a part again if an app needs it later.".to_owned(),
+                crate::fl!("settings-updates-cleanup-title"),
+                crate::fl!("settings-updates-cleanup-body"),
                 vec![
-                    kit.pill("Cancel", Pill::Plain, Some(Message::Cancel.into())),
-                    kit.pill("Remove", Pill::Danger, Some(Message::CleanUp.into())),
+                    kit.pill(
+                        crate::fl!("settings-updates-cancel"),
+                        Pill::Plain,
+                        Some(Message::Cancel.into()),
+                    ),
+                    kit.pill(
+                        crate::fl!("settings-updates-remove"),
+                        Pill::Danger,
+                        Some(Message::CleanUp.into()),
+                    ),
                 ],
             ),
         };
@@ -406,55 +448,105 @@ impl State {
         Some(kit.under(kit.complaint(problem)))
     }
 
-    fn automatic<'a>(&self, kit: Colors, note: &'a str) -> Element<'a, crate::Message> {
+    fn automatic(&self, kit: Colors, note: String) -> Element<'_, crate::Message> {
         let set = Message::Automatic(!self.automatic).into();
-        kit.toggle(AUTOMATIC, Some(note.into()), self.automatic, set)
+        kit.toggle(
+            crate::fl!("settings-updates-automatic"),
+            Some(note.into()),
+            self.automatic,
+            set,
+        )
     }
 
     pub fn view(&self, kit: Colors, now: Instant) -> Element<'_, crate::Message> {
         let busy = self.busy.map(|(busy, _)| busy);
-        let button = |words, look, message: Message| {
+        let button = |words: String, look, message: Message| {
             kit.pill(words, look, busy.is_none().then(|| message.into()))
         };
-        let restart = || button("Restart", Pill::Main, Message::Ask(Question::Restart));
-        let check = || button("Check again", Pill::Plain, Message::Check);
+        let restart = || {
+            button(
+                crate::fl!("settings-updates-restart"),
+                Pill::Main,
+                Message::Ask(Question::Restart),
+            )
+        };
+        let check = || {
+            button(
+                crate::fl!("settings-updates-check-again"),
+                Pill::Plain,
+                Message::Check,
+            )
+        };
         let unknown = Status::default();
         let status = self.status.as_ref().unwrap_or(&unknown);
 
         let (title, words, buttons) = match busy {
-            Some(Busy::Loading) => ("Reading the system’s version", String::new(), vec![]),
-            Some(Busy::Checking) => ("Looking for updates", String::new(), vec![]),
+            Some(Busy::Loading) => (
+                crate::fl!("settings-updates-loading"),
+                String::new(),
+                vec![],
+            ),
+            Some(Busy::Checking) => (
+                crate::fl!("settings-updates-checking"),
+                String::new(),
+                vec![],
+            ),
             Some(Busy::Updating) => (
-                "Updating",
-                "This can take a while. You can keep working, or close this window.".to_owned(),
+                crate::fl!("settings-updates-updating"),
+                crate::fl!("settings-updates-updating-body"),
                 vec![],
             ),
             _ if status.rollback_queued => (
-                "The previous version starts next",
-                "Restart to use it. “Previous version” below can undo this.".to_owned(),
+                crate::fl!("settings-updates-rollback-queued-title"),
+                crate::fl!("settings-updates-rollback-queued-body"),
                 vec![restart()],
             ),
             _ => {
                 if let Some(staged) = &status.staged {
-                    let words = format!("{} is ready.", describe(staged));
-                    let title = "Restart to finish updating";
+                    let version = describe(staged);
+                    let words =
+                        crate::fl!("settings-updates-staged-body", version = version.as_str());
+                    let title = crate::fl!("settings-updates-staged-title");
                     (title, words, vec![restart(), check()])
                 } else if let Some(available) = &status.available {
-                    let words = format!("{}.", describe(available));
-                    let update = button("Update now", Pill::Main, Message::Update);
-                    ("An update is available", words, vec![update, check()])
+                    let version = describe(available);
+                    let words = crate::fl!(
+                        "settings-updates-available-body",
+                        version = version.as_str()
+                    );
+                    let update = button(
+                        crate::fl!("settings-updates-update-now"),
+                        Pill::Main,
+                        Message::Update,
+                    );
+                    (
+                        crate::fl!("settings-updates-available-title"),
+                        words,
+                        vec![update, check()],
+                    )
                 } else if status.is_local() {
-                    let words =
-                        "It was installed from an image on a PC, and not from the published one.";
-                    let title = "This system can’t find updates online";
-                    (title, words.to_owned(), vec![])
+                    (
+                        crate::fl!("settings-updates-local-title"),
+                        crate::fl!("settings-updates-local-body"),
+                        vec![],
+                    )
                 } else if status.booted.is_some() {
-                    let words = "Updating now also updates your apps.".to_owned();
-                    let update = button("Update now", Pill::Other, Message::Update);
-                    ("Bluecosm is up to date", words, vec![update, check()])
+                    let update = button(
+                        crate::fl!("settings-updates-update-now"),
+                        Pill::Other,
+                        Message::Update,
+                    );
+                    (
+                        crate::fl!("settings-updates-current-title"),
+                        crate::fl!("settings-updates-current-body"),
+                        vec![update, check()],
+                    )
                 } else {
-                    let title = "The system’s version isn’t known";
-                    (title, String::new(), vec![check()])
+                    (
+                        crate::fl!("settings-updates-unknown-title"),
+                        String::new(),
+                        vec![check()],
+                    )
                 }
             }
         };
@@ -463,7 +555,7 @@ impl State {
             Some(Busy::Loading | Busy::Checking | Busy::Updating | Busy::GoingBack)
         );
         let standing = kit.standing(Standing {
-            title: title.to_owned(),
+            title,
             words,
             line: self.line(now).filter(|_| runs),
             buttons,
@@ -476,10 +568,16 @@ impl State {
         top.extend(self.problem(kit));
 
         let previous = status.previous.as_ref();
-        let previous = previous.map_or("None yet".to_owned(), |version| version.name.clone());
+        let previous = previous.map_or_else(
+            || crate::fl!("settings-updates-previous-none"),
+            |version| version.name.clone(),
+        );
         let space = match &self.leftovers {
-            Some(leftovers) if !leftovers.is_empty() => format!("Up to {}", size(leftovers.size())),
-            Some(_) => "Nothing to remove".to_owned(),
+            Some(leftovers) if !leftovers.is_empty() => {
+                let amount = size(leftovers.size());
+                crate::fl!("settings-updates-space-up-to", size = amount.as_str())
+            }
+            Some(_) => crate::fl!("settings-updates-space-none"),
             None => String::new(),
         };
         let mut groups = vec![
@@ -490,10 +588,7 @@ impl State {
             Group {
                 title: None,
                 rows: vec![
-                    self.automatic(
-                        kit,
-                        "Every day, in the background. A new version starts at the next restart.",
-                    ),
+                    self.automatic(kit, crate::fl!("settings-updates-automatic-note")),
                     kit.inner_page(
                         Page::Previous.title(),
                         previous,
@@ -503,42 +598,56 @@ impl State {
                 ],
             },
         ];
-        groups.extend(
-            status
-                .booted
-                .as_ref()
-                .map(|booted| about(kit, "This system", booted, true)),
-        );
+        groups.extend(status.booted.as_ref().map(|booted| {
+            about(
+                kit,
+                crate::fl!("settings-updates-this-system"),
+                booted,
+                true,
+            )
+        }));
         kit.groups(groups)
     }
 
     pub fn view_previous(&self, kit: Colors, now: Instant) -> Element<'_, crate::Message> {
         let busy = self.busy.map(|(busy, _)| busy);
-        let button = |words, look, message: Message| {
+        let button = |words: String, look, message: Message| {
             kit.pill(words, look, busy.is_none().then(|| message.into()))
         };
         let unknown = Status::default();
         let status = self.status.as_ref().unwrap_or(&unknown);
         let (title, words, buttons) = match &status.previous {
-            _ if self.is_busy(Busy::Loading) => ("Reading the system’s version", "", vec![]),
+            _ if self.is_busy(Busy::Loading) => (
+                crate::fl!("settings-updates-loading"),
+                String::new(),
+                vec![],
+            ),
             None => (
-                "There is no previous version yet",
-                "The one that runs now becomes the previous version with the next update.",
+                crate::fl!("settings-updates-previous-empty-title"),
+                crate::fl!("settings-updates-previous-empty-body"),
                 vec![],
             ),
             Some(_) if status.rollback_queued => (
-                "The previous version starts next",
-                "Restart to use it, or stay with the version that runs now.",
+                crate::fl!("settings-updates-rollback-queued-title"),
+                crate::fl!("settings-updates-previous-queued-body"),
                 vec![
-                    button("Restart", Pill::Main, Message::Ask(Question::Restart)),
-                    button("Undo", Pill::Plain, Message::Rollback),
+                    button(
+                        crate::fl!("settings-updates-restart"),
+                        Pill::Main,
+                        Message::Ask(Question::Restart),
+                    ),
+                    button(
+                        crate::fl!("settings-updates-undo"),
+                        Pill::Plain,
+                        Message::Rollback,
+                    ),
                 ],
             ),
             Some(_) => (
-                "If an update broke something",
-                "You can go back to the version from before it. Your files and apps stay as they are.",
+                crate::fl!("settings-updates-previous-ready-title"),
+                crate::fl!("settings-updates-previous-ready-body"),
                 vec![button(
-                    "Go back",
+                    crate::fl!("settings-updates-go-back"),
                     Pill::Other,
                     Message::Ask(Question::Rollback),
                 )],
@@ -546,8 +655,8 @@ impl State {
         };
         let runs = matches!(busy, Some(Busy::Loading | Busy::GoingBack));
         let mut top = vec![kit.standing(Standing {
-            title: title.to_owned(),
-            words: words.to_owned(),
+            title,
+            words,
             line: self.line(now).filter(|_| runs),
             buttons,
         })];
@@ -564,19 +673,28 @@ impl State {
         if let Some(previous) = &status.previous {
             groups.push(Group {
                 title: None,
-                rows: vec![self.automatic(
-                    kit,
-                    "Turn this off to stay on the previous version. The next update would bring the newer one back.",
-                )],
+                rows: vec![self.automatic(kit, crate::fl!("settings-updates-previous-auto-note"))],
             });
             // Only of interest after changing to another image
             let differs = status
                 .booted
                 .as_ref()
                 .is_some_and(|booted| booted.image != previous.image);
-            groups.push(about(kit, "Previous version", previous, differs));
+            groups.push(about(
+                kit,
+                crate::fl!("settings-updates-previous-group"),
+                previous,
+                differs,
+            ));
             let booted = status.booted.as_ref();
-            groups.extend(booted.map(|booted| about(kit, "Running now", booted, differs)));
+            groups.extend(booted.map(|booted| {
+                about(
+                    kit,
+                    crate::fl!("settings-updates-running-now"),
+                    booted,
+                    differs,
+                )
+            }));
         }
         kit.groups(groups)
     }
@@ -588,29 +706,35 @@ impl State {
             .as_ref()
             .filter(|leftovers| !leftovers.is_empty());
         let (title, words) = match (&self.leftovers, leftovers) {
-            _ if is_cleaning => ("Removing".to_owned(), "This can take a minute."),
+            _ if is_cleaning => (
+                crate::fl!("settings-updates-space-removing"),
+                crate::fl!("settings-updates-space-removing-body"),
+            ),
             (None, _) if self.problem.is_none() => (
-                "Looking for what nothing uses".to_owned(),
-                "This can take a moment.",
+                crate::fl!("settings-updates-space-looking"),
+                crate::fl!("settings-updates-space-looking-body"),
             ),
-            (None, _) => ("Nothing to show".to_owned(), ""),
+            (None, _) => (crate::fl!("settings-updates-space-error"), String::new()),
             (_, None) => (
-                "Nothing to remove".to_owned(),
-                "Everything that Flatpak and podman keep is in use.",
+                crate::fl!("settings-updates-space-none"),
+                crate::fl!("settings-updates-space-clean-body"),
             ),
-            (_, Some(leftovers)) => (
-                format!("{} that nothing uses", size(leftovers.size())),
-                "No app and no container needs what is on this page. Your own files are never touched.",
-            ),
+            (_, Some(leftovers)) => {
+                let amount = size(leftovers.size());
+                (
+                    crate::fl!("settings-updates-space-found-title", size = amount.as_str()),
+                    crate::fl!("settings-updates-space-found-body"),
+                )
+            }
         };
         let remove = leftovers.filter(|_| !is_cleaning).map(|_| {
             let ask = self.busy.is_none();
             let ask = ask.then(|| Message::Ask(Question::CleanUp).into());
-            kit.pill("Remove all", Pill::Other, ask)
+            kit.pill(crate::fl!("settings-updates-remove-all"), Pill::Other, ask)
         });
         let mut top = vec![kit.standing(Standing {
             title,
-            words: words.to_owned(),
+            words,
             line: self.line(now).filter(|_| is_cleaning),
             buttons: remove.into_iter().collect(),
         })];
@@ -622,27 +746,34 @@ impl State {
         }];
         if let Some(leftovers) = leftovers {
             let runtimes = leftovers.runtimes.iter().map(|runtime| {
-                let version = format!("Version {}", runtime.version);
+                let version = crate::fl!(
+                    "settings-updates-version-label",
+                    version = runtime.version.as_str()
+                );
                 kit.noted(&runtime.name, version, kit.end_words(size(runtime.size)))
             });
             let runtimes: Vec<_> = runtimes.collect();
             if !runtimes.is_empty() {
                 groups.push(Group {
-                    title: Some("Parts of Flatpak".into()),
+                    title: Some(crate::fl!("settings-updates-flatpak-parts").into()),
                     rows: runtimes,
                 });
             }
             let images = leftovers.images;
             if images.count > 0 {
-                let count = match images.count {
-                    1 => "1 image".to_owned(),
-                    count => format!("{count} images"),
-                };
-                let note = format!("{count} left over from building with podman");
+                let count = u64::try_from(images.count).unwrap_or(0);
+                let shown = self
+                    .formats
+                    .number(i64::try_from(images.count).unwrap_or(0), 0);
+                let note = crate::fl!(
+                    "settings-updates-images-note",
+                    count = count,
+                    shown = shown.as_str()
+                );
                 groups.push(Group {
-                    title: Some("Containers".into()),
+                    title: Some(crate::fl!("settings-updates-containers").into()),
                     rows: vec![kit.noted(
-                        "Images without a name",
+                        crate::fl!("settings-updates-unnamed-images"),
                         note,
                         kit.end_words(size(images.size)),
                     )],
@@ -650,9 +781,15 @@ impl State {
             }
         }
         groups.extend(self.room.map(|room| {
-            let words = format!("{} free of {}", size(room.free), size(room.all));
+            let free = size(room.free);
+            let all = size(room.all);
+            let words = crate::fl!(
+                "settings-updates-disk-free",
+                free = free.as_str(),
+                all = all.as_str()
+            );
             Group {
-                title: Some("Disk".into()),
+                title: Some(crate::fl!("settings-updates-disk").into()),
                 rows: vec![kit.disk(words, room.used())],
             }
         }));
@@ -662,24 +799,40 @@ impl State {
 
 fn describe(version: &Version) -> String {
     if version.built.is_empty() {
-        format!("Version {}", version.name)
+        crate::fl!(
+            "settings-updates-version-label",
+            version = version.name.as_str()
+        )
     } else {
-        format!("Version {}, built {}", version.name, version.built)
+        crate::fl!(
+            "settings-updates-version-built",
+            version = version.name.as_str(),
+            built = version.built.as_str()
+        )
     }
 }
 
 fn about<'a>(
     kit: Colors,
-    title: &'static str,
+    title: String,
     version: &Version,
     has_image: bool,
 ) -> Group<'a, crate::Message> {
-    let mut rows = vec![kit.fact("Version", version.name.clone())];
+    let mut rows = vec![kit.fact(
+        crate::fl!("settings-updates-fact-version"),
+        version.name.clone(),
+    )];
     if !version.built.is_empty() {
-        rows.push(kit.fact("Built", version.built.clone()));
+        rows.push(kit.fact(
+            crate::fl!("settings-updates-fact-built"),
+            version.built.clone(),
+        ));
     }
     if has_image {
-        rows.push(kit.fact("Image", version.image.clone()));
+        rows.push(kit.fact(
+            crate::fl!("settings-updates-fact-image"),
+            version.image.clone(),
+        ));
     }
     Group {
         title: Some(title.into()),

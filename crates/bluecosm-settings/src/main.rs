@@ -166,7 +166,7 @@ impl Page {
             Self::Power => crate::fl!("settings-page-power"),
             Self::Keyboard => crate::fl!("settings-page-keyboard"),
             Self::Shortcuts => crate::fl!("settings-page-shortcuts"),
-            Self::ShortcutGroup(category) => category.name().to_owned(),
+            Self::ShortcutGroup(category) => category.name(),
             Self::Mouse(_) => crate::fl!("settings-page-mouse"),
             Self::Notifications => crate::fl!("settings-page-notifications"),
             Self::Apps => crate::fl!("settings-page-apps"),
@@ -203,7 +203,7 @@ impl Page {
             Self::Power => "Power & battery",
             Self::Keyboard => "Keyboard",
             Self::Shortcuts => "Keyboard shortcuts",
-            Self::ShortcutGroup(category) => category.name(),
+            Self::ShortcutGroup(category) => category.en_name(),
             Self::Mouse(_) => "Mouse & touchpad",
             Self::Notifications => "Notifications",
             Self::Apps => "Apps",
@@ -302,10 +302,6 @@ impl Page {
         matches!(self, Self::Appearance | Self::DarkTheme | Self::LightTheme)
     }
 }
-
-/// A setting that the search can find, and the page it is on
-#[derive(Clone, Copy)]
-pub struct Found(pub Page, pub &'static str);
 
 /// A localized setting entry for bilingual search (matches both localized and canonical English).
 pub struct SearchItem {
@@ -1538,13 +1534,6 @@ impl Window {
                         .map(|item| ((item.localized)(), item.en_name.to_owned(), item.page)),
                 );
             };
-            let push_found = |names: &mut Vec<(String, String, Page)>, items: Vec<Found>| {
-                names.extend(
-                    items
-                        .into_iter()
-                        .map(|Found(page, name)| (name.to_owned(), name.to_owned(), page)),
-                );
-            };
             match entry.page {
                 Page::Wifi => {
                     names.push((
@@ -1564,9 +1553,16 @@ impl Window {
                     );
                 }
                 Page::Bluetooth => {
-                    let devices = self.bluetooth.names().map(str::to_owned);
-                    let all = std::iter::once("Bluetooth on or off".to_owned()).chain(devices);
-                    names.extend(all.map(|name| (name.clone(), name, Page::Bluetooth)));
+                    names.push((
+                        crate::fl!("settings-bt-toggle"),
+                        "Bluetooth on or off".to_owned(),
+                        Page::Bluetooth,
+                    ));
+                    names.extend(
+                        self.bluetooth
+                            .names()
+                            .map(|name| (name.to_owned(), name.to_owned(), Page::Bluetooth)),
+                    );
                 }
                 Page::Network => {
                     names.push((
@@ -1587,41 +1583,52 @@ impl Window {
                 }
                 Page::Appearance => push_items(&mut names, &appearance::SETTINGS),
                 Page::Wallpaper => push_items(&mut names, &wallpaper::SETTINGS),
-                Page::Sound => push_found(&mut names, sound::SETTINGS.to_vec()),
-                Page::Power => push_found(&mut names, power::SETTINGS.to_vec()),
+                Page::Sound => push_items(&mut names, sound::SETTINGS),
+                Page::Power => push_items(&mut names, power::SETTINGS),
                 Page::Keyboard => {
-                    push_found(&mut names, keyboard::SETTINGS.to_vec());
+                    push_items(&mut names, keyboard::SETTINGS);
                     names.extend(Category::ALL.into_iter().flat_map(|category| {
-                        let actions = category.actions();
-                        let action_names = actions.iter().map(shortcuts::name).collect::<Vec<_>>();
                         let page = Page::ShortcutGroup(category);
-                        action_names
-                            .into_iter()
-                            .map(move |name| (name.clone(), name, page))
+                        category.actions().into_iter().map(move |action| {
+                            (shortcuts::name(&action), shortcuts::en_name(&action), page)
+                        })
                     }));
                 }
                 Page::Mouse(Tab::Mouse) => {
-                    push_found(&mut names, self.mouse.settings().copied().collect());
+                    names.extend(
+                        self.mouse
+                            .settings()
+                            .map(|item| ((item.localized)(), item.en_name.to_owned(), item.page)),
+                    );
                 }
-                Page::Time(_) => push_found(&mut names, time::State::settings().copied().collect()),
-                Page::Users => push_found(&mut names, self.users.settings().copied().collect()),
+                Page::Time(_) => {
+                    names.extend(
+                        time::State::settings()
+                            .map(|item| ((item.localized)(), item.en_name.to_owned(), item.page)),
+                    );
+                }
+                Page::Users => {
+                    names.extend(
+                        self.users
+                            .settings()
+                            .map(|item| ((item.localized)(), item.en_name.to_owned(), item.page)),
+                    );
+                }
                 Page::Windows(_) => push_items(&mut names, windows::SETTINGS),
-                Page::Displays => push_found(&mut names, displays::SETTINGS.to_vec()),
+                Page::Displays => push_items(&mut names, displays::SETTINGS),
                 Page::Panel(_) => {
                     push_items(&mut names, panel::SETTINGS);
                     push_items(&mut names, hub::SETTINGS);
                     push_items(&mut names, dock::SETTINGS);
                 }
-                Page::Updates => push_found(&mut names, updates::SETTINGS.to_vec()),
-                Page::About => push_found(&mut names, about::SETTINGS.to_vec()),
+                Page::Updates => push_items(&mut names, updates::SETTINGS),
+                Page::About => push_items(&mut names, about::SETTINGS),
                 Page::Apps => {
-                    names.extend(
-                        apps::State::settings().map(|(name, page)| (name.clone(), name, page)),
-                    );
-                    push_found(&mut names, extras::SETTINGS.to_vec());
+                    names.extend(apps::State::settings());
+                    push_items(&mut names, extras::SETTINGS);
                 }
-                Page::Notifications => push_found(&mut names, notifications::SETTINGS.to_vec()),
-                Page::Accessibility => push_found(&mut names, accessibility::SETTINGS.to_vec()),
+                Page::Notifications => push_items(&mut names, notifications::SETTINGS),
+                Page::Accessibility => push_items(&mut names, accessibility::SETTINGS),
                 _ => {}
             }
             names.retain(|(name, en_name, page)| {

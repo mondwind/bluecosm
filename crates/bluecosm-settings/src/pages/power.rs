@@ -14,18 +14,40 @@ use bluecosm_ui::widgets::page::Group;
 use iced::{Element, Subscription, Task, widget::column};
 use zbus::Connection;
 
-use crate::{Found, Page};
+use crate::{Page, SearchItem};
 
-const SCREEN: &str = "Turn off the screen after";
-const LOW: &str = "Save power when the battery is low";
 /// What the search finds
-pub const SETTINGS: &[Found] = &[
-    Found(Page::Power, "Battery"),
-    Found(Page::Power, "Battery health"),
-    Found(Page::Power, "Power mode"),
-    Found(Page::Power, LOW),
-    Found(Page::Power, SCREEN),
-    Found(Page::Power, "Automatic suspend"),
+pub const SETTINGS: &[SearchItem] = &[
+    SearchItem {
+        page: Page::Power,
+        en_name: "Battery",
+        localized: || crate::fl!("settings-power-battery"),
+    },
+    SearchItem {
+        page: Page::Power,
+        en_name: "Battery health",
+        localized: || crate::fl!("settings-power-health"),
+    },
+    SearchItem {
+        page: Page::Power,
+        en_name: "Power mode",
+        localized: || crate::fl!("settings-power-mode"),
+    },
+    SearchItem {
+        page: Page::Power,
+        en_name: "Save power when the battery is low",
+        localized: || crate::fl!("settings-power-save-low"),
+    },
+    SearchItem {
+        page: Page::Power,
+        en_name: "Turn off the screen after",
+        localized: || crate::fl!("settings-power-screen-off"),
+    },
+    SearchItem {
+        page: Page::Power,
+        en_name: "Automatic suspend",
+        localized: || crate::fl!("settings-power-suspend"),
+    },
 ];
 /// How often the page looks at the battery, and every how many times at its past
 const AGAIN: Duration = Duration::from_secs(2);
@@ -436,7 +458,7 @@ impl State {
             return column![].into();
         };
         let mut groups = Vec::new();
-        let mut group = |title: &'static str, rows| {
+        let mut group = |title: String, rows| {
             groups.push(Group {
                 title: Some(title.into()),
                 rows,
@@ -444,16 +466,25 @@ impl State {
         };
         let batteries = &reading.batteries;
         if let Some(own) = &batteries.own {
-            group("Battery", vec![kit.battery(own, &self.formats)]);
+            group(
+                crate::fl!("settings-power-battery"),
+                vec![kit.battery(own, &self.formats)],
+            );
             if let Some(past) = batteries.past {
                 let point = |pointed| Message::Point(pointed).into();
                 group(
-                    "Last 12 hours",
+                    crate::fl!(
+                        "settings-power-last-12h",
+                        hours = self.formats.number(12, 0)
+                    ),
                     vec![kit.past(past, self.pointed, &self.formats, point)],
                 );
             }
             if let Some(health) = own.health {
-                group("Battery health", vec![kit.health(health, &self.formats)]);
+                group(
+                    crate::fl!("settings-power-health"),
+                    vec![kit.health(health, &self.formats)],
+                );
             }
         }
         if !batteries.gadgets.is_empty() {
@@ -461,20 +492,19 @@ impl State {
                 .gadgets
                 .iter()
                 .map(|gadget| kit.gadget(gadget, &self.formats));
-            group("Connected devices", rows.collect());
+            group(crate::fl!("settings-power-devices"), rows.collect());
         }
-        group("Power mode", self.modes(kit, reading));
-        group("Power saving options", self.saving(kit, now));
+        group(crate::fl!("settings-power-mode"), self.modes(kit, reading));
+        group(crate::fl!("settings-power-saving"), self.saving(kit, now));
         if !self.lights.is_empty() {
-            group("Power button LED", self.lights(kit, now));
+            group(crate::fl!("settings-power-led"), self.lights(kit, now));
         }
         kit.groups(groups)
     }
 
     fn modes<'a>(&self, kit: Colors, reading: &Reading) -> Vec<Element<'a, crate::Message>> {
         let Some(power) = &reading.power else {
-            let words = "Backend not found. Install system76-power or power-profiles-daemon.";
-            return vec![kit.remark(words)];
+            return vec![kit.remark(crate::fl!("settings-power-no-backend"))];
         };
         let own = reading.batteries.own.as_ref();
         let left = own
@@ -486,9 +516,9 @@ impl State {
             .map(|&mode| {
                 let on = mode == power.mode;
                 let why = if on && reading.before.is_some() {
-                    Some("On until you plug in, because the battery is low")
+                    Some(crate::fl!("settings-power-why-low").into())
                 } else if on && self.is_back {
-                    Some("Back on now that you are plugged in")
+                    Some(crate::fl!("settings-power-why-back").into())
                 } else {
                     None
                 };
@@ -505,12 +535,20 @@ impl State {
             })
             .collect();
         if own.is_some() && power.modes.contains(&Mode::Saver) {
-            rows.push(kit.toggle(
-                LOW,
-                Some("Extended battery life below 20%, until you plug in".into()),
-                self.save_when_low,
-                Message::SaveWhenLow.into(),
-            ));
+            rows.push(
+                kit.toggle(
+                    crate::fl!("settings-power-save-low"),
+                    Some(
+                        crate::fl!(
+                            "settings-power-save-low-note",
+                            percent = self.formats.number(20, 0)
+                        )
+                        .into(),
+                    ),
+                    self.save_when_low,
+                    Message::SaveWhenLow.into(),
+                ),
+            );
         }
         rows
     }
@@ -539,18 +577,27 @@ impl State {
         let set = |away| Message::Away(away).into();
         let mut rows = vec![kit.away(away.words(source, &self.formats), away, set)];
         let suspend = if has_battery {
-            "Automatic suspend when plugged in"
+            crate::fl!("settings-power-suspend-plugged")
         } else {
-            "Automatic suspend"
+            crate::fl!("settings-power-suspend")
         };
         let (screen_times, sleep_times) = (&charge::SCREEN_TIMES[..], &charge::SLEEP_TIMES[..]);
         let mut all = vec![
-            (List::Screen, SCREEN, screen, screen_times),
+            (
+                List::Screen,
+                crate::fl!("settings-power-screen-off"),
+                screen,
+                screen_times,
+            ),
             (List::PluggedIn, suspend, plugged_in, sleep_times),
         ];
         if has_battery {
-            let name = "Automatic suspend on battery power";
-            all.push((List::OnBattery, name, sleep_on_battery, sleep_times));
+            all.push((
+                List::OnBattery,
+                crate::fl!("settings-power-suspend-battery"),
+                sleep_on_battery,
+                sleep_times,
+            ));
         }
         for (list, name, time, times) in all {
             let open = self.open.at(&list, now);
@@ -574,9 +621,9 @@ impl State {
         let mut pulses = false;
         for &(at, light) in &self.lights {
             let name = match at {
-                LightAt::On => "Active brightness",
-                LightAt::Off => "Powered off brightness",
-                LightAt::Sleep => "Suspended brightness",
+                LightAt::On => crate::fl!("settings-power-led-on"),
+                LightAt::Off => crate::fl!("settings-power-led-off"),
+                LightAt::Sleep => crate::fl!("settings-power-led-sleep"),
             };
             if at == LightAt::Sleep {
                 pulses = light.pulse != 0;
@@ -584,11 +631,14 @@ impl State {
             let set = move |value| Message::Brightness(at, value).into();
             rows.push(kit.light(name, light.brightness.into(), LightAt::BRIGHTEST, set));
         }
-        let modes = [("Continuous", false), ("Pulse", true)];
+        let modes = [
+            (crate::fl!("settings-power-led-continuous"), false),
+            (crate::fl!("settings-power-led-pulse"), true),
+        ];
         let open = self.open.at(&List::Light, now);
-        let value = modes[usize::from(pulses)].0;
+        let value = modes[usize::from(pulses)].0.clone();
         let toggle = Message::Toggle(List::Light).into();
-        rows.push(kit.unfold("Suspended mode", value, open, toggle));
+        rows.push(kit.unfold(crate::fl!("settings-power-led-mode"), value, open, toggle));
         if open > 0.0 {
             let modes = modes
                 .map(|(name, pulse)| kit.pick(name, pulse == pulses, Message::Pulse(pulse).into()));
@@ -603,16 +653,22 @@ impl State {
         let pill = self.pill.filter(|_| shown > 0.0)?;
         let (words, action) = match pill {
             Pill::Low(percent) => (
-                format!("Battery is at {percent}%. Save power?"),
-                ("Switch", Message::Save.into()),
+                crate::fl!(
+                    "settings-power-pill-low",
+                    percent = self.formats.number(i64::from(percent), 0)
+                ),
+                (
+                    crate::fl!("settings-power-pill-switch"),
+                    Message::Save.into(),
+                ),
             ),
             Pill::Saves(before) => {
                 let keep = match before {
-                    Mode::Saver => "Keep Extended battery life",
-                    Mode::Balanced => "Keep Balanced",
-                    Mode::Performance => "Keep High performance",
+                    Mode::Saver => crate::fl!("settings-power-keep-saver"),
+                    Mode::Balanced => crate::fl!("settings-power-keep-balanced"),
+                    Mode::Performance => crate::fl!("settings-power-keep-fast"),
                 };
-                let words = "Battery low. Extended battery life is on.".to_owned();
+                let words = crate::fl!("settings-power-pill-saved");
                 (words, (keep, Message::Mode(before).into()))
             }
         };

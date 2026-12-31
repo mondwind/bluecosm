@@ -40,7 +40,7 @@ pub struct ModeRow<'a, M> {
     pub mode: Mode,
     pub on: bool,
     /// Why it is on, if there is a reason
-    pub why: Option<&'a str>,
+    pub why: Option<std::borrow::Cow<'a, str>>,
     /// How long the battery lasts in it, if that is known
     pub left: Option<Duration>,
     pub press: M,
@@ -547,9 +547,9 @@ impl Colors {
         let on = mode.on;
         let ink = if on { self.accent } else { self.quiet };
         let (note, left) = match (mode.why, mode.left) {
-            (Some(why), left) => (why.to_owned(), left),
-            (None, Some(left)) if self.is_narrow => (about(left, formats), None),
-            (None, left) => (note, left),
+            (Some(why), left) => (why, left),
+            (None, Some(left)) if self.is_narrow => (about(left, formats).into(), None),
+            (None, left) => (note.into(), left),
         };
         let left = left.map(|left| self.words(about(left, formats), MEDIUM, self.quiet));
         let check: Element<'a, M> = if on {
@@ -660,7 +660,7 @@ impl Colors {
     /// How bright a light is
     pub fn light<'a, M: 'a>(
         self,
-        name: &'a str,
+        name: impl iced::widget::text::IntoFragment<'a>,
         value: u32,
         most: u32,
         on_change: impl Fn(u32) -> M + 'a,

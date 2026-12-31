@@ -10,27 +10,64 @@ use bluecosm_ui::widgets::gallery::Offer;
 use bluecosm_ui::widgets::page::Group;
 use iced::{Element, Task, widget::operation};
 
-use crate::{Found, Page};
+use crate::{Page, SearchItem};
 
-const NAME: &str = "Device name";
-const NOTE: &str = "This name appears to other network or Bluetooth devices";
-const WRONG: &str = "Use letters, numbers and hyphens";
 const FIELD: &str = "about-name";
 const PILL: Duration = Duration::from_secs(6);
 /// How long after leaving the field its name is used, at most
 const LOOK: Duration = Duration::from_millis(300);
 
-pub const SETTINGS: &[Found] = &[
-    Found(Page::About, NAME),
-    Found(Page::About, "Hardware model"),
-    Found(Page::About, "Memory"),
-    Found(Page::About, "Processor"),
-    Found(Page::About, "Graphics"),
-    Found(Page::About, "Disk capacity"),
-    Found(Page::About, "Operating system"),
-    Found(Page::About, "Kernel version"),
-    Found(Page::About, "Desktop environment"),
-    Found(Page::About, "Windowing system"),
+pub const SETTINGS: &[SearchItem] = &[
+    SearchItem {
+        page: Page::About,
+        en_name: "Device name",
+        localized: || crate::fl!("settings-about-device-name"),
+    },
+    SearchItem {
+        page: Page::About,
+        en_name: "Hardware model",
+        localized: || crate::fl!("settings-about-model"),
+    },
+    SearchItem {
+        page: Page::About,
+        en_name: "Memory",
+        localized: || crate::fl!("settings-about-memory"),
+    },
+    SearchItem {
+        page: Page::About,
+        en_name: "Processor",
+        localized: || crate::fl!("settings-about-processor"),
+    },
+    SearchItem {
+        page: Page::About,
+        en_name: "Graphics",
+        localized: || crate::fl!("settings-about-graphics"),
+    },
+    SearchItem {
+        page: Page::About,
+        en_name: "Disk capacity",
+        localized: || crate::fl!("settings-about-disk"),
+    },
+    SearchItem {
+        page: Page::About,
+        en_name: "Operating system",
+        localized: || crate::fl!("settings-about-os"),
+    },
+    SearchItem {
+        page: Page::About,
+        en_name: "Kernel version",
+        localized: || crate::fl!("settings-about-kernel"),
+    },
+    SearchItem {
+        page: Page::About,
+        en_name: "Desktop environment",
+        localized: || crate::fl!("settings-about-desktop"),
+    },
+    SearchItem {
+        page: Page::About,
+        en_name: "Windowing system",
+        localized: || crate::fl!("settings-about-windowing"),
+    },
 ];
 
 #[derive(Debug, Clone)]
@@ -42,7 +79,7 @@ pub enum Message {
     /// Time to look whether the field is still in use
     Look,
     InUse(bool),
-    Done(Result<String, &'static str>),
+    Done(Result<String, String>),
     Dismiss,
     Late(u64),
 }
@@ -133,9 +170,9 @@ impl State {
             set.map(|()| name).map_err(|why| {
                 eprintln!("The device name wasn't changed: {why}");
                 if was_refused(&why) {
-                    "That needs an administrator’s password"
+                    crate::fl!("settings-about-err-admin")
                 } else {
-                    "The device name wasn’t changed"
+                    crate::fl!("settings-about-err-change")
                 }
             })
         };
@@ -175,14 +212,14 @@ impl State {
                 self.is_busy = false;
                 self.note = match done {
                     Ok(name) => {
-                        let note = format!("This computer is now called {name}");
+                        let note = crate::fl!("settings-about-renamed", name = name.as_str());
                         self.name = name;
                         note
                     }
                     Err(why) => {
                         // Or it would ask for the password again
                         self.typed.clone_from(&self.name);
-                        why.to_owned()
+                        why
                     }
                 };
                 self.notes += 1;
@@ -199,44 +236,54 @@ impl State {
 
     pub fn view(&self, kit: Colors) -> Element<'_, crate::Message> {
         let wrong = self.is_changed() && !machine::is_name(&self.typed);
+        let name_label = crate::fl!("settings-about-device-name");
         let field = kit
-            .field(NAME, &self.typed)
+            .field(name_label.clone(), &self.typed)
             .on_change(|words| Message::Type(words).into())
             .on_submit(Message::Save.into())
             .id(FIELD);
         let machine = &self.machine;
-        let graphics = machine.graphics.iter().map(|card| ("Graphics", card));
+        let graphics_label = crate::fl!("settings-about-graphics");
+        let graphics = machine
+            .graphics
+            .iter()
+            .map(|card| (graphics_label.clone(), card));
         let hardware = [
-            ("Hardware model", &machine.model),
-            ("Memory", &machine.memory),
-            ("Processor", &machine.processor),
+            (crate::fl!("settings-about-model"), &machine.model),
+            (crate::fl!("settings-about-memory"), &machine.memory),
+            (crate::fl!("settings-about-processor"), &machine.processor),
         ];
         let hardware = hardware
             .into_iter()
             .chain(graphics)
-            .chain([("Disk capacity", &machine.disks)]);
+            .chain([(crate::fl!("settings-about-disk"), &machine.disks)]);
         let system = [
-            ("Operating system", &machine.system),
-            ("Operating system architecture", &machine.architecture),
-            ("Kernel version", &machine.kernel),
-            ("Desktop environment", &machine.desktop),
-            ("Windowing system", &machine.windowing),
+            (crate::fl!("settings-about-os"), &machine.system),
+            (crate::fl!("settings-about-arch"), &machine.architecture),
+            (crate::fl!("settings-about-kernel"), &machine.kernel),
+            (crate::fl!("settings-about-desktop"), &machine.desktop),
+            (crate::fl!("settings-about-windowing"), &machine.windowing),
         ];
         // What the system doesn't say has no row
-        let fact = |(name, value): (&'static str, &'_ String)| {
+        let fact = |(name, value): (String, &'_ String)| {
             (!value.is_empty()).then(|| kit.fact(name, value.clone()))
         };
         kit.groups([
             Group {
                 title: None,
-                rows: vec![kit.named_field(NAME, NOTE, wrong.then_some(WRONG.into()), field)],
+                rows: vec![kit.named_field(
+                    name_label,
+                    crate::fl!("settings-about-device-name-note"),
+                    wrong.then(|| crate::fl!("settings-about-device-name-wrong").into()),
+                    field,
+                )],
             },
             Group {
-                title: Some("Hardware".into()),
+                title: Some(crate::fl!("settings-about-hardware").into()),
                 rows: hardware.filter_map(fact).collect(),
             },
             Group {
-                title: Some("Operating system".into()),
+                title: Some(crate::fl!("settings-about-os").into()),
                 rows: system.into_iter().filter_map(fact).collect(),
             },
         ])

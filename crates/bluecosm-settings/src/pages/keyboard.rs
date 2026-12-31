@@ -12,6 +12,7 @@ use bluecosm_core::hardware::keyboard::{
     CAPS, COMPOSES, Caps, DELAY, Jobs, Key, LEVELS, Layout, Letters, NUMLOCK, Numlock, RATE,
     Source, Typing, layouts, letters,
 };
+use bluecosm_core::locale::region::Formats;
 use bluecosm_ui::kit::Colors;
 use bluecosm_ui::motion::{Motion, Shown};
 use bluecosm_ui::services::seat;
@@ -25,31 +26,90 @@ use iced::{
     window,
 };
 
-use crate::{Found, Page};
+use crate::{Page, SearchItem};
 
-const LEVEL: &str = "Alternate characters key";
-const COMPOSE: &str = "Compose key";
-const CAPS_LOCK: &str = "Caps Lock key";
-const COMPOSE_NOTE: &str = "The compose key allows a wide variety of characters to be entered. To \
-                            use it, press compose and then a sequence of characters.";
-const REPEAT_DELAY: &str = "Repeat delay";
-const REPEAT_RATE: &str = "Repeat rate";
-const NUMLOCKS: [(Numlock, &str); 3] = [
-    (Numlock::BootOff, "Off"),
-    (Numlock::BootOn, "On"),
-    (Numlock::LastBoot, "Last boot"),
-];
+fn key_label(key: Key) -> String {
+    match key {
+        Key::CapsLock => crate::fl!("settings-kbd-key-caps-lock"),
+        Key::LeftAlt => crate::fl!("settings-kbd-key-left-alt"),
+        Key::RightAlt => crate::fl!("settings-kbd-key-right-alt"),
+        Key::LeftSuper => crate::fl!("settings-kbd-key-left-super"),
+        Key::RightSuper => crate::fl!("settings-kbd-key-right-super"),
+        Key::LeftCtrl => crate::fl!("settings-kbd-key-left-ctrl"),
+        Key::RightCtrl => crate::fl!("settings-kbd-key-right-ctrl"),
+        Key::Menu => crate::fl!("settings-kbd-key-menu"),
+        Key::ScrollLock => crate::fl!("settings-kbd-key-scroll-lock"),
+        Key::PrintScreen => crate::fl!("settings-kbd-key-print-screen"),
+    }
+}
+
+fn caps_label(caps: Caps) -> String {
+    match caps {
+        Caps::Escape => crate::fl!("settings-kbd-caps-escape"),
+        Caps::SwapEscape => crate::fl!("settings-kbd-caps-swap-escape"),
+        Caps::Backspace => crate::fl!("settings-kbd-caps-backspace"),
+        Caps::Super => crate::fl!("settings-kbd-caps-super"),
+        Caps::Control => crate::fl!("settings-kbd-caps-control"),
+        Caps::SwapControl => crate::fl!("settings-kbd-caps-swap-control"),
+    }
+}
+
+fn numlock_label(state: Numlock) -> String {
+    match state {
+        Numlock::BootOff => crate::fl!("settings-kbd-numlock-off"),
+        Numlock::BootOn => crate::fl!("settings-kbd-numlock-on"),
+        Numlock::LastBoot => crate::fl!("settings-kbd-numlock-last"),
+    }
+}
+
+const NUMLOCKS: [Numlock; 3] = [Numlock::BootOff, Numlock::BootOn, Numlock::LastBoot];
 /// What the search finds. It finds the shortcuts too.
-pub const SETTINGS: &[Found] = &[
-    Found(Page::Keyboard, "Input Sources"),
-    Found(Page::Keyboard, "Add input source"),
-    Found(Page::Keyboard, LEVEL),
-    Found(Page::Keyboard, COMPOSE),
-    Found(Page::Keyboard, CAPS_LOCK),
-    Found(Page::Keyboard, REPEAT_DELAY),
-    Found(Page::Keyboard, REPEAT_RATE),
-    Found(Page::Keyboard, "Numlock"),
-    Found(Page::Shortcuts, "Keyboard shortcuts"),
+pub const SETTINGS: &[SearchItem] = &[
+    SearchItem {
+        page: Page::Keyboard,
+        en_name: "Input Sources",
+        localized: || crate::fl!("settings-kbd-input-sources"),
+    },
+    SearchItem {
+        page: Page::Keyboard,
+        en_name: "Add input source",
+        localized: || crate::fl!("settings-kbd-add-source"),
+    },
+    SearchItem {
+        page: Page::Keyboard,
+        en_name: "Alternate characters key",
+        localized: || crate::fl!("settings-kbd-level"),
+    },
+    SearchItem {
+        page: Page::Keyboard,
+        en_name: "Compose key",
+        localized: || crate::fl!("settings-kbd-compose"),
+    },
+    SearchItem {
+        page: Page::Keyboard,
+        en_name: "Caps Lock key",
+        localized: || crate::fl!("settings-kbd-caps"),
+    },
+    SearchItem {
+        page: Page::Keyboard,
+        en_name: "Repeat delay",
+        localized: || crate::fl!("settings-kbd-repeat-delay"),
+    },
+    SearchItem {
+        page: Page::Keyboard,
+        en_name: "Repeat rate",
+        localized: || crate::fl!("settings-kbd-repeat-rate"),
+    },
+    SearchItem {
+        page: Page::Keyboard,
+        en_name: "Numlock",
+        localized: || crate::fl!("settings-kbd-numlock"),
+    },
+    SearchItem {
+        page: Page::Shortcuts,
+        en_name: "Keyboard shortcuts",
+        localized: || crate::fl!("settings-kbd-shortcuts"),
+    },
 ];
 const SEARCH: &str = "shortcut-search";
 /// Nothing has this name, so focusing it takes the cursor out of every field
@@ -157,6 +217,7 @@ struct Draft {
 }
 
 pub struct State {
+    formats: Formats,
     page: Option<Page>,
     /// Whether the page has ever been open. Only then does it need to know the layout in use.
     seen: bool,
@@ -203,6 +264,7 @@ impl State {
         let typing = Typing::read();
         let jobs = typing.jobs();
         Self {
+            formats: Formats::of_env(),
             page: None,
             seen: false,
             typing,
@@ -473,7 +535,7 @@ impl State {
         let Some(source) = self.typing.sources().into_iter().nth(place) else {
             return Task::none();
         };
-        self.switched = format!("Typing in {}", self.name(&source));
+        self.switched = crate::fl!("settings-kbd-typing-in", name = self.name(&source));
         self.switches += 1;
         self.pill.go(1.0, now);
         let switches = self.switches;
@@ -703,7 +765,7 @@ impl State {
                 let mut rows = self.shortcuts(self.all.of(category), kit, now);
                 if category == Category::Custom {
                     if rows.is_empty() {
-                        rows.push(kit.remark("No custom shortcuts"));
+                        rows.push(kit.remark(crate::fl!("settings-kbd-custom-empty")));
                     }
                     rows.extend(self.new_shortcut(kit, now));
                 }
@@ -714,20 +776,25 @@ impl State {
     }
 
     fn view_page(&self, kit: Colors, now: Instant) -> Element<'_, crate::Message> {
-        let group = |title: &'static str, rows| Group {
+        let group = |title: String, rows| Group {
             title: Some(title.into()),
             rows,
         };
-        let open = "View and customize shortcuts";
-        let shortcuts = kit.inner_page(open, "", crate::Message::Go(Page::Shortcuts));
-        let state = NUMLOCKS.iter().find(|(state, _)| *state == self.numlock);
-        let numlock = NUMLOCKS.map(|(state, name)| {
+        let shortcuts = kit.inner_page(
+            crate::fl!("settings-kbd-shortcuts-open"),
+            "",
+            crate::Message::Go(Page::Shortcuts),
+        );
+        let numlock = NUMLOCKS.map(|state| {
             let pick = Message::Numlock(state).into();
-            (name, state == self.numlock, pick)
+            (numlock_label(state), state == self.numlock, pick)
         });
         let numlock = self.fold(
             Fold::Numlock,
-            ("State on boot", state.map_or("Off", |(_, name)| name)),
+            (
+                crate::fl!("settings-kbd-numlock-state"),
+                numlock_label(self.numlock),
+            ),
             kit.picks(None, numlock),
             (kit, now),
         );
@@ -736,11 +803,17 @@ impl State {
                 title: None,
                 rows: vec![self.board(kit, now)],
             },
-            group("Input Sources", self.sources(kit, now)),
-            group("Special Character Entry", self.special_keys(kit, now)),
-            group("Keyboard shortcuts", vec![shortcuts]),
-            group("Typing", self.repeat(kit, now)),
-            group("Numlock", numlock),
+            group(
+                crate::fl!("settings-kbd-input-sources"),
+                self.sources(kit, now),
+            ),
+            group(
+                crate::fl!("settings-kbd-special"),
+                self.special_keys(kit, now),
+            ),
+            group(crate::fl!("settings-kbd-shortcuts"), vec![shortcuts]),
+            group(crate::fl!("settings-kbd-typing"), self.repeat(kit, now)),
+            group(crate::fl!("settings-kbd-numlock"), numlock),
         ])
     }
 
@@ -748,7 +821,7 @@ impl State {
     fn fold<'a>(
         &self,
         fold: Fold,
-        (name, value): (&'a str, &'a str),
+        (name, value): (String, String),
         content: Element<'a, crate::Message>,
         (kit, now): (Colors, Instant),
     ) -> Vec<Element<'a, crate::Message>> {
@@ -770,12 +843,11 @@ impl State {
         let caption = clash.unwrap_or_else(|| {
             let name = shown.as_ref().map_or("", |source| self.name(source));
             let in_use = sources.get(self.in_use).or(sources.first());
-            let preview = if shown.as_ref() == in_use {
-                ""
+            if shown.as_ref() == in_use {
+                name.to_owned()
             } else {
-                ", a preview"
-            };
-            format!("{name}{preview}")
+                crate::fl!("settings-kbd-preview", name = name)
+            }
         });
         kit.board(&Board {
             letters: shown
@@ -808,16 +880,31 @@ impl State {
             }));
             if open > 0.0 {
                 let choices = [
-                    ("Move up", place > 0, Message::Up(place)),
-                    ("Move down", place + 1 < count, Message::Down(place)),
-                    ("Remove", count > 1, Message::Remove(place)),
+                    (
+                        crate::fl!("settings-kbd-move-up"),
+                        place > 0,
+                        Message::Up(place),
+                    ),
+                    (
+                        crate::fl!("settings-kbd-move-down"),
+                        place + 1 < count,
+                        Message::Down(place),
+                    ),
+                    (
+                        crate::fl!("settings-kbd-remove"),
+                        count > 1,
+                        Message::Remove(place),
+                    ),
                 ];
                 let choices =
-                    choices.map(|(name, can, message)| (name, can.then(|| message.into())));
+                    choices.map(|(name, can, message)| (name.into(), can.then(|| message.into())));
                 rows.push(kit.slide(kit.choices(choices), open, opens));
             }
         }
-        rows.push(kit.add_row("Add input source", Message::Toggle(Fold::NewSource).into()));
+        rows.push(kit.add_row(
+            crate::fl!("settings-kbd-add-source"),
+            Message::Toggle(Fold::NewSource).into(),
+        ));
         let open = self.open.at(&Fold::NewSource, now);
         if open > 0.0 {
             let opens = self.open.current() == Some(&Fold::NewSource);
@@ -826,7 +913,7 @@ impl State {
         if count > 1 {
             let keys = self.all.first(&shortcuts::SWITCH_LAYOUT);
             if let Some(keys) = keys.as_ref().map(words) {
-                rows.push(kit.remark(format!("{keys} switches between them.")));
+                rows.push(kit.remark(crate::fl!("settings-kbd-switch-hint", keys = keys.as_str())));
             }
         }
         rows
@@ -846,7 +933,7 @@ impl State {
             leave: Message::Leave(layout.source.clone()).into(),
         });
         let field = kit
-            .field("Type to search...", &self.query)
+            .field(crate::fl!("settings-kbd-search-sources"), &self.query)
             .on_change(|words| Message::Find(words).into());
         let extended = (self.extended, Message::Extended.into());
         kit.new_sources(field, extended, rows.collect())
@@ -854,35 +941,53 @@ impl State {
 
     fn special_keys<'a>(&self, kit: Colors, now: Instant) -> Vec<Element<'a, crate::Message>> {
         let jobs = self.typing.jobs();
-        let none = "None";
+        let none = crate::fl!("settings-kbd-none");
         let level = LEVELS.map(|(key, _)| {
             let pick = Message::Level(Some(key)).into();
-            (key.name(), jobs.level == Some(key), pick)
+            (key_label(key), jobs.level == Some(key), pick)
         });
-        let no_level = (none, jobs.level.is_none(), Message::Level(None).into());
+        let no_level = (
+            none.clone(),
+            jobs.level.is_none(),
+            Message::Level(None).into(),
+        );
         let compose = COMPOSES.map(|(key, _)| {
             let pick = Message::Compose(Some(key)).into();
-            (key.name(), jobs.compose == Some(key), pick)
+            (key_label(key), jobs.compose == Some(key), pick)
         });
-        let no_compose = (none, jobs.compose.is_none(), Message::Compose(None).into());
+        let no_compose = (
+            none.clone(),
+            jobs.compose.is_none(),
+            Message::Compose(None).into(),
+        );
         let caps = CAPS.map(|(job, _)| {
             let pick = Message::Caps(Some(job)).into();
-            (job.name(), jobs.caps == Some(job), pick)
+            (caps_label(job), jobs.caps == Some(job), pick)
         });
-        let usual = Key::CapsLock.name();
-        let no_caps = (usual, jobs.caps.is_none(), Message::Caps(None).into());
+        let usual = key_label(Key::CapsLock);
+        let no_caps = (
+            usual.clone(),
+            jobs.caps.is_none(),
+            Message::Caps(None).into(),
+        );
 
         let mut rows = self.fold(
             Fold::Level,
-            (LEVEL, jobs.level.map_or(none, Key::name)),
+            (
+                crate::fl!("settings-kbd-level"),
+                jobs.level.map_or_else(|| none.clone(), key_label),
+            ),
             kit.picks(None, std::iter::once(no_level).chain(level)),
             (kit, now),
         );
         rows.extend(self.fold(
             Fold::Compose,
-            (COMPOSE, jobs.compose.map_or(none, Key::name)),
+            (
+                crate::fl!("settings-kbd-compose"),
+                jobs.compose.map_or_else(|| none.clone(), key_label),
+            ),
             kit.picks(
-                Some(COMPOSE_NOTE.into()),
+                Some(crate::fl!("settings-kbd-compose-note").into()),
                 std::iter::once(no_compose).chain(compose),
             ),
             (kit, now),
@@ -891,11 +996,11 @@ impl State {
         if shown > 0.0 {
             // On its way out, it keeps the key that it had
             let key = jobs.compose.or(self.before.compose);
-            let key = key.map_or("Compose", Key::name);
+            let key = key.map_or_else(|| crate::fl!("settings-kbd-compose-fallback"), key_label);
             let examples = [("O", "C", "©"), ("'", "E", "é"), ("=", "E", "€")];
             let examples = examples.map(|(first, second, gives)| {
                 (
-                    vec![key.to_owned(), first.to_owned(), second.to_owned()],
+                    vec![key.clone(), first.to_owned(), second.to_owned()],
                     gives,
                 )
             });
@@ -903,7 +1008,10 @@ impl State {
         }
         rows.extend(self.fold(
             Fold::Caps,
-            (CAPS_LOCK, jobs.caps.map_or(usual, Caps::name)),
+            (
+                crate::fl!("settings-kbd-caps"),
+                jobs.caps.map_or(usual, caps_label),
+            ),
             kit.picks(None, std::iter::once(no_caps).chain(caps)),
             (kit, now),
         ));
@@ -913,12 +1021,26 @@ impl State {
     fn repeat<'a>(&self, kit: Colors, now: Instant) -> Vec<Element<'a, crate::Message>> {
         let (delay, rate) = (self.typing.repeat_delay, self.typing.repeat_rate);
         vec![
-            kit.between_ends(REPEAT_DELAY, ["Short", "Long"], delay, DELAY, |delay| {
-                Message::Delay(delay).into()
-            }),
-            kit.between_ends(REPEAT_RATE, ["Slow", "Fast"], rate, RATE, |rate| {
-                Message::Rate(rate).into()
-            }),
+            kit.between_ends(
+                crate::fl!("settings-kbd-repeat-delay"),
+                [
+                    crate::fl!("settings-kbd-short"),
+                    crate::fl!("settings-kbd-long"),
+                ],
+                delay,
+                DELAY,
+                |delay| Message::Delay(delay).into(),
+            ),
+            kit.between_ends(
+                crate::fl!("settings-kbd-repeat-rate"),
+                [
+                    crate::fl!("settings-kbd-slow"),
+                    crate::fl!("settings-kbd-fast"),
+                ],
+                rate,
+                RATE,
+                |rate| Message::Rate(rate).into(),
+            ),
             kit.try_key(self.held_for(now), delay, rate, |held| {
                 Message::Hold(held).into()
             }),
@@ -926,7 +1048,7 @@ impl State {
     }
 
     fn view_shortcuts(&self, kit: Colors, now: Instant) -> Element<'_, crate::Message> {
-        let hint = "Type to search, or press a shortcut";
+        let hint = crate::fl!("settings-kbd-search-shortcuts");
         let field = kit
             .field(hint, &self.search)
             .id(SEARCH)
@@ -936,11 +1058,11 @@ impl State {
             let (name, category) = self
                 .all
                 .named_user_of(binding)
-                .unwrap_or_else(|| ("Nothing uses this yet".to_owned(), None));
+                .unwrap_or_else(|| (crate::fl!("settings-kbd-nothing-uses"), None));
             let open = user
                 .zip(category)
                 .map(|(action, category)| ShortcutMessage::Open(category, action.clone()).into());
-            let place = category.map_or("", Category::name);
+            let place = category.map_or_else(String::new, Category::name);
             kit.found(caps(binding), name, place, open)
         });
         let top = Group {
@@ -953,7 +1075,10 @@ impl State {
                 let all = self.all.of(category);
                 let changed = all.iter().filter(|shortcut| shortcut.is_changed).count();
                 let value = if changed > 0 {
-                    format!("{changed} modified")
+                    crate::fl!(
+                        "settings-kbd-modified",
+                        shown = self.formats.number(i64::try_from(changed).unwrap_or(0), 0)
+                    )
                 } else {
                     String::new()
                 };
@@ -971,12 +1096,14 @@ impl State {
             .flat_map(|category| self.all.of(category));
         let hits = all.filter(|shortcut| {
             let mut keys = shortcut.bindings.iter().map(words);
+            let en = shortcuts::en_name(&shortcut.action);
             shortcut.name.to_lowercase().contains(&query)
+                || en.to_lowercase().contains(&query)
                 || keys.any(|keys| keys.to_lowercase().contains(&query))
         });
         let mut rows = self.shortcuts(hits.collect(), kit, now);
         if rows.is_empty() {
-            rows.push(kit.remark("No shortcuts match your search."));
+            rows.push(kit.remark(crate::fl!("settings-kbd-shortcuts-empty")));
         }
         kit.groups([top, Group { title: None, rows }])
     }
@@ -1041,14 +1168,21 @@ impl State {
         let asked = asked.map(|(_, binding, name)| {
             let others = self.all.others(binding);
             let left = if others.is_empty() {
-                "be disabled".to_owned()
+                crate::fl!("settings-kbd-replace-disabled")
             } else {
-                let others: Vec<_> = others.iter().map(words).collect();
-                format!("only have {}", others.join(" and "))
+                let mut others = others.iter().map(words);
+                let first = others.next().unwrap_or_default();
+                let joined = others.fold(first, |a, b| {
+                    crate::fl!("settings-kbd-replace-and", a = a.as_str(), b = b.as_str())
+                });
+                crate::fl!("settings-kbd-replace-keep", others = joined.as_str())
             };
-            let question = format!(
-                "{} is used by {name}. If you replace it, {name} will {left}.",
-                words(binding)
+            let keys = words(binding);
+            let question = crate::fl!(
+                "settings-kbd-replace-question",
+                keys = keys.as_str(),
+                name = name.as_str(),
+                left = left.as_str()
             );
             kit.replace(
                 question,
@@ -1058,12 +1192,27 @@ impl State {
         });
         let remove = is_own.then(|| {
             let remove = ShortcutMessage::Remove(action.clone()).into();
-            ("Remove shortcut", remove)
+            (crate::fl!("settings-kbd-remove-shortcut").into(), remove)
         });
-        let reset = is_changed.then(|| ("Reset to default", ShortcutMessage::Reset(action).into()));
-        let add = (!is_listening && !is_asked).then(|| ("Add another keybinding", record.into()));
+        let reset = is_changed.then(|| {
+            (
+                crate::fl!("settings-kbd-reset-default").into(),
+                ShortcutMessage::Reset(action).into(),
+            )
+        });
+        let add = (!is_listening && !is_asked).then(|| {
+            (
+                crate::fl!("settings-kbd-add-keybinding").into(),
+                record.into(),
+            )
+        });
         let buttons = kit.panel_buttons(remove, reset.into_iter().chain(add));
-        let command = command.map(|command| kit.explain(format!("Command: {command}")));
+        let command = command.map(|command| {
+            kit.explain(crate::fl!(
+                "settings-kbd-command-line",
+                command = command.as_str()
+            ))
+        });
         let content = column![]
             .push(command)
             .extend(rows)
@@ -1076,7 +1225,7 @@ impl State {
 
     fn new_shortcut(&self, kit: Colors, now: Instant) -> Vec<Element<'_, crate::Message>> {
         let toggle = Message::Toggle(Fold::NewShortcut).into();
-        let mut rows = vec![kit.add_row("Add shortcut", toggle)];
+        let mut rows = vec![kit.add_row(crate::fl!("settings-kbd-add-shortcut"), toggle)];
         let open = self.open.at(&Fold::NewShortcut, now);
         if open == 0.0 {
             return rows;
@@ -1093,20 +1242,25 @@ impl State {
         });
         let user = self.draft.binding.as_ref();
         let user = user.and_then(|binding| self.all.named_user_of(binding));
-        let warning = user.map(|(name, _)| kit.warning(format!("Used by {name}")));
+        let warning = user
+            .map(|(name, _)| kit.warning(crate::fl!("settings-kbd-used-by", name = name.as_str())));
         let save = self.finished().map(|_| ShortcutMessage::Save.into());
         let bottom = row![]
             .push(warning)
             .push(space().width(iced::Length::Fill))
-            .push(kit.pill("Cancel", Pill::Plain, Some(ShortcutMessage::Close.into())))
-            .push(kit.pill("Add", Pill::Main, save))
+            .push(kit.pill(
+                crate::fl!("settings-kbd-cancel"),
+                Pill::Plain,
+                Some(ShortcutMessage::Close.into()),
+            ))
+            .push(kit.pill(crate::fl!("settings-kbd-add"), Pill::Main, save))
             .spacing(8)
             .align_y(iced::Center);
         let form = column![
-            kit.label("Shortcut name"),
+            kit.label(crate::fl!("settings-kbd-shortcut-name")),
             kit.field("", &self.draft.name)
                 .on_change(|words| ShortcutMessage::Name(words).into()),
-            kit.label("Command"),
+            kit.label(crate::fl!("settings-kbd-command")),
             kit.field("", &self.draft.command)
                 .on_change(|words| ShortcutMessage::Command(words).into()),
             typed,

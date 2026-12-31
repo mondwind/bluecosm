@@ -7,6 +7,7 @@ use std::{
 };
 
 use bluecosm_core::hardware::x11::{self, Hearing, Keys, Scaling, Screens};
+use bluecosm_core::locale::region::Formats;
 use bluecosm_core::system::flatpak::{self, Package, Right, Rights};
 use bluecosm_ui::apps::{self, App};
 use bluecosm_ui::defaults::{self, Before, Defaults, Role};
@@ -20,23 +21,64 @@ use iced::{
     widget::{column, operation},
 };
 
-use crate::{Found, Page};
+use crate::{Page, SearchItem};
 
-const SCREEN: &str = "Preferred display for games and full screen X11 applications";
-const MOUSE: &str = "Mouse button events in X11 applications";
-const SHORTCUTS: &str = "Global shortcuts allows keystrokes and mouse button events performed in \
-     applications to be recognized by other applications for features like push-to-talk or push-to-mute. By \
-     default, Global shortcuts is disabled in X11 applications to ensure other applications can’t monitor for \
-     keyboard and mouse events containing sensitive information.";
 /// What the search finds, besides the default apps
-const SETTINGS: &[Found] = &[
-    Found(Page::Apps, "Applications launched when you log in"),
-    Found(Page::AllApps, "All apps"),
-    Found(Page::X11, "X11 window system application scaling"),
-    Found(Page::X11, SCREEN),
-    Found(Page::X11, "Global shortcuts in X11 applications"),
-    Found(Page::X11, MOUSE),
+const SETTINGS: &[SearchItem] = &[
+    SearchItem {
+        page: Page::Apps,
+        en_name: "Applications launched when you log in",
+        localized: || crate::fl!("settings-apps-startup"),
+    },
+    SearchItem {
+        page: Page::AllApps,
+        en_name: "All apps",
+        localized: || crate::fl!("settings-apps-all"),
+    },
+    SearchItem {
+        page: Page::X11,
+        en_name: "X11 window system application scaling",
+        localized: || crate::fl!("settings-apps-x11-scaling"),
+    },
+    SearchItem {
+        page: Page::X11,
+        en_name: "Preferred display for games and full screen X11 applications",
+        localized: || crate::fl!("settings-apps-x11-screen"),
+    },
+    SearchItem {
+        page: Page::X11,
+        en_name: "Global shortcuts in X11 applications",
+        localized: || crate::fl!("settings-apps-x11-shortcuts"),
+    },
+    SearchItem {
+        page: Page::X11,
+        en_name: "Mouse button events in X11 applications",
+        localized: || crate::fl!("settings-apps-x11-mouse"),
+    },
 ];
+
+fn right_name(right: Right) -> String {
+    match right {
+        Right::Files => crate::fl!("settings-apps-right-files"),
+        Right::Camera => crate::fl!("settings-apps-right-camera"),
+        Right::Sound => crate::fl!("settings-apps-right-sound"),
+        Right::Network => crate::fl!("settings-apps-right-network"),
+    }
+}
+
+fn role_en_name(role: Role) -> &'static str {
+    match role {
+        Role::Web => "Web browser",
+        Role::Files => "File manager",
+        Role::Mail => "Mail",
+        Role::Music => "Music",
+        Role::Video => "Video",
+        Role::Photos => "Photos",
+        Role::Calendar => "Calendar",
+        Role::Terminal => "Terminal",
+        Role::Text => "Text editor",
+    }
+}
 const NEW: &str = "new-app";
 const PILL: Duration = Duration::from_secs(6);
 
@@ -121,6 +163,7 @@ struct Type {
 }
 
 pub struct State {
+    formats: Formats,
     page: Option<Page>,
     /// None until it has been read for the first time
     reading: Option<Reading>,
@@ -190,6 +233,7 @@ fn ending(typed: &str) -> String {
 impl State {
     pub fn new() -> Self {
         Self {
+            formats: Formats::of_env(),
             page: None,
             reading: None,
             defaults: Defaults::default(),
@@ -281,12 +325,18 @@ impl State {
             || (self.asked.current().is_some() && self.asked.is_moving(now))
     }
 
-    pub fn settings() -> impl Iterator<Item = (String, Page)> {
-        let roles = Role::ALL.map(|role| (format!("Default app: {}", role.name()), Page::Apps));
-        let others = SETTINGS.iter();
-        roles
-            .into_iter()
-            .chain(others.map(|Found(page, name)| ((*name).to_owned(), *page)))
+    pub fn settings() -> impl Iterator<Item = (String, String, Page)> {
+        let roles = Role::ALL.map(|role| {
+            (
+                crate::fl!("settings-apps-default-entry", role = role.name()),
+                format!("Default app: {}", role_en_name(role)),
+                Page::Apps,
+            )
+        });
+        let others = SETTINGS
+            .iter()
+            .map(|item| ((item.localized)(), item.en_name.to_owned(), item.page));
+        roles.into_iter().chain(others)
     }
 
     // What there is
@@ -395,12 +445,19 @@ impl State {
                 let Some(app) = self.app(&id).filter(|_| !is_in_use) else {
                     return Task::none();
                 };
-                let verb = if role == Role::Terminal {
-                    "opens"
+                let note = if role == Role::Terminal {
+                    crate::fl!(
+                        "settings-apps-note-opens",
+                        things = role.things(),
+                        app = app.name.as_str()
+                    )
                 } else {
-                    "open in"
+                    crate::fl!(
+                        "settings-apps-note-open-in",
+                        things = role.things(),
+                        app = app.name.as_str()
+                    )
                 };
-                let note = format!("{} {verb} {}", role.things(), app.name);
                 let before = report(defaults::choose(role, app));
                 return self.chosen(note, before, now);
             }
@@ -414,7 +471,11 @@ impl State {
                 let Some(((ending, kind), app)) = kind.zip(self.app(&id)) else {
                     return Task::none();
                 };
-                let note = format!(".{ending} files open in {}", app.name);
+                let note = crate::fl!(
+                    "settings-apps-note-type-opens",
+                    ending = ending.as_str(),
+                    app = app.name.as_str()
+                );
                 let before = report(defaults::choose_for(&[kind], app));
                 return self.chosen(note, before, now);
             }
@@ -478,12 +539,20 @@ impl State {
                 let name = self.app(&id).map_or(id.clone(), |app| app.name.clone());
                 if !is_gone {
                     self.removing.retain(|app| *app != id);
-                    return self.tell(format!("{name} couldn't be removed"), None, now);
+                    return self.tell(
+                        crate::fl!("settings-apps-remove-failed", name = name.as_str()),
+                        None,
+                        now,
+                    );
                 }
                 if self.starts(&id) {
                     self.stop(&id);
                 }
-                let tell = self.tell(format!("{name} was removed"), None, now);
+                let tell = self.tell(
+                    crate::fl!("settings-apps-removed", name = name.as_str()),
+                    None,
+                    now,
+                );
                 return Task::batch([tell, Self::read()]);
             }
             Message::Scale(scaling) => {
@@ -611,22 +680,25 @@ impl State {
             return column![].into();
         };
         let shown = reading.apps.iter().filter(|app| !app.is_hidden).count();
-        let group = |title: &'static str, rows| Group {
+        let group = |title: String, rows| Group {
             title: Some(title.into()),
             rows,
         };
         kit.groups([
-            group("Default apps", self.view_defaults(kit, now)),
             group(
-                "Applications launched when you log in",
+                crate::fl!("settings-apps-default-apps"),
+                self.view_defaults(kit, now),
+            ),
+            group(
+                crate::fl!("settings-apps-startup"),
                 self.view_starting(kit, reading, now),
             ),
             Group {
                 title: None,
                 rows: vec![
                     kit.inner_page(
-                        "All apps",
-                        shown.to_string(),
+                        crate::fl!("settings-apps-all"),
+                        self.formats.number(i64::try_from(shown).unwrap_or(0), 0),
                         crate::Message::Go(Page::AllApps),
                     ),
                     kit.inner_page(Page::Extras.title(), "", crate::Message::Go(Page::Extras)),
@@ -659,15 +731,18 @@ impl State {
             }));
         }
         let field = kit
-            .field("What opens a .pdf?", &self.typed)
+            .field(crate::fl!("settings-apps-type-placeholder"), &self.typed)
             .on_change(|words| Message::Type(words).into());
         rows.push(kit.typed_row(field));
         let shown = self.found_shown.at(now);
         if let Some(found) = self.found.as_ref().filter(|_| shown > 0.0) {
             let words = if found.choices.apps.is_empty() {
-                format!("Nothing is set up to open .{}", found.ending)
+                crate::fl!(
+                    "settings-apps-nothing-opens",
+                    ending = found.ending.as_str()
+                )
             } else {
-                format!(".{} opens with", found.ending)
+                crate::fl!("settings-apps-opens-with", ending = found.ending.as_str())
             };
             let apps = self.faces(&found.choices).map(|(app, is_in_use)| {
                 let choose = Message::ChooseForType(app.id.clone());
@@ -691,17 +766,30 @@ impl State {
             let question = Question::Stop(app.id.clone());
             rows.extend(self.question(kit, &question, now, || {
                 let answers = [
-                    ("Cancel", Message::Cancel.into()),
-                    ("Remove", Message::Stop(app.id.clone()).into()),
+                    (
+                        crate::fl!("settings-apps-cancel").into(),
+                        Message::Cancel.into(),
+                    ),
+                    (
+                        crate::fl!("settings-apps-remove").into(),
+                        Message::Stop(app.id.clone()).into(),
+                    ),
                 ];
-                let words = "Remove this startup application?";
-                kit.ask(format!("Remove {}?", app.name), words, answers)
+                let words = crate::fl!("settings-apps-startup-remove-body");
+                kit.ask(
+                    crate::fl!("settings-apps-remove-title", name = app.name.as_str()),
+                    words,
+                    answers,
+                )
             }));
         }
         if rows.is_empty() {
-            rows.push(kit.centered(None, "No startup applications added"));
+            rows.push(kit.centered(None, crate::fl!("settings-apps-startup-none")));
         }
-        rows.push(kit.add_row("Add app", Message::Toggle(List::New).into()));
+        rows.push(kit.add_row(
+            crate::fl!("settings-apps-add"),
+            Message::Toggle(List::New).into(),
+        ));
         rows.extend(self.slide(kit, &List::New, now, || {
             let search = self.new_search.trim().to_lowercase();
             let apps = reading.apps.iter().filter(|app| {
@@ -709,7 +797,7 @@ impl State {
             });
             let apps = apps.map(|app| (face(app), Message::Start(app.id.clone()).into()));
             let field = kit
-                .field("Search apps", &self.new_search)
+                .field(crate::fl!("settings-apps-search"), &self.new_search)
                 .on_change(|words| Message::SearchNew(words).into())
                 .id(NEW);
             kit.new_apps(field, apps.collect())
@@ -723,7 +811,7 @@ impl State {
         }
         let search = self.all_search.trim().to_lowercase();
         let field = kit
-            .field("Search apps", &self.all_search)
+            .field(crate::fl!("settings-apps-search"), &self.all_search)
             .on_change(|words| Message::SearchAll(words).into());
         let mut rows = Vec::new();
         let apps = self.apps().iter();
@@ -731,10 +819,10 @@ impl State {
             let list = List::App(app.id.clone());
             let package = self.package(app);
             let value = match package {
-                _ if self.removing.contains(&app.id) => "Removing…".to_owned(),
+                _ if self.removing.contains(&app.id) => crate::fl!("settings-apps-removing"),
                 Some((_, package)) => package.size.clone(),
-                None if app.is_own() => "Yours".to_owned(),
-                None => "System".to_owned(),
+                None if app.is_own() => crate::fl!("settings-apps-yours"),
+                None => crate::fl!("settings-apps-system"),
             };
             rows.push(kit.app(AppRow {
                 face: face(app),
@@ -746,15 +834,25 @@ impl State {
             let question = Question::Remove(app.id.clone());
             rows.extend(self.question(kit, &question, now, || {
                 let answers = [
-                    ("Keep it", Message::Cancel.into()),
-                    ("Remove", Message::Remove(app.id.clone()).into()),
+                    (
+                        crate::fl!("settings-apps-keep").into(),
+                        Message::Cancel.into(),
+                    ),
+                    (
+                        crate::fl!("settings-apps-remove").into(),
+                        Message::Remove(app.id.clone()).into(),
+                    ),
                 ];
-                let words = "The app is uninstalled. Your files stay.";
-                kit.under_name(kit.ask(format!("Remove {}?", app.name), words, answers))
+                let words = crate::fl!("settings-apps-remove-body");
+                kit.under_name(kit.ask(
+                    crate::fl!("settings-apps-remove-title", name = app.name.as_str()),
+                    words,
+                    answers,
+                ))
             }));
         }
         if rows.is_empty() {
-            rows.push(kit.centered(None, "No apps match your search."));
+            rows.push(kit.centered(None, crate::fl!("settings-apps-empty")));
         }
         kit.groups([
             Group {
@@ -772,28 +870,33 @@ impl State {
         });
         let opens: Vec<String> = opens.by_ref().map(|(role, _)| role.things()).collect();
         let opens = if opens.is_empty() {
-            "Not the default for anything".to_owned()
+            crate::fl!("settings-apps-default-none")
         } else {
-            format!("Opens: {}", opens.join(", "))
+            let list = opens.join(", ");
+            crate::fl!("settings-apps-opens-list", list = list.as_str())
         };
         let start = Message::ToggleStart(app.id.clone()).into();
-        let mut switches = vec![("Launch at login", self.starts(&app.id), start)];
+        let mut switches = vec![(
+            crate::fl!("settings-apps-launch-at-login").into(),
+            self.starts(&app.id),
+            start,
+        )];
         let package = self.package(app);
         let rights = package.and_then(|(name, _)| self.rights.get(name));
         if let Some(rights) = rights {
             switches.extend(Right::ALL.map(|right| {
                 let allow = Message::Allow(app.id.clone(), right);
-                (right.name(), rights.has(right), allow.into())
+                (right_name(right).into(), rights.has(right), allow.into())
             }));
         }
         let foot = match package {
-            Some(_) if rights.is_some() => "Changes count from its next start",
-            Some(_) => "Flatpak",
-            None if app.is_own() => "From your own apps folder",
-            None => "Comes with the system",
+            Some(_) if rights.is_some() => crate::fl!("settings-apps-foot-restart"),
+            Some(_) => crate::fl!("settings-apps-foot-flatpak"),
+            None if app.is_own() => crate::fl!("settings-apps-foot-own"),
+            None => crate::fl!("settings-apps-foot-system"),
         };
         let remove = package.map(|_| Message::AskRemove(app.id.clone()).into());
-        kit.about_app(opens, switches, foot.to_owned(), remove)
+        kit.about_app(opens, switches, foot, remove)
     }
 
     pub fn view_x11(&self, kit: Colors, now: Instant) -> Element<'_, crate::Message> {
@@ -804,58 +907,63 @@ impl State {
             compatible,
         };
         let caption = match self.scaling {
-            Scaling::Games => "Games fill the screen, windows may be a little larger",
-            Scaling::Apps => "Sharp windows, games may not fill the screen",
-            Scaling::Compatible => "X11 apps may look soft on sharp screens",
+            Scaling::Games => crate::fl!("settings-apps-x11-caption-games"),
+            Scaling::Apps => crate::fl!("settings-apps-x11-caption-apps"),
+            Scaling::Compatible => crate::fl!("settings-apps-x11-caption-compatible"),
         };
         let mut scaling = vec![kit.x11_looks(looks, caption)];
         let ways = [
             (
                 Scaling::Games,
-                "Optimize for gaming and full-screen apps",
-                "X11 applications may appear slightly larger/smaller compared to Wayland apps",
+                crate::fl!("settings-apps-x11-games"),
+                crate::fl!("settings-apps-x11-games-note"),
             ),
             (
                 Scaling::Apps,
-                "Optimize for applications",
-                "Games and full-screen X11 apps may not match your display resolution",
+                crate::fl!("settings-apps-x11-apps"),
+                crate::fl!("settings-apps-x11-apps-note"),
             ),
             (
                 Scaling::Compatible,
-                "Maximum compatibility mode",
-                "X11 applications may appear blurry on HiDPI screens",
+                crate::fl!("settings-apps-x11-compatible"),
+                crate::fl!("settings-apps-x11-compatible-note"),
             ),
         ];
         scaling.extend(ways.map(|(way, name, note)| {
             kit.pick_told(name, note, self.scaling == way, Message::Scale(way).into())
         }));
         let preferred = self.screens.preferred.as_deref();
+        let none_label = crate::fl!("settings-apps-x11-none");
         scaling.push(kit.unfold(
             if kit.narrow_words() {
-                "Preferred display"
+                crate::fl!("settings-apps-x11-screen-short")
             } else {
-                SCREEN
+                crate::fl!("settings-apps-x11-screen")
             },
-            preferred.unwrap_or("None"),
+            preferred.map_or_else(|| none_label.clone(), str::to_owned),
             self.open.at(&List::Screens, now),
             Message::Toggle(List::Screens).into(),
         ));
         scaling.extend(self.slide(kit, &List::Screens, now, || {
             let names = self.screens.names.iter().map(String::as_str);
-            let none = ("None", preferred.is_none(), Message::Prefer(None).into());
+            let none = (
+                none_label.clone(),
+                preferred.is_none(),
+                Message::Prefer(None).into(),
+            );
             let names = names.map(|name| {
                 let prefer = Message::Prefer(Some(name.to_owned()));
-                (name, preferred == Some(name), prefer.into())
+                (name.to_owned(), preferred == Some(name), prefer.into())
             });
             kit.picks(None, std::iter::once(none).chain(names))
         }));
         kit.groups([
             Group {
-                title: Some("X11 window system application scaling".into()),
+                title: Some(crate::fl!("settings-apps-x11-scaling").into()),
                 rows: scaling,
             },
             Group {
-                title: Some("Global shortcuts in X11 applications".into()),
+                title: Some(crate::fl!("settings-apps-x11-shortcuts").into()),
                 rows: self.view_hearing(kit, now),
             },
         ])
@@ -871,40 +979,50 @@ impl State {
             mouse,
         };
         let caption = match keys {
-            Keys::None => "X11 apps hear no keys meant for other apps",
-            Keys::Modifiers => "They hear Ctrl, Super, Alt and Shift",
-            Keys::Combinations => "They also hear other keys while Ctrl, Super or Alt is held",
-            Keys::All => "They hear every key, passwords included",
+            Keys::None => crate::fl!("settings-apps-x11-hear-caption-none"),
+            Keys::Modifiers => crate::fl!("settings-apps-x11-hear-caption-mods"),
+            Keys::Combinations => crate::fl!("settings-apps-x11-hear-caption-combos"),
+            Keys::All => crate::fl!("settings-apps-x11-hear-caption-all"),
         };
         let mut rows = vec![
-            kit.remark(SHORTCUTS),
+            kit.remark(crate::fl!("settings-apps-x11-shortcuts-note")),
             kit.x11_hears(heard, caption, keys == Keys::All),
         ];
         let choices = [
-            (Keys::None, "No keys"),
-            (Keys::Modifiers, "Modifiers (Super, Shift, Control, Alt)"),
+            (Keys::None, crate::fl!("settings-apps-x11-hear-none")),
+            (Keys::Modifiers, crate::fl!("settings-apps-x11-hear-mods")),
             (
                 Keys::Combinations,
-                "All keys while modifiers Super, Control or Alt are being pressed",
+                crate::fl!("settings-apps-x11-hear-combos"),
             ),
-            (Keys::All, "All keys"),
+            (Keys::All, crate::fl!("settings-apps-x11-hear-all")),
         ];
         rows.extend(
             choices
                 .map(|(choice, name)| kit.pick(name, keys == choice, Message::Hear(choice).into())),
         );
         rows.extend(self.question(kit, &Question::AllKeys, now, || {
-            let words = "Any X11 app could then read what you type elsewhere, passwords included.";
+            let words = crate::fl!("settings-apps-x11-hear-all-body");
             let answers = [
-                ("Cancel", Message::Cancel.into()),
-                ("Allow all keys", Message::HearAll.into()),
+                (
+                    crate::fl!("settings-apps-cancel").into(),
+                    Message::Cancel.into(),
+                ),
+                (
+                    crate::fl!("settings-apps-x11-hear-all-allow").into(),
+                    Message::HearAll.into(),
+                ),
             ];
-            kit.ask("Let X11 apps hear every key?".to_owned(), words, answers)
+            kit.ask(
+                crate::fl!("settings-apps-x11-hear-all-title"),
+                words,
+                answers,
+            )
         }));
         let mouse = if kit.narrow_words() {
-            "Mouse button events"
+            crate::fl!("settings-apps-x11-mouse-short")
         } else {
-            MOUSE
+            crate::fl!("settings-apps-x11-mouse")
         };
         rows.push(kit.toggle(mouse, None, self.hearing.pointer, Message::HearMouse.into()));
         rows
@@ -916,7 +1034,12 @@ impl State {
         let offer = Offer {
             words: self.note.clone(),
             dot: None,
-            action: undo.then(|| ("Undo".into(), Message::Undo.into())),
+            action: undo.then(|| {
+                (
+                    crate::fl!("settings-apps-undo").into(),
+                    Message::Undo.into(),
+                )
+            }),
             close: Some(Message::Dismiss.into()),
             left: None,
         };

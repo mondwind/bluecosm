@@ -50,7 +50,7 @@ pub struct LongList<'a, 'b, M> {
     /// Whether its rows can be added, and not chosen
     pub adds: bool,
     /// What it says if there are none
-    pub empty: &'static str,
+    pub empty: std::borrow::Cow<'a, str>,
     pub entry: &'b dyn Fn(usize) -> Entry<'a, M>,
 }
 
@@ -83,7 +83,7 @@ pub struct Elsewhere<M> {
 pub struct LanguageRow<'a, M> {
     pub number: usize,
     pub name: &'a str,
-    pub value: &'static str,
+    pub value: std::borrow::Cow<'a, str>,
     /// How far what can be done with it is open, and what opens it. None if there is nothing.
     pub open: Option<(f32, M)>,
 }
@@ -489,7 +489,7 @@ impl Colors {
     /// What can be done with a language. The last thing may take it away.
     pub fn language_actions<'a, M: Clone + 'a>(
         self,
-        actions: impl IntoIterator<Item = (&'a str, bool, M)>,
+        actions: impl IntoIterator<Item = (std::borrow::Cow<'a, str>, bool, M)>,
     ) -> Element<'a, M> {
         let actions = actions.into_iter().map(|(name, is_danger, message)| {
             let (words, fill) = if is_danger {
@@ -526,7 +526,7 @@ impl Colors {
     /// Switches that open under a row
     pub fn small_switches<'a, M: Clone + 'a>(
         self,
-        switches: impl IntoIterator<Item = (&'a str, bool, M)>,
+        switches: impl IntoIterator<Item = (std::borrow::Cow<'a, str>, bool, M)>,
     ) -> Element<'a, M> {
         let rows = switches.into_iter().map(|(name, on, message)| {
             let name = self.words(name, 13.0, self.text);
@@ -541,7 +541,7 @@ impl Colors {
     pub fn news<'a, M: Clone + 'a>(
         self,
         words: String,
-        (name, message): (&'a str, M),
+        (name, message): (std::borrow::Cow<'a, str>, M),
     ) -> Element<'a, M> {
         let words = text(words).size(MEDIUM).font(self.font).color(self.text);
         let name = text(name).size(MEDIUM).font(self.strong()).color(self.text);

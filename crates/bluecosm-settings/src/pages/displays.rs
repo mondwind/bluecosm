@@ -7,6 +7,7 @@ use std::{
 };
 
 use bluecosm_core::hardware::system::{self, System};
+use bluecosm_core::locale::region::Formats;
 use bluecosm_ui::kit::Colors;
 use bluecosm_ui::motion::{Motion, Shown};
 use bluecosm_ui::services::displays::{
@@ -17,33 +18,60 @@ use bluecosm_ui::widgets::gallery::Offer;
 use bluecosm_ui::widgets::page::Group;
 use iced::{Element, Rectangle, Task};
 
-use crate::{Found, Page};
+use crate::{Page, SearchItem};
 
-const ENABLE: &str = "Enable display";
-const MIRRORING: &str = "Mirroring";
-const RESOLUTION: &str = "Resolution";
-const RATE: &str = "Refresh rate";
-const ADAPTIVE: &str = "Variable refresh rate";
-const SCALE: &str = "Scale";
-const ORIENTATION: &str = "Orientation";
-const BRIGHTNESS: &str = "Brightness";
-const WHICH: &str = "Show which display is which";
 const NUMBERS: &str = "bluecosm-display-numbers";
 /// How long there is to answer, as in COSMIC
 const ANSWER: Duration = Duration::from_secs(10);
 /// How long the pill at the bottom stays
 const PILL: Duration = Duration::from_secs(5);
 
-pub const SETTINGS: &[Found] = &[
-    Found(Page::Displays, ENABLE),
-    Found(Page::Displays, MIRRORING),
-    Found(Page::Displays, RESOLUTION),
-    Found(Page::Displays, RATE),
-    Found(Page::Displays, ADAPTIVE),
-    Found(Page::Displays, SCALE),
-    Found(Page::Displays, ORIENTATION),
-    Found(Page::Displays, BRIGHTNESS),
-    Found(Page::Displays, WHICH),
+pub const SETTINGS: &[SearchItem] = &[
+    SearchItem {
+        page: Page::Displays,
+        en_name: "Enable display",
+        localized: || crate::fl!("settings-displays-enable"),
+    },
+    SearchItem {
+        page: Page::Displays,
+        en_name: "Mirroring",
+        localized: || crate::fl!("settings-displays-mirroring"),
+    },
+    SearchItem {
+        page: Page::Displays,
+        en_name: "Resolution",
+        localized: || crate::fl!("settings-displays-resolution"),
+    },
+    SearchItem {
+        page: Page::Displays,
+        en_name: "Refresh rate",
+        localized: || crate::fl!("settings-displays-rate"),
+    },
+    SearchItem {
+        page: Page::Displays,
+        en_name: "Variable refresh rate",
+        localized: || crate::fl!("settings-displays-adaptive"),
+    },
+    SearchItem {
+        page: Page::Displays,
+        en_name: "Scale",
+        localized: || crate::fl!("settings-displays-scale"),
+    },
+    SearchItem {
+        page: Page::Displays,
+        en_name: "Orientation",
+        localized: || crate::fl!("settings-displays-orientation"),
+    },
+    SearchItem {
+        page: Page::Displays,
+        en_name: "Brightness",
+        localized: || crate::fl!("settings-displays-brightness"),
+    },
+    SearchItem {
+        page: Page::Displays,
+        en_name: "Show which display is which",
+        localized: || crate::fl!("settings-displays-identify"),
+    },
 ];
 
 #[derive(Debug, Clone)]
@@ -101,6 +129,7 @@ impl From<Message> for crate::Message {
 type Choices = Vec<(String, bool, Message)>;
 
 pub struct State {
+    formats: Formats,
     is_here: bool,
     /// How they were set up when COSMIC last said so
     actual: Vec<Display>,
@@ -117,7 +146,7 @@ pub struct State {
     changes: u64,
     /// How they were when somebody took the line for the scale
     scaling: Option<Vec<Display>>,
-    problem: Option<&'static str>,
+    problem: Option<String>,
     open: Shown<Fold>,
 
     /// How everything was before the change in question
@@ -126,7 +155,7 @@ pub struct State {
     questions: u64,
     question: Motion,
 
-    note: &'static str,
+    note: String,
     noted: Instant,
     notes: u64,
     pill: Motion,
@@ -136,6 +165,7 @@ impl State {
     pub fn new() -> Self {
         let now = Instant::now();
         Self {
+            formats: Formats::of_env(),
             is_here: false,
             actual: Vec::new(),
             displays: Vec::new(),
@@ -152,7 +182,7 @@ impl State {
             asked: now,
             questions: 0,
             question: Motion::new(0.0, 180),
-            note: "",
+            note: String::new(),
             noted: now,
             notes: 0,
             pill: Motion::new(0.0, 220),
@@ -286,7 +316,7 @@ impl State {
         }
     }
 
-    fn tell(&mut self, note: &'static str, now: Instant) -> Task<Message> {
+    fn tell(&mut self, note: String, now: Instant) -> Task<Message> {
         self.note = note;
         self.noted = now;
         self.notes += 1;
@@ -307,13 +337,15 @@ impl State {
             Message::Listed(changes, list) => match list {
                 _ if changes != self.changes || self.scaling.is_some() => {}
                 Ok(list) => {
-                    self.problem = list.is_empty().then_some("No displays found");
+                    self.problem = list
+                        .is_empty()
+                        .then(|| crate::fl!("settings-displays-none"));
                     self.actual.clone_from(&list);
                     self.take(list);
                 }
                 Err(why) => {
                     eprintln!("The displays can't be listed: {why}");
-                    self.problem = Some("COSMIC doesn’t say which displays there are");
+                    self.problem = Some(crate::fl!("settings-displays-err-list"));
                 }
             },
             Message::Changed(result, actual) => {
@@ -326,7 +358,10 @@ impl State {
                 if let Err(why) = result {
                     eprintln!("The displays didn't change: {why}");
                     let back = self.revert(now);
-                    return Task::batch([back, self.tell("That didn’t work", now)]);
+                    return Task::batch([
+                        back,
+                        self.tell(crate::fl!("settings-displays-err-change"), now),
+                    ]);
                 }
             }
             Message::Choose(id) => {
@@ -385,7 +420,7 @@ impl State {
             Message::Revert => return self.revert(now),
             Message::TimeUp(question) if question == self.questions && self.before.is_some() => {
                 let back = self.revert(now);
-                let tell = self.tell("Display settings were reverted", now);
+                let tell = self.tell(crate::fl!("settings-displays-reverted"), now);
                 return Task::batch([back, tell]);
             }
             Message::Dismiss(notes) if notes == self.notes => self.pill.go(0.0, now),
@@ -470,7 +505,7 @@ impl State {
             .numbered()
             .map(|(display, number, is_chosen)| Tile {
                 name: if number.contains('·') {
-                    "Same picture".to_owned()
+                    crate::fl!("settings-displays-same-picture")
                 } else {
                     display.short_name()
                 },
@@ -492,14 +527,23 @@ impl State {
             .iter()
             .any(|display| display.mirrors.is_some());
         let caption = if !off.is_empty() {
-            let verb = if off.len() == 1 { "is" } else { "are" };
-            format!("{} {verb} off", off.join(" and "))
+            if off.len() == 1 {
+                crate::fl!("settings-displays-off-one", displays = off[0].as_str())
+            } else {
+                let mut iter = off.into_iter();
+                let first = iter.next().unwrap_or_default();
+                let displays = iter.fold(first, |a, b| {
+                    crate::fl!("settings-displays-and", a = a.as_str(), b = b.as_str())
+                });
+                crate::fl!("settings-displays-off-many", displays = displays.as_str())
+            }
         } else if self.displays.len() == 2 && is_mirrored {
-            "Both displays show the same picture".to_owned()
+            crate::fl!("settings-displays-caption-mirror")
         } else if tiles.len() > 1 {
-            "Drag displays to rearrange them".to_owned()
+            crate::fl!("settings-displays-caption-drag")
         } else {
-            format!("Windows look this big at {}%", first.display.scale)
+            let scale = self.formats.number(i64::from(first.display.scale), 0);
+            crate::fl!("settings-displays-caption-scale", scale = scale.as_str())
         };
         let on_act = |id: &str, act| Message::Act(id.to_owned(), act).into();
         Some(kit.displays(tiles, caption, width, on_act))
@@ -507,33 +551,53 @@ impl State {
 
     pub fn view(&self, kit: Colors, system: &System, now: Instant) -> Element<'_, crate::Message> {
         let Some(display) = self.shown() else {
-            let problem = self.problem.map(|problem| kit.centered(None, problem));
+            let problem = self
+                .problem
+                .as_deref()
+                .map(|problem| kit.centered(None, problem));
             return problem.unwrap_or_else(|| kit.groups([]));
         };
         let count = self.displays.iter().filter(|display| display.is_on).count();
         let has_several = self.displays.len() > 1;
         let mut groups = Vec::new();
         if has_several && (count > 1 || !display.is_on) {
-            let mut rows = vec![kit.toggle(ENABLE, None, display.is_on, Message::Enable.into())];
+            let mut rows = vec![kit.toggle(
+                crate::fl!("settings-displays-enable"),
+                None,
+                display.is_on,
+                Message::Enable.into(),
+            )];
             if display.is_on {
                 let (value, choices) = self.mirrorings(display);
-                rows.extend(self.choices(kit, (MIRRORING, Fold::Mirroring), value, choices, now));
+                rows.extend(self.choices(
+                    kit,
+                    (crate::fl!("settings-displays-mirroring"), Fold::Mirroring),
+                    value,
+                    choices,
+                    now,
+                ));
             }
             groups.push(Group { title: None, rows });
         }
 
         let rows = if !display.is_on {
-            vec![kit.remark("This display is off.")]
+            vec![kit.remark(crate::fl!("settings-displays-this-off"))]
         } else if let Some(other) = &display.mirrors {
-            vec![kit.remark(format!("This display shows what {other} shows."))]
+            vec![kit.remark(crate::fl!(
+                "settings-displays-shows-other",
+                other = other.as_str()
+            ))]
         } else {
             self.view_options(kit, display, system, now)
         };
-        let title = (!has_several).then(|| "Display options".into());
+        let title = (!has_several).then(|| crate::fl!("settings-displays-options").into());
         groups.push(Group { title, rows });
 
         if self.numbered().count() > 1 {
-            let which = kit.reset_row(WHICH, Message::Which.into());
+            let which = kit.reset_row(
+                crate::fl!("settings-displays-identify"),
+                Message::Which.into(),
+            );
             let rows = vec![which];
             groups.push(Group { title: None, rows });
         }
@@ -563,7 +627,7 @@ impl State {
         now: Instant,
     ) -> Vec<Element<'_, crate::Message>> {
         let Some(mode) = display.mode else {
-            return vec![kit.remark("This display doesn’t say what it can show.")];
+            return vec![kit.remark(crate::fl!("settings-displays-no-modes"))];
         };
         let size_label = |(width, height): (u32, u32)| format!("{width}×{height}");
         let sizes = display
@@ -576,18 +640,42 @@ impl State {
             (label, *rate == mode.rate, Message::Rate(*rate))
         });
 
-        let size = (RESOLUTION, Fold::Size);
+        let size = (crate::fl!("settings-displays-resolution"), Fold::Size);
         let mut rows = self.choices(kit, size, size_label(mode.size), sizes.collect(), now);
         let rate = rate_label(mode.rate, &rates);
-        rows.extend(self.choices(kit, (RATE, Fold::Rate), rate, picks.collect(), now));
+        rows.extend(self.choices(
+            kit,
+            (crate::fl!("settings-displays-rate"), Fold::Rate),
+            rate,
+            picks.collect(),
+            now,
+        ));
 
-        let adaptive: &[(Adaptive, &str)] = match display.adapts {
-            Adapts::Never => &[],
-            Adapts::Always => &[(Adaptive::Always, "Enabled"), (Adaptive::Off, "Disabled")],
-            Adapts::Freely => &[
-                (Adaptive::Always, "Always"),
-                (Adaptive::Automatic, "Automatic"),
-                (Adaptive::Off, "Disabled"),
+        let adaptive: Vec<(Adaptive, String)> = match display.adapts {
+            Adapts::Never => Vec::new(),
+            Adapts::Always => vec![
+                (
+                    Adaptive::Always,
+                    crate::fl!("settings-displays-adaptive-enabled"),
+                ),
+                (
+                    Adaptive::Off,
+                    crate::fl!("settings-displays-adaptive-disabled"),
+                ),
+            ],
+            Adapts::Freely => vec![
+                (
+                    Adaptive::Always,
+                    crate::fl!("settings-displays-adaptive-always"),
+                ),
+                (
+                    Adaptive::Automatic,
+                    crate::fl!("settings-displays-adaptive-auto"),
+                ),
+                (
+                    Adaptive::Off,
+                    crate::fl!("settings-displays-adaptive-disabled"),
+                ),
             ],
         };
         if !adaptive.is_empty() {
@@ -601,19 +689,22 @@ impl State {
                 Adaptive::Always
             };
             let label = adaptive.iter().find(|(choice, _)| *choice == used);
-            let label = label.map_or("", |(_, label)| label).to_owned();
-            let choices = adaptive.iter().map(|(choice, label)| {
-                let set = Message::Adaptive(*choice);
-                ((*label).to_owned(), *choice == used, set)
+            let label = label.map_or_else(String::new, |(_, label)| label.clone());
+            let choices = adaptive.into_iter().map(|(choice, label)| {
+                let set = Message::Adaptive(choice);
+                (label, choice == used, set)
             });
-            let name = (ADAPTIVE, Fold::Adaptive);
+            let name = (crate::fl!("settings-displays-adaptive"), Fold::Adaptive);
             rows.extend(self.choices(kit, name, label, choices.collect(), now));
         }
 
         let step = |scale: u32| (scale.clamp(SCALES.0, SCALES.1) - SCALES.0) / SCALE_STEP;
         rows.push(kit.amount_until(
-            (SCALE, 132.0),
-            (format!("{}%", display.scale), ""),
+            (crate::fl!("settings-displays-scale"), 132.0),
+            (
+                format!("{}%", self.formats.number(i64::from(display.scale), 0)),
+                "",
+            ),
             [step(display.scale), step(SCALES.1)],
             Some(step(display.usual_scale())),
             |at| Message::Scale(at).into(),
@@ -625,7 +716,7 @@ impl State {
             (turn.label(), on, Message::Turn(turn))
         });
         let turn = display.turn.label();
-        let name = (ORIENTATION, Fold::Turn);
+        let name = (crate::fl!("settings-displays-orientation"), Fold::Turn);
         rows.extend(self.choices(kit, name, turn, turns.into(), now));
 
         // COSMIC has one brightness, that of the built-in display if there is one
@@ -633,9 +724,15 @@ impl State {
         if let Some(brightness) = system.brightness
             && (display.is_built_in() || !has_built_in)
         {
-            let value = format!("{brightness}%");
+            let value = format!("{}%", self.formats.number(i64::from(brightness), 0));
             let set = |to| crate::Message::Change(system::Change::Brightness(to));
-            rows.push(kit.amount(BRIGHTNESS, value, [brightness, 100], None, set));
+            rows.push(kit.amount(
+                crate::fl!("settings-displays-brightness"),
+                value,
+                [brightness, 100],
+                None,
+                set,
+            ));
         }
         rows
     }
@@ -644,7 +741,7 @@ impl State {
     fn choices(
         &self,
         kit: Colors,
-        (name, fold): (&'static str, Fold),
+        (name, fold): (String, Fold),
         value: String,
         choices: Choices,
         now: Instant,
@@ -666,7 +763,7 @@ impl State {
         let shown = self.pill.at(now);
         let passed = now.saturating_duration_since(self.noted).as_secs_f32();
         let offer = Offer {
-            words: self.note.to_owned(),
+            words: self.note.clone(),
             dot: None,
             action: None,
             close: Some(Message::Dismiss(self.notes).into()),
@@ -689,14 +786,23 @@ impl State {
         let passed = now.saturating_duration_since(self.asked);
         let left = ANSWER.saturating_sub(passed).as_secs_f32();
         let seconds = left.ceil() as u32;
-        let unit = if seconds == 1 { "second" } else { "seconds" };
-        let words = format!("Settings changes will automatically revert in {seconds} {unit}.");
+        let words = crate::fl!(
+            "settings-displays-keep-body",
+            count = u64::from(seconds),
+            shown = self.formats.number(i64::from(seconds), 0)
+        );
         Some(kit.timed_question(
-            ("Keep these display settings?", words),
+            (crate::fl!("settings-displays-keep-title"), words),
             left / ANSWER.as_secs_f32(),
             [
-                ("Revert settings", Message::Revert.into()),
-                ("Keep changes", Message::Keep.into()),
+                (
+                    crate::fl!("settings-displays-revert").into(),
+                    Message::Revert.into(),
+                ),
+                (
+                    crate::fl!("settings-displays-keep").into(),
+                    Message::Keep.into(),
+                ),
             ],
             maximized,
             shown,
@@ -731,9 +837,11 @@ impl Mirroring {
 
     fn label(&self) -> String {
         match self {
-            Self::No => "Don’t mirror".to_owned(),
-            Self::Project(other) => format!("Project to {other}"),
-            Self::Mirror(other) => format!("Mirror {other}"),
+            Self::No => crate::fl!("settings-displays-no-mirror"),
+            Self::Project(other) => {
+                crate::fl!("settings-displays-project-to", other = other.as_str())
+            }
+            Self::Mirror(other) => crate::fl!("settings-displays-mirror", other = other.as_str()),
         }
     }
 

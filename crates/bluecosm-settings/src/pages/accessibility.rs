@@ -7,57 +7,92 @@ use bluecosm_core::config::{
     MAGNIFIER, MONO_SOUND, Magnifier, POINTER_SIZE, SCREEN_KEYBOARD_ALWAYS,
     SCREEN_KEYBOARD_GAMEPAD, SCREEN_KEYBOARD_TEXT, SHAKE_TO_FIND, Setting, ViewMoves,
 };
+use bluecosm_core::locale::region::Formats;
 use bluecosm_ui::kit::Colors;
 use bluecosm_ui::widgets::page::Group;
 use iced::Element;
 
-use crate::{Found, Page};
+use crate::{Page, SearchItem};
 
 /// The sizes of the pointer in pixels, with how big each is drawn
 const POINTERS: [(u32, f32); 5] = [(24, 12.0), (32, 15.0), (48, 18.0), (64, 22.0), (96, 27.0)];
-const INCREMENTS: [(u32, &str); 5] = [
-    (25, "25%"),
-    (50, "50%"),
-    (100, "100%"),
-    (150, "150%"),
-    (200, "200%"),
-];
-const VIEW_MOVES: [(ViewMoves, &str); 3] = [
-    (ViewMoves::Continuously, "Continuously with pointer"),
-    (ViewMoves::OnEdge, "When pointer reaches edge"),
-    (ViewMoves::Centered, "To keep pointer centered"),
-];
+const INCREMENTS: [u32; 5] = [25, 50, 100, 150, 200];
 
-const SHAKE: &str = "Shake pointer to find it";
-const SHAKE_NOTE: &str = "Quickly shake the mouse to temporarily enlarge the pointer";
-const SIZE: &str = "Pointer size";
-const MONO: &str = "Play stereo audio as mono";
-const SCROLL: &str = "Zoom with Super + scroll";
-const OVERLAY: &str = "Show the magnifier overlay";
-const INCREMENT: &str = "Zoom increment";
-const SIGN_IN: &str = "Start magnifier on sign in";
-const VIEW: &str = "Zoomed view moves";
-const ALWAYS: &str = "Always show the on-screen keyboard";
-const TEXT_FIELD: &str = "Show it when you select a text field";
-const GAMEPAD: &str = "Show it with a gamepad";
-const GAMEPAD_NOTE: &str = "Press Start and Select/Back at the same time";
-const MORE: &str = "Screen reader, contrast and colors";
+fn view_move_label(view_moves: ViewMoves) -> String {
+    match view_moves {
+        ViewMoves::Continuously => crate::fl!("settings-a11y-zoom-continuous"),
+        ViewMoves::OnEdge => crate::fl!("settings-a11y-zoom-edge"),
+        ViewMoves::Centered => crate::fl!("settings-a11y-zoom-centered"),
+    }
+}
 
 /// What the search looks through
-pub const SETTINGS: [Found; 13] = [
-    Found(Page::Accessibility, "Magnifier"),
-    Found(Page::Accessibility, SHAKE),
-    Found(Page::Accessibility, SIZE),
-    Found(Page::Accessibility, MONO),
-    Found(Page::Accessibility, "On-screen keyboard"),
-    Found(Page::Magnifier, SCROLL),
-    Found(Page::Magnifier, OVERLAY),
-    Found(Page::Magnifier, INCREMENT),
-    Found(Page::Magnifier, SIGN_IN),
-    Found(Page::Magnifier, VIEW),
-    Found(Page::ScreenKeyboard, ALWAYS),
-    Found(Page::ScreenKeyboard, TEXT_FIELD),
-    Found(Page::ScreenKeyboard, GAMEPAD),
+pub const SETTINGS: &[SearchItem] = &[
+    SearchItem {
+        page: Page::Accessibility,
+        en_name: "Magnifier",
+        localized: || crate::fl!("settings-a11y-magnifier"),
+    },
+    SearchItem {
+        page: Page::Accessibility,
+        en_name: "Shake pointer to find it",
+        localized: || crate::fl!("settings-a11y-shake"),
+    },
+    SearchItem {
+        page: Page::Accessibility,
+        en_name: "Pointer size",
+        localized: || crate::fl!("settings-a11y-pointer-size"),
+    },
+    SearchItem {
+        page: Page::Accessibility,
+        en_name: "Play stereo audio as mono",
+        localized: || crate::fl!("settings-a11y-mono"),
+    },
+    SearchItem {
+        page: Page::Accessibility,
+        en_name: "On-screen keyboard",
+        localized: || crate::fl!("settings-a11y-screen-keyboard"),
+    },
+    SearchItem {
+        page: Page::Magnifier,
+        en_name: "Zoom with Super + scroll",
+        localized: || crate::fl!("settings-a11y-zoom-scroll"),
+    },
+    SearchItem {
+        page: Page::Magnifier,
+        en_name: "Show the magnifier overlay",
+        localized: || crate::fl!("settings-a11y-zoom-overlay"),
+    },
+    SearchItem {
+        page: Page::Magnifier,
+        en_name: "Zoom increment",
+        localized: || crate::fl!("settings-a11y-zoom-increment"),
+    },
+    SearchItem {
+        page: Page::Magnifier,
+        en_name: "Start magnifier on sign in",
+        localized: || crate::fl!("settings-a11y-zoom-login"),
+    },
+    SearchItem {
+        page: Page::Magnifier,
+        en_name: "Zoomed view moves",
+        localized: || crate::fl!("settings-a11y-zoom-view"),
+    },
+    SearchItem {
+        page: Page::ScreenKeyboard,
+        en_name: "Always show the on-screen keyboard",
+        localized: || crate::fl!("settings-a11y-osk-always"),
+    },
+    SearchItem {
+        page: Page::ScreenKeyboard,
+        en_name: "Show it when you select a text field",
+        localized: || crate::fl!("settings-a11y-osk-text"),
+    },
+    SearchItem {
+        page: Page::ScreenKeyboard,
+        en_name: "Show it with a gamepad",
+        localized: || crate::fl!("settings-a11y-osk-gamepad"),
+    },
 ];
 
 #[derive(Debug, Clone, Copy)]
@@ -72,6 +107,7 @@ pub enum Message {
 }
 
 pub struct State {
+    formats: Formats,
     shake: bool,
     pointer_size: u32,
     mono: bool,
@@ -83,8 +119,13 @@ pub struct State {
 
 impl State {
     pub fn read() -> Self {
+        Self::read_with(Formats::of_env())
+    }
+
+    fn read_with(formats: Formats) -> Self {
         let usual_size = || env::var("XCURSOR_SIZE").ok()?.parse().ok();
         Self {
+            formats,
             shake: SHAKE_TO_FIND.read(),
             pointer_size: POINTER_SIZE.read().or_else(usual_size).unwrap_or(24),
             mono: MONO_SOUND.read(),
@@ -106,7 +147,7 @@ impl State {
             Message::KeyboardGamepad(on) => save(SCREEN_KEYBOARD_GAMEPAD, on),
         }
         // What is on screen is what got saved
-        *self = Self::read();
+        *self = Self::read_with(self.formats.clone());
     }
 
     pub fn view(&self, kit: Colors) -> Element<'_, crate::Message> {
@@ -120,33 +161,45 @@ impl State {
         });
         kit.groups([
             Group {
-                title: Some("Vision".into()),
+                title: Some(crate::fl!("settings-a11y-vision").into()),
                 rows: vec![
-                    kit.inner_page("Magnifier", "", crate::Message::Go(Page::Magnifier)),
+                    kit.inner_page(
+                        crate::fl!("settings-a11y-magnifier"),
+                        "",
+                        crate::Message::Go(Page::Magnifier),
+                    ),
                     kit.toggle(
-                        SHAKE,
-                        Some(SHAKE_NOTE.into()),
+                        crate::fl!("settings-a11y-shake"),
+                        Some(crate::fl!("settings-a11y-shake-note").into()),
                         self.shake,
                         Message::Shake(!self.shake).into(),
                     ),
-                    kit.pointers(SIZE, pointers),
+                    kit.pointers(crate::fl!("settings-a11y-pointer-size"), pointers),
                 ],
             },
             Group {
-                title: Some("Hearing".into()),
-                rows: vec![kit.toggle(MONO, None, self.mono, Message::Mono(!self.mono).into())],
+                title: Some(crate::fl!("settings-a11y-hearing").into()),
+                rows: vec![kit.toggle(
+                    crate::fl!("settings-a11y-mono"),
+                    None,
+                    self.mono,
+                    Message::Mono(!self.mono).into(),
+                )],
             },
             Group {
-                title: Some("Mobility".into()),
+                title: Some(crate::fl!("settings-a11y-mobility").into()),
                 rows: vec![kit.inner_page(
-                    "On-screen keyboard",
+                    crate::fl!("settings-a11y-screen-keyboard"),
                     "",
                     crate::Message::Go(Page::ScreenKeyboard),
                 )],
             },
             Group {
                 title: None,
-                rows: vec![kit.elsewhere(MORE, crate::Message::Cosmic("accessibility"))],
+                rows: vec![kit.elsewhere(
+                    crate::fl!("settings-a11y-more"),
+                    crate::Message::Cosmic("accessibility"),
+                )],
             },
         ])
     }
@@ -158,35 +211,54 @@ impl State {
             change(&mut magnifier);
             Message::Magnifier(magnifier).into()
         };
-        let increments = INCREMENTS.into_iter().map(|(increment, name)| {
+        let increments = INCREMENTS.into_iter().map(|increment| {
             let choose = Message::Magnifier(Magnifier { increment, ..now }).into();
-            (name, increment == now.increment, choose)
+            let shown = format!("{}%", self.formats.number(i64::from(increment), 0));
+            (shown, increment == now.increment, choose)
         });
-        let views = VIEW_MOVES.into_iter().map(|(view_moves, name)| {
+        let views = [
+            ViewMoves::Continuously,
+            ViewMoves::OnEdge,
+            ViewMoves::Centered,
+        ]
+        .into_iter()
+        .map(|view_moves| {
             let choose = Message::Magnifier(Magnifier { view_moves, ..now }).into();
-            kit.pick(name, view_moves == now.view_moves, choose)
+            kit.pick(
+                view_move_label(view_moves),
+                view_moves == now.view_moves,
+                choose,
+            )
         });
+        let default_note = crate::fl!(
+            "settings-a11y-zoom-increment-default",
+            percent = self.formats.number(50, 0)
+        );
         kit.groups([
             Group {
                 title: None,
                 rows: vec![
                     kit.toggle(
-                        SCROLL,
-                        Some("With a mouse or touchpad".into()),
+                        crate::fl!("settings-a11y-zoom-scroll"),
+                        Some(crate::fl!("settings-a11y-zoom-scroll-note").into()),
                         now.enable_mouse_zoom_shortcuts,
                         change(|zoom| {
                             zoom.enable_mouse_zoom_shortcuts = !zoom.enable_mouse_zoom_shortcuts;
                         }),
                     ),
                     kit.toggle(
-                        OVERLAY,
+                        crate::fl!("settings-a11y-zoom-overlay"),
                         None,
                         now.show_overlay,
                         change(|zoom| zoom.show_overlay = !zoom.show_overlay),
                     ),
-                    kit.steps(INCREMENT, "Default is 50%", increments),
+                    kit.steps(
+                        crate::fl!("settings-a11y-zoom-increment"),
+                        default_note,
+                        increments,
+                    ),
                     kit.toggle(
-                        SIGN_IN,
+                        crate::fl!("settings-a11y-zoom-login"),
                         None,
                         now.start_on_login,
                         change(|zoom| zoom.start_on_login = !zoom.start_on_login),
@@ -194,7 +266,7 @@ impl State {
                 ],
             },
             Group {
-                title: Some(VIEW.into()),
+                title: Some(crate::fl!("settings-a11y-zoom-view").into()),
                 rows: views.collect(),
             },
         ])
@@ -207,15 +279,20 @@ impl State {
             title: None,
             rows: vec![
                 kit.toggle(
-                    ALWAYS,
+                    crate::fl!("settings-a11y-osk-always"),
                     None,
                     always,
                     Message::KeyboardAlways(!always).into(),
                 ),
-                kit.toggle(TEXT_FIELD, None, text, Message::KeyboardText(!text).into()),
                 kit.toggle(
-                    GAMEPAD,
-                    Some(GAMEPAD_NOTE.into()),
+                    crate::fl!("settings-a11y-osk-text"),
+                    None,
+                    text,
+                    Message::KeyboardText(!text).into(),
+                ),
+                kit.toggle(
+                    crate::fl!("settings-a11y-osk-gamepad"),
+                    Some(crate::fl!("settings-a11y-osk-gamepad-note").into()),
                     gamepad,
                     Message::KeyboardGamepad(!gamepad).into(),
                 ),

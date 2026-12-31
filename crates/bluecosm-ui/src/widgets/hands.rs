@@ -40,14 +40,14 @@ pub enum About {
     Gesture,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
     Mouse {
         is_plugged: bool,
     },
     /// With the reason that it is off, if it is
     Touchpad {
-        off: Option<&'static str>,
+        off: Option<String>,
     },
 }
 
@@ -160,9 +160,9 @@ impl Hands<'_> {
         self.setup.is_natural(!self.is_mouse())
     }
 
-    fn off(&self) -> Option<&'static str> {
-        match self.kind {
-            Kind::Touchpad { off } => off,
+    fn off(&self) -> Option<&str> {
+        match &self.kind {
+            Kind::Touchpad { off } => off.as_deref(),
             Kind::Mouse { .. } => None,
         }
     }
@@ -747,7 +747,7 @@ impl Colors {
         });
         let screens = row(screens).spacing(10.0 * scale).align_y(Alignment::End);
         let picture = row![device, screens].spacing(34).align_y(Alignment::Center);
-        self.scene((picture, SCENE), tablet.caption.to_owned(), width)
+        self.scene((picture, SCENE), tablet.caption.into_owned(), width)
     }
 
     fn screen<'a, M: Clone + 'a>(
@@ -799,11 +799,11 @@ pub struct TabletPicture<'a, M> {
     /// 1 when it is in use
     pub awake: f32,
     pub screens: Vec<Screen<'a, M>>,
-    pub caption: &'static str,
+    pub caption: std::borrow::Cow<'a, str>,
 }
 
 pub struct Screen<'a, M> {
-    pub name: &'a str,
+    pub name: std::borrow::Cow<'a, str>,
     pub shape: f32,
     pub is_built_in: bool,
     /// How far it is on its way to being the one that the pen is for
@@ -891,7 +891,9 @@ mod tests {
     #[test]
     fn a_touchpad_that_is_off_does_nothing() {
         let setup = Setup::default();
-        let off = Kind::Touchpad { off: Some("Off") };
+        let off = Kind::Touchpad {
+            off: Some("Off".to_owned()),
+        };
         let hands = hands(&setup, off, About::Scrolling);
         assert!(!hands.is_acting() && hands.fingers().places.is_empty());
         assert_eq!(
