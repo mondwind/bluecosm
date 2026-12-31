@@ -111,6 +111,7 @@ for theme in adw-gtk3 adw-gtk3-dark; do
 done
 command -v gsettings
 fc-list | grep -F 'Adwaita Sans'
+test -s /usr/share/backgrounds/bluecosm/neon-tokyo.jpg
 if ujust --summary | grep -wE 'install-bluecosm-desktop|uninstall-bluecosm-desktop'; then
     echo "Legacy bluecosm desktop ujust recipes are still present"
     exit 1
