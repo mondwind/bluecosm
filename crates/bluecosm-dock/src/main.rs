@@ -24,6 +24,7 @@ use bluecosm_core::hardware::system::{self, Details, System};
 use bluecosm_core::locale::quiet;
 use bluecosm_core::single;
 use bluecosm_core::watch::{self, Part};
+use bluecosm_shell::fl;
 use bluecosm_ui::apps::{self, App, Picture};
 use bluecosm_ui::defaults::Defaults;
 use bluecosm_ui::kit::{self, Colors, Icon};
@@ -974,7 +975,7 @@ impl Program {
                     return Task::none();
                 };
                 let name = if item.started.is_some() {
-                    format!("Opening {}", item.name)
+                    fl!("dock-opening-app", app = item.name.as_str())
                 } else {
                     item.name.clone()
                 };
@@ -982,7 +983,7 @@ impl Program {
             }
             Some(Target::All) => {
                 let middle = plan.middle_of_all();
-                ("All apps".to_owned(), Vec::new(), middle)
+                (fl!("dock-all-apps"), Vec::new(), middle)
             }
             Some(Target::Beside) => return Task::none(),
             _ => {
@@ -1342,23 +1343,22 @@ impl Program {
             let count = item.windows.len();
             let is_app = self.apps.iter().any(|app| app.id == item.key);
             if is_app {
-                let words = if count > 0 { "New window" } else { "Open" };
-                rows.push((Icon::Plus, words.to_owned(), Choice::New));
-                rows.push(if item.is_pinned {
-                    let words = "Take out of dock".to_owned();
-                    (Icon::PinOff, words, Choice::Pin(false))
+                let words = if count > 0 {
+                    fl!("dock-new-window")
                 } else {
-                    (Icon::Pin, "Keep in dock".to_owned(), Choice::Pin(true))
+                    fl!("dock-open")
+                };
+                rows.push((Icon::Plus, words, Choice::New));
+                rows.push(if item.is_pinned {
+                    (Icon::PinOff, fl!("dock-unpin"), Choice::Pin(false))
+                } else {
+                    (Icon::Pin, fl!("dock-pin"), Choice::Pin(true))
                 });
             }
-            let words = match count {
-                0 => None,
-                1 => Some("Close window".to_owned()),
-                count => Some(format!("Close {count} windows")),
-            };
+            let words = (count > 0).then(|| fl!("dock-close-windows", count = count));
             rows.extend(words.map(|words| (Icon::Close, words, Choice::Close)));
         } else {
-            rows.push((Icon::Settings, "Dock settings".to_owned(), Choice::Settings));
+            rows.push((Icon::Settings, fl!("dock-settings"), Choice::Settings));
         }
         let height = rows.len() as f32 * 38.0 + 12.0;
         let rows = rows.into_iter().map(|(icon, words, choice)| {

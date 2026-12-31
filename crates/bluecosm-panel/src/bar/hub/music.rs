@@ -1,6 +1,7 @@
 //! The song that plays.
 
 use crate::widgets::song_line::SongLine;
+use bluecosm_shell::fl;
 use bluecosm_ui::kit::{Colors, Icon};
 use bluecosm_ui::services::players::Wish;
 use bluecosm_ui::widgets::hub::HubSize;
@@ -21,7 +22,11 @@ const TITLE: f32 = 16.0;
 impl Bar {
     pub fn music(&self, kit: Colors) -> Element<'_, Message> {
         let Some(song) = &self.hub.song else {
-            return nothing(kit, "Nothing plays", "Music from any app shows up here.");
+            return nothing(
+                kit,
+                fl!("panel-hub-music-empty-title"),
+                fl!("panel-hub-music-empty-body"),
+            );
         };
         let size = match self.panel.hub.size {
             HubSize::Small => 104.0,

@@ -397,7 +397,11 @@ impl Colors {
     }
 
     /// The name of an applet that is being changed, or what can be done
-    pub fn arranging_title<'a, M: 'a>(self, words: &'a str, note: &'a str) -> Element<'a, M> {
+    pub fn arranging_title<'a, M: 'a>(
+        self,
+        words: impl text::IntoFragment<'a>,
+        note: impl text::IntoFragment<'a>,
+    ) -> Element<'a, M> {
         row![
             text(words).size(BODY).font(self.strong()).color(self.text),
             self.words(note, SMALL, self.quiet)
@@ -462,7 +466,7 @@ impl Colors {
     pub fn hub_date<'a, M: 'a>(
         self,
         date: String,
-        name: Option<&'static str>,
+        name: Option<String>,
         (is_shown, open, chosen): (bool, f32, f32),
     ) -> Element<'a, M> {
         /// Room for every name, so that the time stays where it is

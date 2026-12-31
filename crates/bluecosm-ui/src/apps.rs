@@ -36,6 +36,32 @@ pub struct App {
     pub class: Option<String>,
 }
 
+/// Returns preferred desktop entry languages, honoring `BLUECOSM_LANG` before env defaults.
+fn desktop_languages() -> Vec<String> {
+    let mut languages = Vec::new();
+    if let Ok(raw) = std::env::var("BLUECOSM_LANG") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty()
+            && !trimmed.eq_ignore_ascii_case("qps-ploc")
+            && let Some(id) = crate::i18n::parse_posix_locale(trimmed)
+        {
+            let lang = id.language.as_str().to_owned();
+            if let Some(region) = id.region {
+                languages.push(format!("{lang}_{}", region.as_str()));
+            }
+            if !languages.contains(&lang) {
+                languages.push(lang);
+            }
+        }
+    }
+    for lang in get_languages_from_env() {
+        if !languages.contains(&lang) {
+            languages.push(lang);
+        }
+    }
+    languages
+}
+
 impl App {
     fn of(entry: &DesktopEntry, languages: &[String]) -> Self {
         let owned = |words: Option<Vec<&str>>| {
@@ -46,11 +72,30 @@ impl App {
                 .collect::<Vec<_>>()
         };
         let categories = entry.categories().unwrap_or_default();
+        let name = entry
+            .name(languages)
+            .map_or_else(|| entry.appid.clone(), |name| name.into_owned());
+        let mut also = Vec::new();
+        let mut push_unique = |word: &str| {
+            let trimmed = word.trim();
+            if !trimmed.is_empty() && trimmed != name && !also.iter().any(|it| it == trimmed) {
+                also.push(trimmed.to_owned());
+            }
+        };
+        let none: &[&str] = &[];
+        for word in entry
+            .generic_name(languages)
+            .into_iter()
+            .chain(entry.keywords(languages).unwrap_or_default())
+            .chain(entry.name(none))
+            .chain(entry.generic_name(none))
+            .chain(entry.keywords(none).unwrap_or_default())
+        {
+            push_unique(&word);
+        }
         Self {
             id: entry.appid.clone(),
-            name: entry
-                .name(languages)
-                .map_or_else(|| entry.appid.clone(), |name| name.into_owned()),
+            name,
             icon: entry.icon().and_then(named),
             file: entry.path.clone(),
             command: entry.exec().map(str::to_owned),
@@ -58,12 +103,7 @@ impl App {
             is_terminal: categories.contains(&"TerminalEmulator"),
             is_hidden: entry.no_display(),
             flatpak: entry.flatpak().map(str::to_owned),
-            also: {
-                let generic = entry.generic_name(languages).into_iter();
-                let words = entry.keywords(languages).unwrap_or_default().into_iter();
-                let all = generic.chain(words).map(|words| words.trim().to_owned());
-                all.filter(|words| !words.is_empty()).collect()
-            },
+            also,
             class: entry.startup_wm_class().map(str::to_owned),
         }
     }
@@ -124,7 +164,7 @@ fn sort(apps: &mut [App]) {
 
 /// Every app that runs in COSMIC, by its name. It takes a moment, because it finds all icons.
 pub fn all() -> Vec<App> {
-    let languages = get_languages_from_env();
+    let languages = desktop_languages();
     let mut seen = HashSet::new();
     let mut apps: Vec<App> = desktop_entries(&languages)
         .iter()
@@ -157,7 +197,7 @@ pub struct Applet {
 
 /// The applets for COSMIC's panel and dock, by their names
 pub fn applets() -> Vec<Applet> {
-    let languages = get_languages_from_env();
+    let languages = desktop_languages();
     let mut seen = HashSet::new();
     let mut applets: Vec<_> = desktop_entries(&languages)
         .iter()
@@ -182,7 +222,7 @@ fn start_folder() -> PathBuf {
 
 /// The apps that start when the user logs in
 pub fn starting() -> Vec<App> {
-    let languages = get_languages_from_env();
+    let languages = desktop_languages();
     let files = fs::read_dir(start_folder()).into_iter().flatten().flatten();
     let entries = files
         .map(|file| file.path())
@@ -212,7 +252,7 @@ pub fn stop_starting(id: &str) -> io::Result<()> {
 
 /// Opens the first app that goes by one of these names, as a click on it in a menu does.
 pub fn open_app(names: &[String]) -> io::Result<()> {
-    let languages = get_languages_from_env();
+    let languages = desktop_languages();
     let entries = desktop_entries(&languages);
     let by_name = |name: &String| {
         let is_it = |entry: &&DesktopEntry| {

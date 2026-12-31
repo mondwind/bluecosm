@@ -6,6 +6,7 @@ use bluecosm_core::config::{DARK_MODE, DO_NOT_DISTURB};
 use bluecosm_core::desktop::finder::{self, Found, Habits, fit, plain};
 use bluecosm_core::desktop::sums;
 use bluecosm_core::hardware::system::{Change, System};
+use bluecosm_shell::fl;
 use bluecosm_ui::apps::{self, App, Picture};
 use bluecosm_ui::kit::{Colors, Icon};
 use bluecosm_ui::motion::{Motion, Pull, Spring};
@@ -32,124 +33,297 @@ const MOST: usize = 8;
 const MOST_OF_A_KIND: usize = 3;
 pub const INPUT: &str = "launcher";
 
-/// The pages of the settings, with what else they are about
-const PAGES: [(&str, &str, Icon, &str); 17] = [
-    (
-        "Wi-Fi settings",
-        "wifi",
-        Icon::Wifi,
-        "wlan network internet",
-    ),
-    (
-        "Bluetooth settings",
-        "bluetooth",
-        Icon::Bluetooth,
-        "devices headphones",
-    ),
-    (
-        "Network settings",
-        "network",
-        Icon::Globe,
-        "vpn cable ethernet",
-    ),
-    (
-        "Appearance",
-        "appearance",
-        Icon::Palette,
-        "theme colors fonts icons look",
-    ),
-    (
-        "Wallpaper",
-        "wallpaper",
-        Icon::Picture,
-        "background picture",
-    ),
-    ("Panel settings", "panel", Icon::Panel, "bar islands clock"),
-    ("Dock settings", "dock", Icon::AppList, "pinned apps"),
-    (
-        "Displays",
-        "displays",
-        Icon::Display,
-        "screen monitor resolution scale",
-    ),
-    (
-        "Sound settings",
-        "sound",
-        Icon::Volume,
-        "volume microphone speakers audio",
-    ),
-    (
-        "Notification settings",
-        "notifications",
-        Icon::Bell,
-        "do not disturb",
-    ),
-    (
-        "Power settings",
-        "power",
-        Icon::Battery,
-        "battery saver energy",
-    ),
-    (
-        "Keyboard settings",
-        "keyboard",
-        Icon::Keyboard,
-        "layout input language",
-    ),
-    ("Keyboard shortcuts", "shortcuts", Icon::Keyboard, "keys"),
-    (
-        "Mouse & touchpad",
-        "mouse",
-        Icon::Mouse,
-        "pointer scrolling tap",
-    ),
-    ("Time & language", "time", Icon::Clock, "date region zone"),
-    ("Users", "users", Icon::User, "account password login"),
-    (
-        "About this computer",
-        "about",
-        Icon::Info,
-        "system updates version",
-    ),
+struct PageEntry {
+    en_name: &'static str,
+    en_keywords: &'static str,
+    page: &'static str,
+    icon: Icon,
+    localized: fn() -> (String, String),
+}
+
+/// The pages of the settings, with canonical English and localized names/keywords.
+const PAGES: [PageEntry; 17] = [
+    PageEntry {
+        en_name: "Wi-Fi settings",
+        en_keywords: "wlan network internet",
+        page: "wifi",
+        icon: Icon::Wifi,
+        localized: || {
+            (
+                fl!("dock-launcher-page-wifi-name"),
+                fl!("dock-launcher-page-wifi-keywords"),
+            )
+        },
+    },
+    PageEntry {
+        en_name: "Bluetooth settings",
+        en_keywords: "devices headphones",
+        page: "bluetooth",
+        icon: Icon::Bluetooth,
+        localized: || {
+            (
+                fl!("dock-launcher-page-bluetooth-name"),
+                fl!("dock-launcher-page-bluetooth-keywords"),
+            )
+        },
+    },
+    PageEntry {
+        en_name: "Network settings",
+        en_keywords: "vpn cable ethernet",
+        page: "network",
+        icon: Icon::Globe,
+        localized: || {
+            (
+                fl!("dock-launcher-page-network-name"),
+                fl!("dock-launcher-page-network-keywords"),
+            )
+        },
+    },
+    PageEntry {
+        en_name: "Appearance",
+        en_keywords: "theme colors fonts icons look",
+        page: "appearance",
+        icon: Icon::Palette,
+        localized: || {
+            (
+                fl!("dock-launcher-page-appearance-name"),
+                fl!("dock-launcher-page-appearance-keywords"),
+            )
+        },
+    },
+    PageEntry {
+        en_name: "Wallpaper",
+        en_keywords: "background picture",
+        page: "wallpaper",
+        icon: Icon::Picture,
+        localized: || {
+            (
+                fl!("dock-launcher-page-wallpaper-name"),
+                fl!("dock-launcher-page-wallpaper-keywords"),
+            )
+        },
+    },
+    PageEntry {
+        en_name: "Panel settings",
+        en_keywords: "bar islands clock",
+        page: "panel",
+        icon: Icon::Panel,
+        localized: || {
+            (
+                fl!("dock-launcher-page-panel-name"),
+                fl!("dock-launcher-page-panel-keywords"),
+            )
+        },
+    },
+    PageEntry {
+        en_name: "Dock settings",
+        en_keywords: "pinned apps",
+        page: "dock",
+        icon: Icon::AppList,
+        localized: || {
+            (
+                fl!("dock-launcher-page-dock-name"),
+                fl!("dock-launcher-page-dock-keywords"),
+            )
+        },
+    },
+    PageEntry {
+        en_name: "Displays",
+        en_keywords: "screen monitor resolution scale",
+        page: "displays",
+        icon: Icon::Display,
+        localized: || {
+            (
+                fl!("dock-launcher-page-displays-name"),
+                fl!("dock-launcher-page-displays-keywords"),
+            )
+        },
+    },
+    PageEntry {
+        en_name: "Sound settings",
+        en_keywords: "volume microphone speakers audio",
+        page: "sound",
+        icon: Icon::Volume,
+        localized: || {
+            (
+                fl!("dock-launcher-page-sound-name"),
+                fl!("dock-launcher-page-sound-keywords"),
+            )
+        },
+    },
+    PageEntry {
+        en_name: "Notification settings",
+        en_keywords: "do not disturb",
+        page: "notifications",
+        icon: Icon::Bell,
+        localized: || {
+            (
+                fl!("dock-launcher-page-notifications-name"),
+                fl!("dock-launcher-page-notifications-keywords"),
+            )
+        },
+    },
+    PageEntry {
+        en_name: "Power settings",
+        en_keywords: "battery saver energy",
+        page: "power",
+        icon: Icon::Battery,
+        localized: || {
+            (
+                fl!("dock-launcher-page-power-name"),
+                fl!("dock-launcher-page-power-keywords"),
+            )
+        },
+    },
+    PageEntry {
+        en_name: "Keyboard settings",
+        en_keywords: "layout input language",
+        page: "keyboard",
+        icon: Icon::Keyboard,
+        localized: || {
+            (
+                fl!("dock-launcher-page-keyboard-name"),
+                fl!("dock-launcher-page-keyboard-keywords"),
+            )
+        },
+    },
+    PageEntry {
+        en_name: "Keyboard shortcuts",
+        en_keywords: "keys",
+        page: "shortcuts",
+        icon: Icon::Keyboard,
+        localized: || {
+            (
+                fl!("dock-launcher-page-shortcuts-name"),
+                fl!("dock-launcher-page-shortcuts-keywords"),
+            )
+        },
+    },
+    PageEntry {
+        en_name: "Mouse & touchpad",
+        en_keywords: "pointer scrolling tap",
+        page: "mouse",
+        icon: Icon::Mouse,
+        localized: || {
+            (
+                fl!("dock-launcher-page-mouse-name"),
+                fl!("dock-launcher-page-mouse-keywords"),
+            )
+        },
+    },
+    PageEntry {
+        en_name: "Time & language",
+        en_keywords: "date region zone",
+        page: "time",
+        icon: Icon::Clock,
+        localized: || {
+            (
+                fl!("dock-launcher-page-time-name"),
+                fl!("dock-launcher-page-time-keywords"),
+            )
+        },
+    },
+    PageEntry {
+        en_name: "Users",
+        en_keywords: "account password login",
+        page: "users",
+        icon: Icon::User,
+        localized: || {
+            (
+                fl!("dock-launcher-page-users-name"),
+                fl!("dock-launcher-page-users-keywords"),
+            )
+        },
+    },
+    PageEntry {
+        en_name: "About this computer",
+        en_keywords: "system updates version",
+        page: "about",
+        icon: Icon::Info,
+        localized: || {
+            (
+                fl!("dock-launcher-page-about-name"),
+                fl!("dock-launcher-page-about-keywords"),
+            )
+        },
+    },
 ];
 
-/// What the computer can do itself, with what else it is called
-const DOES: [(&str, &str, Icon, &str, &[&str]); 5] = [
-    (
-        "Lock",
-        "lock screen",
-        Icon::Lock,
-        "Lock now",
-        &["loginctl", "lock-session"],
-    ),
-    (
-        "Suspend",
-        "sleep standby",
-        Icon::Dark,
-        "Suspend",
-        &["systemctl", "suspend"],
-    ),
-    (
-        "Log out",
-        "sign off leave",
-        Icon::LogOut,
-        "Log out…",
-        &["cosmic-osd", "log-out"],
-    ),
-    (
-        "Restart",
-        "reboot",
-        Icon::Restart,
-        "Restart…",
-        &["cosmic-osd", "restart"],
-    ),
-    (
-        "Shut down",
-        "power off turn off",
-        Icon::Power,
-        "Shut down…",
-        &["cosmic-osd", "shutdown"],
-    ),
+struct ActionEntry {
+    en_name: &'static str,
+    en_keywords: &'static str,
+    icon: Icon,
+    run: &'static [&'static str],
+    localized: fn() -> (String, String, String),
+}
+
+/// What the computer can do itself, with canonical English and localized names/keywords.
+const DOES: [ActionEntry; 5] = [
+    ActionEntry {
+        en_name: "Lock",
+        en_keywords: "lock screen",
+        icon: Icon::Lock,
+        run: &["loginctl", "lock-session"],
+        localized: || {
+            (
+                fl!("dock-launcher-action-lock-name"),
+                fl!("dock-launcher-action-lock-keywords"),
+                fl!("dock-launcher-verb-lock"),
+            )
+        },
+    },
+    ActionEntry {
+        en_name: "Suspend",
+        en_keywords: "sleep standby",
+        icon: Icon::Dark,
+        run: &["systemctl", "suspend"],
+        localized: || {
+            (
+                fl!("dock-launcher-action-suspend-name"),
+                fl!("dock-launcher-action-suspend-keywords"),
+                fl!("dock-launcher-verb-suspend"),
+            )
+        },
+    },
+    ActionEntry {
+        en_name: "Log out",
+        en_keywords: "sign off leave",
+        icon: Icon::LogOut,
+        run: &["cosmic-osd", "log-out"],
+        localized: || {
+            (
+                fl!("dock-launcher-action-logout-name"),
+                fl!("dock-launcher-action-logout-keywords"),
+                fl!("dock-launcher-verb-logout"),
+            )
+        },
+    },
+    ActionEntry {
+        en_name: "Restart",
+        en_keywords: "reboot",
+        icon: Icon::Restart,
+        run: &["cosmic-osd", "restart"],
+        localized: || {
+            (
+                fl!("dock-launcher-action-restart-name"),
+                fl!("dock-launcher-action-restart-keywords"),
+                fl!("dock-launcher-verb-restart"),
+            )
+        },
+    },
+    ActionEntry {
+        en_name: "Shut down",
+        en_keywords: "power off turn off",
+        icon: Icon::Power,
+        run: &["cosmic-osd", "shutdown"],
+        localized: || {
+            (
+                fl!("dock-launcher-action-shutdown-name"),
+                fl!("dock-launcher-action-shutdown-keywords"),
+                fl!("dock-launcher-verb-shutdown"),
+            )
+        },
+    },
 ];
 
 #[derive(Debug, Clone)]
@@ -192,7 +366,7 @@ struct Row {
     sign: Sign,
     name: String,
     about: String,
-    verb: &'static str,
+    verb: String,
     does: Does,
 }
 
@@ -363,9 +537,11 @@ impl Launcher {
             };
             let own = windows.get(app.id.as_str());
             let (about, verb) = match own.map(Vec::len) {
-                None => ("App".to_owned(), "Open"),
-                Some(1) => ("App, 1 window".to_owned(), "Go to it"),
-                Some(count) => (format!("App, {count} windows"), "Go to it"),
+                None | Some(0) => (fl!("dock-launcher-app"), fl!("dock-launcher-verb-open")),
+                Some(count) => (
+                    fl!("dock-launcher-app-windows", count = count),
+                    fl!("dock-launcher-verb-switch"),
+                ),
             };
             let row = Row {
                 sign: Sign::App(app.icon.clone()),
@@ -386,16 +562,17 @@ impl Launcher {
         all.extend(self.windows(typed, sources));
         all.extend(self.files(typed));
         all.extend(self.settings(typed));
-        for (index, (name, also, icon, verb, run)) in DOES.into_iter().enumerate() {
-            // All of them are settings, so that word finds none in particular
-            let own = name.strip_suffix(" settings").unwrap_or(name);
-            if let Some(fits) = named(own, also, typed) {
+        for (index, action) in DOES.iter().enumerate() {
+            let (name, also, verb) = (action.localized)();
+            if let Some(fits) =
+                named_bilingual(&name, &also, action.en_name, action.en_keywords, typed)
+            {
                 let row = Row {
-                    sign: Sign::Icon(icon),
-                    name: name.to_owned(),
-                    about: "System".to_owned(),
+                    sign: Sign::Icon(action.icon),
+                    name,
+                    about: fl!("dock-launcher-system"),
                     verb,
-                    does: Does::Run(run),
+                    does: Does::Run(action.run),
                 };
                 all.push(((fits, 5, index as i64), row));
             }
@@ -406,9 +583,9 @@ impl Launcher {
         let words = self.typed.trim().to_owned();
         rows.push(Row {
             sign: Sign::Icon(Icon::Search),
-            name: "Search the web".to_owned(),
-            about: format!("For “{words}”"),
-            verb: "Search",
+            name: fl!("dock-launcher-web-search"),
+            about: fl!("dock-launcher-web-search-for", query = words.as_str()),
+            verb: fl!("dock-launcher-verb-search"),
             does: Does::Search(words),
         });
         rows
@@ -428,10 +605,20 @@ impl Launcher {
                 continue;
             }
             let space = window.workspaces.first();
-            let place = space.and_then(|id| {
+            let workspace_name = space.and_then(|id| {
                 let space = desk.workspaces.iter().find(|space| space.id == *id)?;
-                Some(format!(", workspace {}", space.name))
+                Some(space.name.as_str())
             });
+            let about = match workspace_name {
+                Some(workspace) => {
+                    fl!(
+                        "dock-launcher-window-workspace",
+                        app = app,
+                        workspace = workspace
+                    )
+                }
+                None => fl!("dock-launcher-window", app = app),
+            };
             let there = space.map_or(vec![true], |space| {
                 let windows = desk.windows_on(space).take(4);
                 windows.map(|other| other.id == window.id).collect()
@@ -439,8 +626,8 @@ impl Launcher {
             let row = Row {
                 sign: Sign::Windows(there),
                 name: window.title.clone(),
-                about: format!("{app} window{}", place.unwrap_or_default()),
-                verb: "Go to it",
+                about,
+                verb: fl!("dock-launcher-verb-switch"),
                 does: Does::Go(window.id.clone()),
             };
             found.push(((fits, 1, index as i64), row));
@@ -460,7 +647,7 @@ impl Launcher {
                 sign: Sign::Icon(icon_of(file)),
                 name: file.name.clone(),
                 about: about(file),
-                verb: "Open",
+                verb: fl!("dock-launcher-verb-open"),
                 does: Does::Open(file.path.clone()),
             };
             ((fits, 2, index as i64), row)
@@ -470,14 +657,32 @@ impl Launcher {
 
     fn settings(&self, typed: &str) -> Vec<((u32, u32, i64), Row)> {
         let mut found = Vec::new();
-        let switch = |is_on| if is_on { "Turn off" } else { "Turn on" };
-        let mut add = |name: &str, also: &str, icon, about: String, verb, does| {
-            // All of them are settings, so that word finds none in particular
-            let own = name.strip_suffix(" settings").unwrap_or(name);
-            if let Some(fits) = named(own, also, typed) {
+        let switch = |is_on| {
+            if is_on {
+                fl!("dock-launcher-verb-turn-off")
+            } else {
+                fl!("dock-launcher-verb-turn-on")
+            }
+        };
+        let on_off = |is_on| {
+            if is_on {
+                fl!("dock-launcher-on")
+            } else {
+                fl!("dock-launcher-off")
+            }
+        };
+        let mut add = |name: String,
+                       also: String,
+                       en_name: &str,
+                       en_also: &str,
+                       icon,
+                       about: String,
+                       verb: String,
+                       does| {
+            if let Some(fits) = named_bilingual(&name, &also, en_name, en_also, typed) {
                 let row = Row {
                     sign: Sign::Icon(icon),
-                    name: name.to_owned(),
+                    name,
                     about,
                     verb,
                     does,
@@ -487,12 +692,16 @@ impl Launcher {
         };
         if let Some(wifi) = &self.system.wifi {
             let about = match (&wifi.connected, wifi.on) {
-                (Some(network), true) => format!("Connected to {network}"),
-                (None, true) => "On, not connected".to_owned(),
-                (_, false) => "Off".to_owned(),
+                (Some(network), true) => {
+                    fl!("dock-launcher-wifi-connected", network = network.as_str())
+                }
+                (None, true) => fl!("dock-launcher-wifi-not-connected"),
+                (_, false) => fl!("dock-launcher-off"),
             };
             let does = Does::Change(Change::Wifi(!wifi.on));
             add(
+                fl!("dock-launcher-toggle-wifi-name"),
+                fl!("dock-launcher-toggle-wifi-keywords"),
                 "Wi-Fi",
                 "wifi wlan network internet",
                 wifi.icon(),
@@ -503,59 +712,73 @@ impl Launcher {
         }
         if let Some(bluetooth) = &self.system.bluetooth {
             let on = bluetooth.is_on();
-            let (icon, about) = if on {
-                (Icon::Bluetooth, "On")
+            let icon = if on {
+                Icon::Bluetooth
             } else {
-                (Icon::BluetoothOff, "Off")
+                Icon::BluetoothOff
             };
             let does = Does::Change(Change::Bluetooth(!on));
             add(
+                fl!("dock-launcher-toggle-bluetooth-name"),
+                fl!("dock-launcher-toggle-bluetooth-keywords"),
                 "Bluetooth",
                 "headphones",
                 icon,
-                about.to_owned(),
+                on_off(on),
                 switch(on),
                 does,
             );
         }
         if let Some(on) = self.system.airplane() {
-            let about = if on { "On" } else { "Off" }.to_owned();
             let does = Does::Change(Change::Airplane(!on));
             add(
+                fl!("dock-launcher-toggle-airplane-name"),
+                fl!("dock-launcher-toggle-airplane-keywords"),
                 "Airplane mode",
                 "flight radio",
                 Icon::Airplane,
-                about,
+                on_off(on),
                 switch(on),
                 does,
             );
         }
         let dark = DARK_MODE.read();
-        let about = if dark { "On" } else { "Off" }.to_owned();
-        let also = "light mode night theme";
         add(
+            fl!("dock-launcher-toggle-dark-name"),
+            fl!("dock-launcher-toggle-dark-keywords"),
             "Dark mode",
-            also,
+            "light mode night theme",
             Icon::Dark,
-            about,
-            "Switch",
+            on_off(dark),
+            fl!("dock-launcher-verb-toggle"),
             Does::Dark(!dark),
         );
         let quiet = DO_NOT_DISTURB.read();
-        let about = if quiet { "On" } else { "Off" }.to_owned();
-        let also = "dnd quiet silent notifications";
         let does = Does::Quiet(!quiet);
         add(
+            fl!("dock-launcher-toggle-dnd-name"),
+            fl!("dock-launcher-toggle-dnd-keywords"),
             "Do Not Disturb",
-            also,
+            "dnd quiet silent notifications",
             Icon::DoNotDisturb,
-            about,
+            on_off(quiet),
             switch(quiet),
             does,
         );
-        for (name, page, icon, also) in PAGES {
-            let about = "Settings".to_owned();
-            add(name, also, icon, about, "Open", Does::Settings(page));
+        let settings_label = fl!("dock-launcher-settings");
+        let open_verb = fl!("dock-launcher-verb-open");
+        for entry in &PAGES {
+            let (name, also) = (entry.localized)();
+            add(
+                name,
+                also,
+                entry.en_name,
+                entry.en_keywords,
+                entry.icon,
+                settings_label.clone(),
+                open_verb.clone(),
+                Does::Settings(entry.page),
+            );
         }
         found.sort_by_key(|(order, _)| *order);
         found.truncate(MOST_OF_A_KIND);
@@ -563,7 +786,8 @@ impl Launcher {
     }
 
     pub fn view(&self, kit: Colors, now: Instant) -> Element<'_, Message> {
-        let field = text_input("Apps, files, windows, sums", &self.typed)
+        let placeholder = fl!("dock-launcher-placeholder");
+        let field = text_input(&placeholder, &self.typed)
             .id(INPUT)
             .on_input(Message::Type)
             .size(19)
@@ -640,15 +864,44 @@ impl Launcher {
     }
 }
 
-/// How well something with a name and other words for it fits
-fn named(name: &str, also: &str, typed: &str) -> Option<u32> {
-    let also = || {
-        let fits = fit(also, typed).filter(|fit| *fit < 4)?;
-        Some(fits.max(1) + 1)
+/// How well something matches against either its localized or canonical English name/keywords.
+/// Generic "settings" suffixes are stripped so typing "settings" does not match every page.
+fn named_bilingual(
+    localized_name: &str,
+    localized_also: &str,
+    en_name: &str,
+    en_also: &str,
+    typed: &str,
+) -> Option<u32> {
+    let strip_suffix = |name: &str| {
+        let folded = plain(name);
+        for suffix in [" settings", "-einstellungen", "einstellungen"] {
+            if let Some(trimmed) = folded.strip_suffix(suffix) {
+                let trimmed = trimmed.trim();
+                if !trimmed.is_empty() {
+                    return trimmed.to_owned();
+                }
+            }
+        }
+        folded
     };
-    fit(&plain(name), typed)
-        .filter(|fit| *fit < 4)
-        .or_else(also)
+    let name_fit = [strip_suffix(localized_name), strip_suffix(en_name)]
+        .into_iter()
+        .filter_map(|name| fit(&name, typed).filter(|f| *f < 4))
+        .min();
+    let keyword_fit = [plain(localized_also), plain(en_also)]
+        .into_iter()
+        .filter_map(|also| {
+            let fits = fit(&also, typed).filter(|f| *f < 4)?;
+            Some(fits.max(1) + 1)
+        })
+        .min();
+    match (name_fit, keyword_fit) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
 }
 
 pub fn picture<'a, M: 'a>(kit: Colors, icon: Option<&Picture>, size: f32) -> Element<'a, M> {
@@ -711,7 +964,7 @@ fn view_row<'a>(kit: Colors, it: &'a Row, index: usize, is_chosen: bool) -> Elem
         .spacing(13)
         .align_y(Alignment::Center);
     if is_chosen {
-        let verb = text(it.verb)
+        let verb = text(&it.verb)
             .size(13)
             .font(kit.strong())
             .color(kit.accent_color());
@@ -748,7 +1001,7 @@ fn view_sum<'a>(kit: Colors, sum: &'a str) -> Element<'a, Message> {
         .color(kit.text())
         .wrapping(text::Wrapping::None);
     let result = container(result).center_y(66);
-    let hint = kit.words("Press Enter to copy", 13.0, kit.quiet_color());
+    let hint = kit.words(fl!("dock-launcher-copy-hint"), 13.0, kit.quiet_color());
     container(column![result, hint]).padding([8, 22]).into()
 }
 
@@ -770,9 +1023,7 @@ fn about(file: &Found) -> String {
     let folder = file.path.parent();
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let folder = match folder {
-        Some(folder) if Some(folder) == home.as_deref() => {
-            bluecosm_shell::i18n::dock_launcher_home()
-        }
+        Some(folder) if Some(folder) == home.as_deref() => fl!("dock-launcher-home"),
         Some(folder) => folder
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -786,15 +1037,19 @@ fn about(file: &Found) -> String {
     let today = jiff::ZonedDateTime::now().date();
     let formats = bluecosm_core::locale::region::Formats::of_env();
     let when = if day == today {
-        bluecosm_shell::i18n::dock_launcher_changed_today()
+        fl!("dock-launcher-changed-today")
     } else if day == today.yesterday().unwrap_or(today) {
-        bluecosm_shell::i18n::dock_launcher_changed_yesterday()
+        fl!("dock-launcher-changed-yesterday")
     } else if day.year() == today.year() {
         formats.long_month_day(day)
     } else {
         formats.long_day(day.at(0, 0, 0, 0))
     };
-    bluecosm_shell::i18n::dock_launcher_modified(&folder, &when)
+    fl!(
+        "dock-launcher-modified",
+        folder = folder.as_str(),
+        when = when.as_str()
+    )
 }
 
 #[cfg(test)]
@@ -857,5 +1112,144 @@ mod tests {
         let mut launcher = Launcher::default();
         names(&mut launcher, &[], "2*21");
         assert!(matches!(launcher.choose(0), Some(Does::Copy(sum)) if sum == "42"));
+    }
+
+    #[test]
+    fn bilingual_search_matches_both_german_and_english() {
+        assert!(
+            named_bilingual(
+                "Erscheinungsbild",
+                "design farben",
+                "Appearance",
+                "theme colors",
+                "erscheinungsbild"
+            )
+            .is_some()
+        );
+        assert!(
+            named_bilingual(
+                "Erscheinungsbild",
+                "design farben",
+                "Appearance",
+                "theme colors",
+                "appearance"
+            )
+            .is_some()
+        );
+        assert!(
+            named_bilingual(
+                "Erscheinungsbild",
+                "design farben",
+                "Appearance",
+                "theme colors",
+                "farben"
+            )
+            .is_some()
+        );
+        assert!(
+            named_bilingual(
+                "Erscheinungsbild",
+                "design farben",
+                "Appearance",
+                "theme colors",
+                "theme"
+            )
+            .is_some()
+        );
+        assert!(
+            named_bilingual(
+                "Dunkler Modus",
+                "nacht design",
+                "Dark mode",
+                "night theme",
+                "dunkel"
+            )
+            .is_none()
+        );
+        assert!(
+            named_bilingual(
+                "Dunkler Modus",
+                "nacht design dunkel",
+                "Dark mode",
+                "night theme",
+                "dunkel"
+            )
+            .is_some()
+        );
+        assert!(
+            named_bilingual(
+                "Dunkler Modus",
+                "nacht design dunkel",
+                "Dark mode",
+                "night theme",
+                "dark"
+            )
+            .is_some()
+        );
+        assert!(
+            named_bilingual(
+                "Hintergrundbild",
+                "hintergrund bild",
+                "Wallpaper",
+                "background picture",
+                "hintergrundbild"
+            )
+            .is_some()
+        );
+        assert!(
+            named_bilingual(
+                "Hintergrundbild",
+                "hintergrund bild",
+                "Wallpaper",
+                "background picture",
+                "wallpaper"
+            )
+            .is_some()
+        );
+        assert!(
+            named_bilingual(
+                "Neu starten",
+                "neustart reboot",
+                "Restart",
+                "reboot",
+                "neustart"
+            )
+            .is_some()
+        );
+        assert!(
+            named_bilingual(
+                "Neu starten",
+                "neustart reboot",
+                "Restart",
+                "reboot",
+                "reboot"
+            )
+            .is_some()
+        );
+        assert_eq!(
+            named_bilingual("Schließen", "", "Close", "", "schliessen"),
+            Some(0)
+        );
+        // Generic settings suffix must not match every page
+        assert!(
+            named_bilingual(
+                "Leisten-Einstellungen",
+                "leiste inseln",
+                "Panel settings",
+                "bar islands",
+                "settings"
+            )
+            .is_none()
+        );
+        assert!(
+            named_bilingual(
+                "Leisten-Einstellungen",
+                "leiste inseln",
+                "Panel settings",
+                "bar islands",
+                "einstellungen"
+            )
+            .is_none()
+        );
     }
 }

@@ -1076,7 +1076,7 @@ impl Colors {
 
     pub fn input<'a, M: Clone + 'a>(
         self,
-        hint: &'a str,
+        hint: &str,
         words: &'a str,
     ) -> text_input::TextInput<'a, M> {
         text_input(hint, words)

@@ -61,7 +61,7 @@ pub struct Pop {
     pub amount: Option<Amount>,
     pub words: String,
     /// What can be done about it, as a button says it
-    pub offer: Option<&'static str>,
+    pub offer: Option<String>,
 }
 
 impl Pop {
@@ -138,7 +138,7 @@ impl Colors {
             Some(_) => AMOUNT_NAMED,
             None => {
                 let words = SYMBOL + GAP + self.width(&pop.words, WORDS) + 2.0;
-                let offer = pop.offer.map_or(0.0, |offer| {
+                let offer = pop.offer.as_deref().map_or(0.0, |offer| {
                     2.0 * GAP + self.width_in(offer, WORDS, self.strong()) + 2.0
                 });
                 2.0 * END + words + offer
@@ -176,7 +176,7 @@ impl Colors {
             }
             None => line.push(self.words(pop.words.clone(), WORDS, self.text)),
         };
-        let offer = pop.offer.map(|offer| {
+        let offer = pop.offer.as_deref().map(|offer| {
             let words = container(self.firm(offer.to_owned(), WORDS, self.accent))
                 .center_y(HEIGHT - 8.0)
                 .padding([0.0, GAP]);

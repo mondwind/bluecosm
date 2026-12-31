@@ -13,6 +13,7 @@ use bluecosm_core::hardware::banners;
 use bluecosm_core::hardware::levels::Level;
 use bluecosm_core::hardware::power::{Battery, Flow, Mode};
 use bluecosm_core::locale::quiet::{self, Cause};
+use bluecosm_shell::fl;
 use bluecosm_ui::kit::Icon;
 use bluecosm_ui::motion::{Motion, part};
 use bluecosm_ui::services::inbox::{Note, Rank};
@@ -334,9 +335,12 @@ fn time(note: &Note) -> Option<Duration> {
 /// "25 minutes"
 fn minutes(left: Duration) -> String {
     match left.as_secs().div_ceil(60) {
-        1 => "1 minute".to_owned(),
-        minutes @ ..60 => format!("{minutes} minutes"),
-        minutes => format!("{} h {} min", minutes / 60, minutes % 60),
+        minutes @ ..60 => fl!("panel-pop-minutes", minutes = minutes),
+        minutes => {
+            let hours = minutes / 60;
+            let rest = minutes % 60;
+            fl!("panel-duration-hours-min", hours = hours, minutes = rest)
+        }
     }
 }
 
@@ -359,7 +363,7 @@ impl Bar {
             Message::Level(level) => self.look_at_level(level),
             Message::Take => {
                 if self.pops.has_offer() {
-                    let words = "Power saver on";
+                    let words = fl!("panel-pop-power-saver-on");
                     let pop = Pop::words(Icon::Leaf, Ink::Accent, words);
                     self.pops.show(Kind::Saves, pop, now);
                     return self.act(Whole::PowerMode(Mode::Saver));
@@ -437,9 +441,9 @@ impl Bar {
             && changes(&mut self.pops.known.is_deaf, is_deaf)
         {
             let pop = if is_deaf {
-                Pop::words(Icon::MicrophoneOff, Ink::Danger, "Microphone off")
+                Pop::words(Icon::MicrophoneOff, Ink::Danger, fl!("panel-pop-mic-off"))
             } else {
-                Pop::words(Icon::Microphone, Ink::Text, "Microphone on")
+                Pop::words(Icon::Microphone, Ink::Text, fl!("panel-pop-mic-on"))
             };
             self.pop(Kind::Microphone, pop);
         }
@@ -467,9 +471,9 @@ impl Bar {
             && changes(&mut self.pops.known.airplane, airplane)
         {
             let pop = if airplane {
-                Pop::words(Icon::Airplane, Ink::Accent, "Airplane mode on")
+                Pop::words(Icon::Airplane, Ink::Accent, fl!("panel-pop-airplane-on"))
             } else {
-                Pop::words(Icon::AirplaneOff, Ink::Quiet, "Airplane mode off")
+                Pop::words(Icon::AirplaneOff, Ink::Quiet, fl!("panel-pop-airplane-off"))
             };
             self.pop(Kind::Airplane, pop);
         }
@@ -529,27 +533,31 @@ impl Bar {
         let percent = battery.percent.round() as u32;
         if battery.is_plugged_in() {
             let words = match (battery.flow, battery.left) {
-                (Flow::Full, _) => "Full".to_owned(),
+                (Flow::Full, _) => fl!("panel-battery-full"),
                 (Flow::Charging, Some(left)) => {
                     let left = SignedDuration::try_from(left).unwrap_or_default();
                     let full = self.time.checked_add(left);
                     let full = full.unwrap_or_else(|_| self.time.clone());
-                    format!("Full at {}", self.formats.time(full.datetime(), false))
+                    let time = self.formats.time(full.datetime(), false);
+                    fl!("panel-pop-battery-full-at", time = time.as_str())
                 }
-                (Flow::Waiting, _) => "Not charging".to_owned(),
+                (Flow::Waiting, _) => fl!("panel-pop-battery-not-charging"),
                 _ => String::new(),
             };
             return Pop::amount(battery.icon(), Amount::Part(percent), words);
         }
         let words = match battery.left {
-            Some(left) => format!("{} left", minutes(left)),
-            None => format!("{percent} % left"),
+            Some(left) => {
+                let duration = minutes(left);
+                fl!("panel-battery-left", duration = duration.as_str())
+            }
+            None => fl!("panel-pop-battery-percent-left", percent = percent),
         };
         let power = self.quick.system.power.as_ref();
         let can_save = power
             .is_some_and(|power| power.modes.contains(&Mode::Saver) && power.mode != Mode::Saver);
         Pop {
-            offer: can_save.then_some("Save power"),
+            offer: can_save.then(|| fl!("panel-pop-save-power")),
             ..Pop::words(battery.icon(), Ink::Danger, words)
         }
     }
@@ -564,15 +572,16 @@ impl Bar {
             let until = quiet.until.and_then(|until| i64::try_from(until).ok());
             let until = until.and_then(|until| jiff::Timestamp::from_second(until).ok());
             let words = match (quiet.by, until) {
-                (Some(Cause::Sharing), _) => "Quiet while you share".to_owned(),
+                (Some(Cause::Sharing), _) => fl!("panel-pop-quiet-sharing"),
                 (_, Some(until)) => {
-                    format!("Quiet until {}", self.clock_time(until))
+                    let time = self.clock_time(until);
+                    fl!("panel-pop-quiet-until", time = time.as_str())
                 }
-                _ => "Do Not Disturb on".to_owned(),
+                _ => fl!("panel-pop-dnd-on"),
             };
             Pop::words(Icon::DoNotDisturb, Ink::Accent, words)
         } else {
-            Pop::words(Icon::Bell, Ink::Quiet, "Do Not Disturb off")
+            Pop::words(Icon::Bell, Ink::Quiet, fl!("panel-pop-dnd-off"))
         };
         self.pop(Kind::Quiet, pop);
     }
@@ -581,9 +590,9 @@ impl Bar {
         let is_off = pointing::touchpad_is_off();
         if changes(&mut self.pops.known.touchpad_off, is_off) {
             let pop = if is_off {
-                Pop::words(Icon::Touchpad, Ink::Danger, "Touchpad off")
+                Pop::words(Icon::Touchpad, Ink::Danger, fl!("panel-pop-touchpad-off"))
             } else {
-                Pop::words(Icon::Touchpad, Ink::Text, "Touchpad on")
+                Pop::words(Icon::Touchpad, Ink::Text, fl!("panel-pop-touchpad-on"))
             };
             self.pop(Kind::Touchpad, pop);
         }
@@ -781,8 +790,8 @@ impl Bar {
         let mut actions: Vec<_> = own.collect();
         if actions.is_empty() {
             actions = vec![
-                ("Open".to_owned(), Whole::Pops(Message::Show)),
-                ("Dismiss".to_owned(), Whole::Pops(Message::Dismiss)),
+                (fl!("panel-pop-note-open"), Whole::Pops(Message::Show)),
+                (fl!("panel-pop-note-dismiss"), Whole::Pops(Message::Dismiss)),
             ];
         }
         // Next to its line there is room already, unless that is a piece of its own
@@ -802,11 +811,11 @@ impl Bar {
 /// The steps of a keyboard's light have names if there are only a few
 fn light(step: u32, steps: u32) -> Pop {
     let name = match (step, steps) {
-        (0, _) => "Off",
-        (_, 1) => "On",
-        (1, 2 | 3) => "Low",
-        (2, 3) => "Medium",
-        (2, 2) | (3, 3) => "High",
+        (0, _) => fl!("panel-pop-kbd-off"),
+        (_, 1) => fl!("panel-pop-kbd-on"),
+        (1, 2 | 3) => fl!("panel-pop-kbd-low"),
+        (2, 3) => fl!("panel-pop-kbd-medium"),
+        (2, 2) | (3, 3) => fl!("panel-pop-kbd-high"),
         _ => {
             let percent = (step * 100).checked_div(steps).unwrap_or(0);
             return Pop::amount(Icon::KeyboardLight, Amount::Part(percent), "");

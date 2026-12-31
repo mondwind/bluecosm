@@ -12,13 +12,13 @@ use zbus::{Connection, OwnedVariant, Proxy, Variant};
 pub type Kind = (&'static str, &'static [&'static str]);
 
 /// Asks for a file to open. None if the window was closed.
-pub async fn open(title: &str, kind: Kind) -> zbus::Result<Option<PathBuf>> {
+pub async fn open(title: &str, kind: (&str, &[&str])) -> zbus::Result<Option<PathBuf>> {
     let options = HashMap::from([("filters", filters(kind))]);
     Ok(ask("OpenFile", title, options).await?.into_iter().next())
 }
 
 /// Asks for any number of files to open. There are none if the window was closed.
-pub async fn open_several(title: &str, kind: Kind) -> zbus::Result<Vec<PathBuf>> {
+pub async fn open_several(title: &str, kind: (&str, &[&str])) -> zbus::Result<Vec<PathBuf>> {
     let options = HashMap::from([("filters", filters(kind)), ("multiple", true.into())]);
     ask("OpenFile", title, options).await
 }
@@ -29,8 +29,8 @@ pub async fn open_folder(title: &str) -> zbus::Result<Option<PathBuf>> {
     Ok(ask("OpenFile", title, options).await?.into_iter().next())
 }
 
-fn filters((name, patterns): Kind) -> Variant<'static> {
-    let patterns: Vec<(u32, &str)> = patterns.iter().map(|pattern| (0, *pattern)).collect();
+fn filters<'a>((name, patterns): (&'a str, &[&'a str])) -> Variant<'a> {
+    let patterns: Vec<(u32, &'a str)> = patterns.iter().map(|pattern| (0, *pattern)).collect();
     vec![(name, patterns)].into()
 }
 

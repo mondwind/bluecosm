@@ -2,6 +2,10 @@
 
 use bluecosm_core::desktop::panel::{Applet, Place};
 use bluecosm_core::hardware::power::Battery;
+use bluecosm_shell::{
+    fl,
+    i18n::{applet_label, spot_label},
+};
 use bluecosm_ui::kit::{Colors, Icon};
 use bluecosm_ui::services::sound::Direction;
 use bluecosm_ui::widgets::applets::{Sign, Space, with_wheel};
@@ -49,8 +53,8 @@ impl Bar {
                 _ => Vec::new(),
             };
             let name = match menu {
-                Some(menu) if place != Place::Middle => menu.applet.label(),
-                _ => "",
+                Some(menu) if place != Place::Middle => applet_label(menu.applet),
+                _ => String::new(),
             };
             let cover = self.panel.opacity as f32 / 100.0;
             let radius = if place == Place::Middle { 22.0 } else { 20.0 };
@@ -162,11 +166,11 @@ impl Bar {
             Applet::Tiling => {
                 let space = self.desk.active_on(&screen.display)?;
                 let (icon, words) = if space.is_tiled {
-                    (Icon::Tiled, "Tiled")
+                    (Icon::Tiled, fl!("panel-tiling-tiled"))
                 } else {
-                    (Icon::Window, "Floating")
+                    (Icon::Window, fl!("panel-tiling-floating"))
                 };
-                plain(with_text(icon, words.to_owned()))
+                plain(with_text(icon, words))
             }
             Applet::InputSource => {
                 // With one there is nothing to choose
@@ -246,8 +250,12 @@ impl Bar {
             Applet::StayAwake => {
                 let is_on = self.awake.is_some();
                 let press = if self.arranges { press } else { Message::Awake };
-                let words = if is_on { "Awake" } else { "" };
-                let signs = with_text(Icon::Coffee, words.to_owned());
+                let words = if is_on {
+                    fl!("panel-awake-on")
+                } else {
+                    String::new()
+                };
+                let signs = with_text(Icon::Coffee, words);
                 let ink = self.kit.accent_ink(is_on);
                 Some(self.kit.applet(signs, ink, is_on, press))
             }
@@ -349,7 +357,7 @@ impl Bar {
         }
         // The clock itself opens the calendar, and has no need to say so
         let spot = hub.spot.filter(|spot| *spot != Spot::Tab(Tab::Calendar));
-        let name = spot.filter(|_| open > 0.0).map(Spot::name);
+        let name = spot.filter(|_| open > 0.0).map(spot_label);
         let chosen = open * hub.shows(Tab::Calendar, self.now);
         let date = kit.hub_date(date, name, (setup.date, open, chosen));
         let shows_time = setup.time || !has_other || open > 0.0;

@@ -13,11 +13,12 @@ struct Localizations;
 pub static LANGUAGE_LOADER: LazyLock<FluentLanguageLoader> = LazyLock::new(|| {
     let fallback: LanguageIdentifier = "en".parse().expect("valid langid");
     let loader = FluentLanguageLoader::new("settings", fallback);
-    loader.set_use_isolating(false);
     let requested = bluecosm_ui::i18n::requested_languages(|k| std::env::var(k).ok());
     if let Err(err) = i18n_embed::select(&loader, &Localizations, &requested) {
         eprintln!("i18n(settings): failed to select language: {err}");
     }
+    // Must be called after `select` loads the bundles; otherwise it is a no-op.
+    loader.set_use_isolating(false);
     loader
 });
 

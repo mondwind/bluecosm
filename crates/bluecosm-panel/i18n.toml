@@ -1,0 +1,5 @@
+fallback_language = "en"
+
+[fluent]
+domain = "shell"
+assets_dir = "../bluecosm-shell/i18n"

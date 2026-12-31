@@ -35,6 +35,7 @@ use bluecosm_core::locale::quiet;
 use bluecosm_core::locale::region::{Formats, Languages};
 use bluecosm_core::single;
 use bluecosm_core::watch::{self, Part};
+use bluecosm_shell::fl;
 use bluecosm_ui::apps::{self, Picture};
 use bluecosm_ui::kit::{self, Colors, Icon};
 use bluecosm_ui::motion::{Motion, part};
@@ -907,9 +908,9 @@ impl Program {
         self.early = None;
         self.tells = match why {
             Refusal::Wrong => None,
-            Refusal::TooMany => Some("Too many tries".to_owned()),
-            Refusal::Account => Some("This account can’t log in".to_owned()),
-            Refusal::Broken => Some("The password can’t be checked".to_owned()),
+            Refusal::TooMany => Some(fl!("lock-too-many-tries")),
+            Refusal::Account => Some(fl!("lock-account-disabled")),
+            Refusal::Broken => Some(fl!("lock-auth-failed")),
         };
         let tells = self.tells.clone();
         // It could end like this again and again, so that waits for the next try
@@ -1075,9 +1076,9 @@ impl Program {
 
     fn hint(&self) -> String {
         match self.look {
-            Look::Checking(_) => "One moment".to_owned(),
-            Look::Closed(_) => "Too many wrong passwords".to_owned(),
-            Look::Wrong(_) if self.tells.is_none() => "That password isn’t right".to_owned(),
+            Look::Checking(_) => fl!("lock-checking"),
+            Look::Closed(_) => fl!("lock-too-many-wrong"),
+            Look::Wrong(_) if self.tells.is_none() => fl!("lock-wrong-password"),
             // What it says can be about the question, such as why it asks again
             Look::Typing if let Some(prompt) = self.question() => {
                 let words = self.tells.as_deref().into_iter().chain([&*prompt.words]);
@@ -1085,9 +1086,9 @@ impl Program {
             }
             _ if self.tells.is_some() => self.tells.clone().unwrap_or_default(),
             Look::Wrong(_) => String::new(),
-            Look::Typing if self.caps => "Caps Lock is on".to_owned(),
-            Look::Typing if self.is_free => "Press Enter to unlock".to_owned(),
-            Look::Typing if self.typed.is_empty() => "Type your password".to_owned(),
+            Look::Typing if self.caps => fl!("lock-caps-lock"),
+            Look::Typing if self.is_free => fl!("lock-press-enter"),
+            Look::Typing if self.typed.is_empty() => fl!("lock-enter-password"),
             Look::Typing => String::new(),
         }
     }
@@ -1141,7 +1142,8 @@ impl Program {
         let content: Element<'_, Message> = match self.look {
             Look::Closed(until) => {
                 let left = until.saturating_duration_since(now).as_secs_f32();
-                let words = format!("Try again in {} s", left.ceil().max(1.0));
+                let seconds = left.ceil().max(1.0) as u64;
+                let words = fl!("lock-try-again-in", seconds = seconds);
                 let line = field(accent, Dots::Line(left / PAUSE as f32));
                 let words = kit.words(words, 14.0, kit.quiet_color().scale_alpha(shown));
                 row![words, line]
@@ -1248,7 +1250,7 @@ impl Program {
             };
             line = line.push(picture);
         }
-        let words = format!("{} new, shown after you unlock", self.notes.len());
+        let words = fl!("lock-notifications-waiting", count = self.notes.len());
         line = line.push(kit.words(words, 13.5, kit.text().scale_alpha(shown)));
         self.pill(line, 19.0, shown)
             .height(38)

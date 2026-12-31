@@ -153,6 +153,16 @@ fn german_keys_and_placeholders_match_english() {
             let en_keys = parse_ftl_file(&en_file);
             let de_keys = parse_ftl_file(&de_file);
 
+            // Missing keys in `de`
+            for key in en_keys.keys() {
+                assert!(
+                    de_keys.contains_key(key),
+                    "missing German key `{key}` in {} (present in {})",
+                    de_file.display(),
+                    en_file.display()
+                );
+            }
+
             // Orphan keys in `de`
             for key in de_keys.keys() {
                 assert!(

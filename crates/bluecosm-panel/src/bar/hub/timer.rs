@@ -4,6 +4,7 @@ use bluecosm_ui::widgets::hub::SetupExt as _;
 use std::time::Duration;
 
 use bluecosm_core::locale::timer::{MOST, clock};
+use bluecosm_shell::fl;
 use bluecosm_ui::kit::Colors;
 use bluecosm_ui::widgets::hub::HubSize;
 use bluecosm_ui::widgets::press::Press;
@@ -45,23 +46,22 @@ impl Bar {
         };
         let note = if is_watch {
             match (watch.runs(), has_run) {
-                (true, _) => "Running".to_owned(),
-                (false, true) => "Paused".to_owned(),
-                (false, false) => "Stopwatch".to_owned(),
+                (true, _) => fl!("panel-hub-timer-running"),
+                (false, true) => fl!("panel-hub-timer-paused"),
+                (false, false) => fl!("panel-hub-stopwatch"),
             }
         } else {
             match timer.end(now) {
-                None => "Time is up".to_owned(),
-                Some(_) if timer.is_on() && !timer.runs() => "Paused".to_owned(),
+                None => fl!("panel-hub-timer-done"),
+                Some(_) if timer.is_on() && !timer.runs() => fl!("panel-hub-timer-paused"),
                 Some(end) => {
                     let end = end.to_zoned_datetime(self.time.time_zone().clone());
                     let end = self.formats.time(end.datetime(), false);
-                    let words = if timer.runs() {
-                        "Ends at"
+                    if timer.runs() {
+                        fl!("panel-hub-timer-ends-at", time = end.as_str())
                     } else {
-                        "Would end at"
-                    };
-                    format!("{words} {end}")
+                        fl!("panel-hub-timer-would-end-at", time = end.as_str())
+                    }
                 }
             }
         };
@@ -76,25 +76,30 @@ impl Bar {
 
         let (say, press) = if is_watch {
             let say = match (watch.runs(), has_run) {
-                (true, _) => "Pause",
-                (false, true) => "Go on",
-                (false, false) => "Start",
+                (true, _) => fl!("panel-hub-timer-pause"),
+                (false, true) => fl!("panel-hub-timer-resume"),
+                (false, false) => fl!("panel-hub-timer-start"),
             };
             (say, Message::PressWatch)
         } else {
             let say = match (timer.runs(), timer.is_on(), timer.is_done()) {
-                (true, ..) => "Pause",
-                (_, true, _) => "Go on",
-                (.., true) => "Again",
-                _ => "Start",
+                (true, ..) => fl!("panel-hub-timer-pause"),
+                (_, true, _) => fl!("panel-hub-timer-resume"),
+                (.., true) => fl!("panel-hub-timer-again"),
+                _ => fl!("panel-hub-timer-start"),
             };
             (say, Message::Press)
         };
         let other = if is_watch {
-            let say = if watch.runs() { "Lap" } else { "Clear" };
+            let say = if watch.runs() {
+                fl!("panel-hub-stopwatch-lap")
+            } else {
+                fl!("panel-hub-stopwatch-clear")
+            };
             has_run.then(|| word_button(kit, say, false, BUTTON, Message::LapOrClear))
         } else {
-            let cancel = || word_button(kit, "Cancel", false, BUTTON, Message::Cancel);
+            let cancel =
+                || word_button(kit, fl!("panel-hub-cancel"), false, BUTTON, Message::Cancel);
             timer.is_on().then(cancel)
         };
         let top = row![container(digits).width(Length::Fill)]
@@ -108,12 +113,21 @@ impl Bar {
             let start = watch.laps.len().saturating_sub((room / LAP) as usize);
             let laps = watch.laps.iter().enumerate().skip(start);
             let laps = laps.map(|(index, lap)| {
-                let name = kit.words(format!("Lap {}", index + 1), BODY, kit.quiet_color());
+                let number = index + 1;
+                let name = kit.words(
+                    fl!("panel-hub-stopwatch-lap-number", number = number),
+                    BODY,
+                    kit.quiet_color(),
+                );
                 let lap = kit.words(clock(*lap, false), BODY, kit.text());
                 row![name, lap].spacing(8).into()
             });
             let laps: Element<'_, Message> = if watch.laps.is_empty() {
-                kit.words("Laps appear here", BODY, kit.quiet_color())
+                kit.words(
+                    fl!("panel-hub-stopwatch-laps-empty"),
+                    BODY,
+                    kit.quiet_color(),
+                )
             } else {
                 row(laps).spacing(28).into()
             };
@@ -135,7 +149,13 @@ impl Bar {
             let minutes = *minutes;
             let is_on = !timer.is_on() && timer.minutes == minutes;
             let set = Message::Preset(minutes);
-            word_button(kit, format!("{minutes} min"), is_on, BUTTON, set)
+            word_button(
+                kit,
+                fl!("panel-duration-min", minutes = minutes),
+                is_on,
+                BUTTON,
+                set,
+            )
         });
         let presets = (!is_watch).then(|| row(presets));
         let bottom = row![]
@@ -143,14 +163,14 @@ impl Bar {
             .push(space().width(Length::Fill))
             .push(word_button(
                 kit,
-                "Timer",
+                fl!("panel-hub-timer"),
                 !is_watch,
                 BUTTON,
                 Message::ShowWatch(false),
             ))
             .push(word_button(
                 kit,
-                "Stopwatch",
+                fl!("panel-hub-stopwatch"),
                 is_watch,
                 BUTTON,
                 Message::ShowWatch(true),
@@ -163,9 +183,13 @@ impl Bar {
 }
 
 /// The one button that matters most
-fn main_button<'a>(kit: Colors, words: &'static str, message: Message) -> Element<'a, Message> {
+fn main_button<'a>(
+    kit: Colors,
+    words: impl Into<String>,
+    message: Message,
+) -> Element<'a, Message> {
     let ink = kit.on_accent();
-    let words = text(words).size(BODY).font(kit.strong()).color(ink);
+    let words = text(words.into()).size(BODY).font(kit.strong()).color(ink);
     Press::new(container(words).center_y(36).padding([0, 20]), message)
         .back(18.0, kit.accent_color())
         .into()

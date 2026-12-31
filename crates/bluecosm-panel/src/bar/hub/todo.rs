@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use crate::widgets::flow::{self, Flow};
 use crate::widgets::ticked::Ticked;
 use bluecosm_core::locale::todo::Entry;
+use bluecosm_shell::fl;
 use bluecosm_ui::kit::{Colors, Icon};
 use bluecosm_ui::widgets::live::Link;
 use iced::{
@@ -29,13 +30,14 @@ impl Bar {
         let todo = &self.hub.todo;
         let done = todo.done();
         let clear = if todo.can_undo() {
-            Some("Put back".to_owned())
+            Some(fl!("panel-hub-put-back"))
         } else {
-            (done > 0).then(|| format!("Clear {done} done"))
+            (done > 0).then(|| fl!("panel-hub-todo-clear-done", count = done))
         };
         let clear = clear.map(|words| word_button(kit, words, false, BUTTON, Message::ClearDone));
+        let placeholder = fl!("panel-hub-todo-placeholder");
         let field = kit
-            .input("Add something", &self.hub.words)
+            .input(&placeholder, &self.hub.words)
             .id(FIELD)
             .on_input(Message::Type)
             .on_submit(Message::Add)
@@ -84,7 +86,7 @@ impl Bar {
         let press = wide_button(kit, content, (ROW, 0.0), Message::Tick(index)).with(link);
         let day = entry
             .day()
-            .map_or("When?".to_owned(), |day| self.day(day, today));
+            .map_or_else(|| fl!("panel-hub-todo-when"), |day| self.day(day, today));
         let day = word_button(kit, day, false, BUTTON, Message::TurnDay(index));
         row![Element::from(press), day]
             .align_y(Alignment::Center)
@@ -95,11 +97,11 @@ impl Bar {
     pub fn day(&self, day: Date, today: Date) -> String {
         let near = |days: i64| today.checked_add(days.days()).ok() == Some(day);
         if day == today {
-            "Today".to_owned()
+            fl!("panel-today")
         } else if near(1) {
-            "Tomorrow".to_owned()
+            fl!("panel-tomorrow")
         } else if near(-1) {
-            "Yesterday".to_owned()
+            fl!("panel-yesterday")
         } else {
             let weekday = self.formats.short_weekday(day.at(0, 0, 0, 0));
             format!("{weekday} {}", day.day())

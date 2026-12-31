@@ -10,6 +10,7 @@ use std::{
 use crate::widgets::flow::{self, Flow};
 use bluecosm_core::desktop::files;
 use bluecosm_core::desktop::kept::Kept;
+use bluecosm_shell::fl;
 use bluecosm_ui::apps;
 use bluecosm_ui::kit::{Colors, Icon};
 use bluecosm_ui::motion::{Motion, mix};
@@ -166,8 +167,10 @@ impl Bar {
             Do::Drag(event) => return self.drag_files(event),
             Do::Choose => {
                 self.close();
+                let title = fl!("panel-hub-shelf-choose-title");
+                let all_files = fl!("panel-hub-shelf-all-files");
                 return Task::perform(
-                    files::open_several("Put on the shelf", ("All files", &["*"])),
+                    async move { files::open_several(&title, (&all_files, &["*"])).await },
                     |files| {
                         crate::Message::Hub(Message::Shelf(Do::Add(files.unwrap_or_else(|why| {
                             eprintln!("Files can't be chosen: {why}");
@@ -395,12 +398,18 @@ impl Bar {
         let clear_files = clear(shelf.kept.can_undo(), shelf.kept.is_empty());
         let clear_clips = clear(clips.cleared() > 0, !clips.has_loose());
         let copied = if shelf.says_copied {
-            "Copied, paste it anywhere"
+            fl!("panel-hub-shelf-copied")
         } else {
-            "Copied lately"
+            fl!("panel-hub-shelf-copied-lately")
         };
         column![
-            title(kit, "Files", None, (clear_files, Do::ClearFiles), side),
+            title(
+                kit,
+                fl!("panel-hub-shelf-files"),
+                None,
+                (clear_files, Do::ClearFiles),
+                side
+            ),
             self.files(kit, height).map(Message::Shelf),
             space().height(SPACING - GAP),
             title(
@@ -448,7 +457,11 @@ impl Bar {
             shelf.invites.at(self.now),
         );
         let words = (invites > 0.0).then(|| {
-            let words = kit.words("Drop here", BODY, ink.scale_alpha(invites));
+            let words = kit.words(
+                fl!("panel-hub-shelf-drop-here"),
+                BODY,
+                ink.scale_alpha(invites),
+            );
             container(words).width(66.0 * invites).clip(true)
         });
         let content = row![kit.sized(Icon::Plus, ink, 18.0)].push(words);
@@ -499,7 +512,7 @@ impl Bar {
     fn clips(&self, kit: Colors, height: f32) -> Element<'_, Do> {
         let clips = &self.copied.clips;
         if clips.is_empty() {
-            let words = kit.words("What you copy shows up here.", BODY, kit.quiet_color());
+            let words = kit.words(fl!("panel-clipboard-empty"), BODY, kit.quiet_color());
             return container(words)
                 .center_y(height)
                 .padding(iced::padding::left(self.beside()))
@@ -584,7 +597,13 @@ fn clip_look<'a>(kit: Colors, clip: &Clip, height: f32) -> Element<'a, Do> {
     match Kind::of(clip) {
         Kind::Picture => match &clip.picture {
             Some(apps::Picture::Image(picture)) => filling(picture.clone(), CLIP, height),
-            _ => card(kit, icon(Icon::Picture), "Picture", 1, CLIP),
+            _ => card(
+                kit,
+                icon(Icon::Picture),
+                &fl!("panel-hub-shelf-picture"),
+                1,
+                CLIP,
+            ),
         },
         Kind::Files => card(kit, icon(Icon::Document), &clip.words, lines, CLIP),
         Kind::Link(link) => card(kit, icon(Icon::Link), link, lines, CLIP),
@@ -708,9 +727,9 @@ fn line_of<'a>(
 
 fn title<'a>(
     kit: Colors,
-    name: &'static str,
+    name: String,
     sign: Option<Element<'a, Message>>,
-    (clear, wish): (Option<&'static str>, Do),
+    (clear, wish): (Option<String>, Do),
     side: f32,
 ) -> Element<'a, Message> {
     let clear = clear.map(|words| word_button(kit, words, false, BUTTON, Message::Shelf(wish)));
@@ -721,11 +740,11 @@ fn title<'a>(
         .into()
 }
 
-fn clear(can_undo: bool, is_empty: bool) -> Option<&'static str> {
+fn clear(can_undo: bool, is_empty: bool) -> Option<String> {
     if can_undo {
-        Some("Put back")
+        Some(fl!("panel-hub-put-back"))
     } else {
-        (!is_empty).then_some("Clear")
+        (!is_empty).then(|| fl!("panel-hub-clear"))
     }
 }
 
