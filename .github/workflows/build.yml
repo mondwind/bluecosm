@@ -256,11 +256,18 @@ jobs:
             ${DEFAULT_TAG}
 
       - name: Setup Syft
+        id: setup-syft
         uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
 
       - name: Generate SBOM
+        env:
+          SYFT_CMD: ${{ steps.setup-syft.outputs.cmd }}
         run: |
-          syft "podman:${IMAGE_NAME}:${DEFAULT_TAG}" -o "spdx-json=${RUNNER_TEMP}/sbom.spdx.json"
+          podman unshare bash -euo pipefail -c '
+            mnt=$(podman image mount "$1")
+            trap "podman image unmount \"$1\" >/dev/null 2>&1 || true" EXIT
+            "$3" "dir:${mnt}" --source-name "$1" -o "spdx-json=$2"
+          ' -- "${IMAGE_NAME}:${DEFAULT_TAG}" "${RUNNER_TEMP}/sbom.spdx.json" "${SYFT_CMD:-syft}"
 
       - name: Upload SBOM artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
