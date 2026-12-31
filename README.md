@@ -1,114 +1,142 @@
 # Bluecosm
 
-A lean, atomic, Rust-first Fedora desktop built on `bootc`. Bluecosm ships its own native Wayland desktop shell—written in Rust on standard [iced](https://iced.rs)—on top of COSMIC's compositor and session services, while keeping stock `COSMIC` untouched as a fallback session.
+Bluecosm is a hobby experiment in building a lean, atomic Fedora desktop (`bootc`) with its own Rust/Wayland shell written on plain [iced](https://iced.rs), sitting on top of COSMIC's compositor and session services. It also swaps in Rust userland tools (`uutils-coreutils`, `sudo-rs`, `eza`, `bat`, `rg`, `fd`, `zoxide`) and leaves stock `COSMIC` untouched in the login screen as a fallback.
 
-> **Status:** Active pre-release (`ghcr.io/mondwind/bluecosm:testing`). Expect breaking changes while the long-term architecture settles.
+> [!WARNING]
+> **Not even close to production ready.** Bluecosm is early pre-release software with no `:stable` channel, no external users, and no upgrade/migration guarantees. Expect breaking changes on `main`, rough edges in the UI, and missing hardware support (NVIDIA/`akmods`/Secure Boot are deferred for later). Play with it in a VM — don't put it on a machine you rely on.
 
 ![Bluecosm desktop in dark mode with floating island panel, dock, and the Music Hub open](shell/screenshots/desktop-dark.webp)
 
-## Screenshots
+## A Quick Look
 
-| Light Mode Desktop | Lock Screen |
+| Quick Settings | Live Title-Bar Preview |
 | :---: | :---: |
-| ![Bluecosm desktop in light mode](shell/screenshots/desktop-light.webp) | ![Bluecosm lock screen with clock, day timeline, password line, and media controls](shell/screenshots/lock-screen.webp) |
+| ![Quick Settings in dark mode, expanded Wi-Fi view, edit mode, and light mode](shell/screenshots/quick-settings.png) | ![Settings showing live title-bar button styles](shell/screenshots/settings-title-bars.webp) |
 
-| Hub: Weather | Settings: Live Title-Bar Preview |
+| Lock Screen | Panel Shapes |
 | :---: | :---: |
-| ![Bluecosm Hub showing hourly weather forecast](shell/screenshots/hub-weather.webp) | ![Bluecosm Settings showing live title-bar button styles](shell/screenshots/settings-title-bars.webp) |
+| ![Lock screen with clock, day timeline, password line, and media controls](shell/screenshots/lock-screen.webp) | ![Panel in islands, notches, and full-width bar modes](shell/screenshots/panel-shapes.webp) |
 
-![Bluecosm Quick Settings in dark mode, expanded Wi-Fi view, edit mode, and light mode](shell/screenshots/quick-settings.png)
-*Quick Settings: dark and light modes, inline Wi-Fi list, and customizable tile grid.*
+A few small ideas running through the UI:
+
+- **The clock doubles as a hub:** Hover/click opens the 7-tab Hub (music, weather, calendar, timer, to-dos, shelf, Bluetooth), and volume/brightness bars or notifications briefly take its place instead of spawning random pop-ups.
+- **Dots vs. dashes:** Dotted tracks are interactive controls; dashed tracks are read-only meters.
+- **Shared theming:** `bluecosm-saver` keeps GTK 3/4 apps, icons, and the Blueshell terminal in sync with the active palette.
+
+More screenshots live in [shell/screenshots/](shell/screenshots/).
+
+## How It Works
+
+A few choices shape most of the repo:
+
+- **Clean session boundary:** `Bluecosm` is the default Wayland session (`Name=Bluecosm`). Session wrappers and `.desktop` overrides stay scoped to `/usr/libexec/bluecosm/session-bin` and `/usr/share/bluecosm/session`, so `/usr/bin/cosmic-*` stays unmodified (`rpm -V` clean) and you can always log into stock `COSMIC`.
+- **Content-addressed monorepo parts:** Instead of splitting configs across multiple repos, Bluecosm hashes the git trees for `bluecosm-shell` (the Rust workspace) and `bluecosm-comp` (a small patch on `pop-os/cosmic-comp` pinned to the exact RPM version in the base image). Unchanged parts are reused from GHCR after Cosign verification; local builds swap them in cleanly with `--build-context`.
+- **Event-driven UI & strict isolation:** No polling loops at rest (`clippy.toml` forbids periodic timers unless justified), no file I/O in `view()`, privileged operations isolated in GUI-free Polkit helpers, and PAM isolated in a short-lived zeroized worker (`bluecosm-pam-worker`) so `bluecosm-lock` never links `libpam`.
+- **Atomic image & Rust userland:** Built directly on `quay.io/fedora-remix-atomic-desktops-preview/cosmic:45` (no `ublue-os/main` base layer), keeping GNU `cp`, `mv`, and `rm` alongside `uutils-coreutils` for FAT/race safety. Updates run via `uupd` (system, Flatpaks, Homebrew), with rollbacks via Settings or `ujust rollback`.
+
+```mermaid
+flowchart TB
+    subgraph inputs["Upstream & Monorepo Inputs"]
+        base_img["quay.io/fedora-remix-atomic-desktops-preview/cosmic:45<br/>(digest-pinned & Cosign-verified)"]
+        brew["ghcr.io/ublue-os/brew<br/>(digest-pinned)"]
+        comp_up["pop-os/cosmic-comp<br/>+ compositor/bluecosm.patch & *.rs"]
+        shell_src["Root Cargo Workspace<br/>(crates/, shell/, i18n/)"]
+    end
+
+    subgraph parts["Content-Addressed Parts (.github/parts.sh)"]
+        plan["plan job<br/>Verify base + check cosmic-comp RPM version<br/>+ look up signed GHCR part hashes"]
+        build_shell["bluecosm-shell:tree-&lt;hash&gt;<br/>(shell/Containerfile → FROM scratch)"]
+        build_comp["bluecosm-comp:tree-&lt;hash&gt;-&lt;ver&gt;<br/>(compositor/Containerfile → FROM scratch)"]
+        check_shell["check_shell<br/>fmt, clippy, test, checks/at-rest.sh"]
+    end
+
+    subgraph os_build["bootc Image Build (Containerfile)"]
+        online["Online build (build_files/build.sh)<br/>packages, uupd, QEMU/libvirt (off by default),<br/>strict policy.json, Flathub + FlatPark, rust.sh"]
+        offline["Offline finalize & checks<br/>tests.sh, bootc container lint"]
+        ship["Rechunk (Chunkah) → Cosign sign → GHCR<br/>ghcr.io/mondwind/bluecosm:testing"]
+    end
+
+    subgraph dev["Local Dev Loop (tools/vm.sh)"]
+        vm["Rootless bcvk → qemu:///session<br/>+ tests/vm.sh"]
+    end
+
+    base_img --> plan
+    shell_src --> check_shell
+    shell_src --> build_shell
+    comp_up --> build_comp
+    plan --> build_shell
+    plan --> build_comp
+    brew --> online
+    build_shell --> online
+    build_comp --> online
+    base_img --> online
+    online --> offline --> ship
+    online -.-> vm
+```
+
+*(PR #64 is also adding an offline `--network=none` finalization split, `image-info.sh`, the `test-uutils.sh` regression matrix, Syft SBOM attestation, automated CI VM tests, and the `bluecosm-dev` ratatui workbench.)*
+
+## Repo Map
+
+| Path | What's in it |
+| --- | --- |
+| `crates/` | 11-crate Rust 2024 workspace (`core`, `ui`, `shell`, `helpers`, `panel`, `dock`, `lock`, `quick-settings`, `settings`, `display-numbers`, `saver`) |
+| `shell/` | Session entrypoint, wrappers, systemd user units, `shell/Containerfile`, [PERFORMANCE.md](shell/PERFORMANCE.md), and [shell/README.md](shell/README.md) |
+| `compositor/` | Minimal `cosmic-comp` patch, title bars, pop-up handling, and crash-fallback wrapper ([compositor/README.md](compositor/README.md)) |
+| `build_files/` & `system_files/` | `bootc` image build scripts, build-time tests, Flatpak remotes/preinstalls, and `ujust` recipes |
+| `tools/` | Toolbox Containerfile, `iso-repos` helper, and rootless VM script (`tools/vm.sh`) |
+| `i18n/` | Fluent localization glossary and conventions ([i18n/GLOSSARY.md](i18n/GLOSSARY.md)) |
+| `checks/` & `tests/` | Headless Sway at-rest wakeup/draw checks (`checks/at-rest.sh`) and booted VM tests (`tests/vm.sh`) |
+
+## Hacking on It
+
+Full setup (Fedora 45 dev toolbox, Rust, `bcvk`, signing key) is in [docs/dev-environment.md](docs/dev-environment.md). The short version:
+
+```sh
+# 1. Quick checks (inside the bluecosm toolbox)
+just check && just lint
+cargo fmt --check && cargo clippy --all-targets --locked -- --deny warnings && cargo test --locked
+
+# 2. Build the current worktree into a rootless test VM (no sudo, ~10+ min)
+just vm-new
+just vm-test       # runs tests/vm.sh inside the VM
+just vm-show       # opens virt-manager (login: test / test)
+just vm reset      # reverts VM changes without rebuilding
+```
+
+If you're working on PR #64 or after it merges, you also get:
+
+```sh
+just dev                 # interactive ratatui TUI (worktrees, PRs, ISO/disk builds, VMs, previews)
+just preview appearance  # open bluecosm-settings directly on the host (~2s, no VM)
+just vm-sync             # incremental cargo build + live bootc usr-overlay in the VM (~5-20s)
+```
 
 <details>
-<summary>More screenshots: Panel shapes, Hub, Launcher, Notifications, Updates &amp; Apps</summary>
+<summary>Trying the published image outside a VM (at your own risk)</summary>
 
-![Bluecosm panel in islands, notches, and full-width bar modes](shell/screenshots/panel-shapes.webp)
-*Panel shapes: floating islands, edge notches, and full-width bar (switches automatically when a window maximizes).*
-
-| Hub: Calendar &amp; To-dos | Hub: Timer |
-| :---: | :---: |
-| ![Bluecosm Hub month calendar and agenda](shell/screenshots/hub-calendar.webp) | ![Bluecosm Hub timer with dotted slider](shell/screenshots/hub-timer.webp) |
-
-| Launcher | Inline Notification |
-| :---: | :---: |
-| ![Bluecosm launcher finding files, apps, and web search](shell/screenshots/launcher.webp) | ![Bluecosm notification expanding from the clock area](shell/screenshots/notification.webp) |
-
-| Settings: Atomic Updates &amp; Rollback | Bazaar (Unified GNOME/GTK Theme) |
-| :---: | :---: |
-| ![Bluecosm Settings Updates and storage page](shell/screenshots/settings-updates.webp) | ![Bazaar app store styled with Bluecosm's theme](shell/screenshots/bazaar.webp) |
-
-| Blueshell Terminal with Yazi |
-| :---: |
-| ![Blueshell terminal running Yazi with inline image preview](shell/screenshots/blueshell.webp) |
-
-</details>
-
-## Design Language
-
-Bluecosm's shell shares a single surface, accent, and set of controls across every component:
-
-- **The clock is a place:** Hovering or clicking opens the 7-tab Hub, and volume/brightness bars or incoming notifications temporarily take its place instead of spawning floating pop-up boxes elsewhere.
-- **Dots mean you can set it; dashes only report:** Dotted tracks are interactive controls (volume, timer, power mode, pointer size, password entry); dashed tracks are read-only meters (battery, disk).
-- **Leaf and pill:** Quick-settings tiles change silhouette when active (leaf = on, pill = off) so state reads without relying on color alone.
-- **A line for each window:** Workspaces and dock icons show short lines for open windows, with the active window highlighted in blue.
-- **Live settings previews:** Settings pages act out changes directly at the top of the page—title bars, pointer behavior, displays, date formats—as you adjust them.
-- **One wave:** The music playback wave in the Hub is the single decorative shape in the system.
-
-## Goals & Architecture
-
-- **Native session, clean boundaries:** `Bluecosm` is the default Wayland session (`Name=Bluecosm`). It scopes its wrappers and desktop overrides to the session's `PATH` (`/usr/libexec/bluecosm/session-bin`) and `XDG_DATA_DIRS` (`/usr/share/bluecosm/session`), leaving `/usr/bin/cosmic-*` unmodified (`rpm -V` clean) and stock `COSMIC` intact in the login screen.
-- **Light at rest:** The shell is strictly event-driven—file watches, D-Bus signals, and Wayland events instead of polling loops. `clippy.toml` forbids periodic timers unless justified, animations run on display frames and stop at rest, `view()` performs no file I/O, and `checks/at-rest.sh` enforces wakeup, CPU, and draw budgets on every shell PR. See [shell/PERFORMANCE.md](shell/PERFORMANCE.md).
-- **Cohesive look across apps:** A lightly patched `cosmic-comp` ([compositor/](compositor/README.md)) draws Bluecosm's custom window title bars, while `bluecosm-saver` keeps GNOME/GTK 3 & 4 apps, the `Bluecosm` icon theme, `Adwaita Sans`, and the Blueshell terminal aligned with the active palette.
-- **Rust-first & security-hardened:**
-  - 11-crate Rust 2024 workspace with strict lints (`unwrap_used`, `todo`, `dbg_macro`, and `undocumented_unsafe_blocks` denied).
-  - Privileged operations are isolated in GUI-free Polkit helpers (`bluecosm-helper`, `bluecosm-auto-login`).
-  - Lock-screen PAM authentication runs inside a short-lived, zeroized worker subprocess (`bluecosm-pam-worker`, `RLIMIT_CORE=0`); `bluecosm-lock` never links `libpam` directly and stays offline.
-  - Rust userland tools ship out of the box: `uutils-coreutils` (retaining GNU `cp`, `mv`, and `rm` for FAT/race safety), `sudo-rs`, `eza`, `bat`, `ripgrep`, `fd`, and `zoxide`.
-  - Signed OCI images verified with `cosign` under a default-reject container signature policy.
-- **Self-recovering & atomic:** Built-in crash fallbacks hand over to COSMIC's compositor, panel, lock screen, or launcher if a component fails repeatedly. System, Flatpak, and Homebrew updates run automatically via `uupd`, with instant rollback via Settings or `ujust rollback`.
-- **Localized from the start:** UI strings use Project Fluent (`en`, `de`, plus a `qps-ploc` pseudo-locale for QA) compiled directly into the binaries via `rust-embed`, paired with ICU4X locale formatting for dates, times, and numbers ([i18n/GLOSSARY.md](i18n/GLOSSARY.md)).
-
-## What's Included
-
-- **Base image:** `quay.io/fedora-remix-atomic-desktops-preview/cosmic:45`
-- **Published image:** `ghcr.io/mondwind/bluecosm:testing` (built on every change to `main` and every Monday)
-- **Bluecosm shell ([shell/README.md](shell/README.md)):**
-  - **Panel & Hub** (`bluecosm-panel`): floating islands, notches, or full-width bar; workspace window lines, inline OSD & notification server, status tray, and a 7-tab Hub (music, weather, calendar/agenda, timer/stopwatch, to-do list, file/clipboard shelf, Bluetooth).
-  - **Dock & Launcher** (`bluecosm-dock`): pinned and running apps, window previews, drag-and-drop file targeting, and an instant launcher for apps, windows, files, settings, toggles, math, and optional web search.
-  - **Quick Settings** (`bluecosm-quick-settings`): compact tile grid for Wi-Fi, Bluetooth, microphone, keyboard backlight, Do Not Disturb, dark mode, volume, brightness, and power profiles.
-  - **Lock Screen** (`bluecosm-lock`): compositor-enforced Wayland session lock with PAM worker isolation.
-  - **Settings** (`bluecosm-settings`): responsive 20+ page settings app covering hardware, networking, appearance, title bars, displays, users/auto-login, atomic OS updates & rollback, storage cleanup, and optional apps/VMs.
-  - **Background daemon** (`bluecosm-saver`): low-battery power saving, quiet hours & screen-share Do Not Disturb, GeoClue time zone updates, and GNOME/GTK theming.
-- **Apps & developer tools:**
-  - Flatpaks from [Flathub](https://flathub.org) and [FlatPark](https://flatpark.org), with **Bazaar** (app store) and **Blueshell** (container-aware terminal) preinstalled on first start.
-  - Built-in **Homebrew** for CLI tools (`brew install <tool>`), plus optional **Zed** and **QEMU / libvirt / Virtual Machine Manager** toggles in Settings (switched off by default).
-  - Optional [Starship](https://starship.rs) prompt (`ujust install-starship`) and `ujust` helpers (`update`, `rollback`, `toggle-updates`, `status`, `toggle-rust-shell`).
-
-## Repository Layout
-
-| Path | Contents |
-| --- | --- |
-| `crates/` | 11-crate Rust 2024 workspace (`bluecosm-core`, `bluecosm-ui`, `bluecosm-shell`, `bluecosm-helpers`, `bluecosm-panel`, `bluecosm-dock`, `bluecosm-lock`, `bluecosm-quick-settings`, `bluecosm-settings`, `bluecosm-display-numbers`, `bluecosm-saver`) |
-| `shell/` | Native Wayland session entrypoint, session-scoped wrappers, systemd user units, shell `Containerfile`, [PERFORMANCE.md](shell/PERFORMANCE.md), and [shell/README.md](shell/README.md) |
-| `compositor/` | Minimal `cosmic-comp` patch, custom title bars, OSD suppression, and crash-fallback wrapper ([compositor/README.md](compositor/README.md)) |
-| `build_files/` & `system_files/` | `bootc` image build scripts, build-time verification tests (`build_files/tests.sh`), Flatpak remotes/preinstalls, and `ujust` recipes |
-| `i18n/` | Localization glossary and conventions ([i18n/GLOSSARY.md](i18n/GLOSSARY.md)) |
-| `checks/` & `tests/` | Automated at-rest wakeup/draw checks (`checks/at-rest.sh`) and VM integration tests (`tests/vm.sh`) |
-
-## Installing
-
-Run the **Build disk images** GitHub Actions workflow, download the `anaconda-iso` artifact, and write it to a USB stick. Installing erases the target disk.
-
-To switch an existing `bootc` system to Bluecosm:
+Run the **Build disk images** GitHub Actions workflow to get an `anaconda-iso`, or switch an existing `bootc` machine:
 
 ```sh
 sudo bootc switch --enforce-container-sigpolicy ghcr.io/mondwind/bluecosm:testing
 ```
 
-## Trying It in a VM & Developing
+Installing from the ISO erases the target disk. There is no `:stable` stream yet.
 
-Full setup instructions—including the `bluecosm` development toolbox, local image builds, and VM testing (`just vm-new`, `just vm-show`, `just vm-test`)—are in [docs/dev-environment.md](docs/dev-environment.md).
+</details>
+
+## How You Can Help
+
+Issues and PRs are very welcome — especially if you enjoy Rust/Wayland plumbing, atomic Linux builds, or chasing down tiny UI papercuts. Good places to jump in:
+
+- **UI polish & bugs:** Smooth animations, frosted glass / panel opacity leaks, toast positioning, and responsive layouts down to 400×300 in `bluecosm-settings`. Keep things event-driven (see [shell/PERFORMANCE.md](shell/PERFORMANCE.md)).
+- **Compositor patch maintenance:** Keeping `compositor/bluecosm.patch` as small and clean as possible when Fedora bumps `cosmic-comp`.
+- **Translations & i18n QA:** Updating English/German Fluent catalogs (`i18n/GLOSSARY.md`) or checking truncation with the `qps-ploc` pseudo-locale (`BLUECOSM_LANG=qps-ploc`).
+- **`uutils-coreutils` & `sudo-rs` edge cases:** Reporting quirks, broken flags, or SELinux regressions and turning them into build-time or VM checks.
+- **VM testing & bug reports:** Running `just vm-new` / `just vm-test` on a branch or reporting anything weird in the session, lock screen, or `bootc` updates.
+
+Ground rules are pretty lightweight: keep PRs focused, follow the workspace Clippy lints (`unwrap_used`, `todo`, `dbg_macro`, and `undocumented_unsafe_blocks` are denied), run `just check && just lint`, and don't worry about backwards-compatibility shims while we're still pre-release.
 
 ## License
 
-Bluecosm's Rust workspace crates are licensed under `GPL-3.0-only`. The OS image scaffolding is based on Universal Blue's [image-template](https://github.com/ublue-os/image-template) (`Apache-2.0`).
+The Rust workspace crates are `GPL-3.0-only`. The OS image scaffolding is based on Universal Blue's [image-template](https://github.com/ublue-os/image-template) (`Apache-2.0`).
