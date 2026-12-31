@@ -66,6 +66,7 @@ use crate::controls::frost::Frost;
 use crate::controls::pen::Pens;
 use crate::controls::shortcuts::{self, Category};
 use crate::controls::spread::Spread;
+use bluecosm_core::desktop::finder::plain;
 use bluecosm_core::hardware::system::{self, Change, Details, System};
 use bluecosm_core::single;
 use bluecosm_ui::kit::{self, Colors, Icon, SymbolEvents};
@@ -149,10 +150,47 @@ pub enum Page {
 }
 
 impl Page {
-    fn title(self) -> &'static str {
+    fn title(self) -> String {
+        match self {
+            Self::Wifi => crate::fl!("settings-page-wifi"),
+            // An adapter has a name of its own, which the page shows instead
+            Self::Bluetooth | Self::BluetoothAdapter => crate::fl!("settings-page-bluetooth"),
+            Self::Network => crate::fl!("settings-page-network"),
+            Self::Appearance => crate::fl!("settings-page-appearance"),
+            Self::DarkTheme => crate::fl!("settings-page-dark-theme"),
+            Self::LightTheme => crate::fl!("settings-page-light-theme"),
+            Self::Wallpaper => crate::fl!("settings-page-wallpaper"),
+            Self::Sound => crate::fl!("settings-page-sound"),
+            Self::SoundApps => crate::fl!("settings-page-sound-apps"),
+            Self::SoundCards => crate::fl!("settings-page-sound-cards"),
+            Self::Power => crate::fl!("settings-page-power"),
+            Self::Keyboard => crate::fl!("settings-page-keyboard"),
+            Self::Shortcuts => crate::fl!("settings-page-shortcuts"),
+            Self::ShortcutGroup(category) => category.name().to_owned(),
+            Self::Mouse(_) => crate::fl!("settings-page-mouse"),
+            Self::Notifications => crate::fl!("settings-page-notifications"),
+            Self::Apps => crate::fl!("settings-page-apps"),
+            Self::Time(_) => crate::fl!("settings-page-time"),
+            Self::Users => crate::fl!("settings-page-users"),
+            Self::Updates => crate::fl!("settings-page-updates"),
+            Self::Previous => crate::fl!("settings-page-previous"),
+            Self::Space => crate::fl!("settings-page-space"),
+            Self::Extras => crate::fl!("settings-page-extras"),
+            Self::About => crate::fl!("settings-page-about"),
+            Self::Panel(_) => crate::fl!("settings-page-panel"),
+            Self::Windows(_) => crate::fl!("settings-page-windows"),
+            Self::Displays => crate::fl!("settings-page-displays"),
+            Self::AllApps => crate::fl!("settings-page-all-apps"),
+            Self::X11 => crate::fl!("settings-page-x11"),
+            Self::Accessibility => crate::fl!("settings-page-accessibility"),
+            Self::Magnifier => crate::fl!("settings-page-magnifier"),
+            Self::ScreenKeyboard => crate::fl!("settings-page-screen-keyboard"),
+        }
+    }
+
+    fn en_title(self) -> &'static str {
         match self {
             Self::Wifi => "Wi-Fi",
-            // An adapter has a name of its own, which the page shows instead
             Self::Bluetooth | Self::BluetoothAdapter => "Bluetooth",
             Self::Network => "Network",
             Self::Appearance => "Appearance",
@@ -266,22 +304,75 @@ impl Page {
 }
 
 /// A setting that the search can find, and the page it is on
+#[derive(Clone, Copy)]
 pub struct Found(pub Page, pub &'static str);
+
+/// A localized setting entry for bilingual search (matches both localized and canonical English).
+pub struct SearchItem {
+    pub page: Page,
+    pub en_name: &'static str,
+    pub localized: fn() -> String,
+}
+
+fn expand_umlauts(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            'ä' | 'Ä' => out.push_str("ae"),
+            'ö' | 'Ö' => out.push_str("oe"),
+            'ü' | 'Ü' => out.push_str("ue"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Checks whether every whitespace-separated query token matches some localized or canonical
+/// English text using Unicode case-folding, diacritic folding (`ä`/`ö`/`ü`), `ae`/`oe`/`ue`
+/// German umlaut expansion, and `ß` → `ss` folding.
+fn matches_bilingual(query: &str, candidates: &[&str]) -> bool {
+    let needle = plain(query.trim());
+    let tokens: Vec<&str> = needle.split_whitespace().collect();
+    if tokens.is_empty() {
+        return true;
+    }
+    let mut haystacks = Vec::with_capacity(candidates.len());
+    for text in candidates {
+        haystacks.push(plain(text));
+        if text
+            .chars()
+            .any(|ch| matches!(ch, 'ä' | 'ö' | 'ü' | 'Ä' | 'Ö' | 'Ü'))
+        {
+            haystacks.push(plain(&expand_umlauts(text)));
+        }
+    }
+    tokens
+        .iter()
+        .all(|tok| haystacks.iter().any(|h| h.contains(tok)))
+}
 
 struct Entry {
     icon: Icon,
     name: &'static str,
     page: Page,
-    /// Other words that the search finds it by
+    /// Other English words that the search finds it by
     words: &'static str,
+    localized_words: fn() -> String,
 }
 
-const fn entry(icon: Icon, name: &'static str, page: Page, words: &'static str) -> Entry {
+const fn entry(
+    icon: Icon,
+    name: &'static str,
+    page: Page,
+    words: &'static str,
+    localized_words: fn() -> String,
+) -> Entry {
     Entry {
         icon,
         name,
         page,
         words,
+        localized_words,
     }
 }
 
@@ -293,18 +384,21 @@ const SIDEBAR: [&[Entry]; 4] = [
             "Wi-Fi",
             Page::Wifi,
             "network internet wireless password",
+            || crate::fl!("settings-kw-wifi"),
         ),
         entry(
             Icon::Bluetooth,
             "Bluetooth",
             Page::Bluetooth,
             "devices pair headphones mouse",
+            || crate::fl!("settings-kw-bluetooth"),
         ),
         entry(
             Icon::Globe,
             "Network",
             Page::Network,
             "wired vpn ethernet cable internet address wireguard openvpn",
+            || crate::fl!("settings-kw-network"),
         ),
     ],
     &[
@@ -313,24 +407,28 @@ const SIDEBAR: [&[Entry]; 4] = [
             "Appearance",
             Page::Appearance,
             "dark light mode theme accent color colour font icons cursor glass density",
+            || crate::fl!("settings-kw-appearance"),
         ),
         entry(
             Icon::Picture,
             "Wallpaper",
             Page::Wallpaper,
             "background picture slideshow colors colours",
+            || crate::fl!("settings-kw-wallpaper"),
         ),
         entry(
             Icon::Panel,
             "Panel & dock",
             Page::Panel(panel::Tab::Panel),
             "top bar dock applets islands notches pinned favorites",
+            || crate::fl!("settings-kw-panel"),
         ),
         entry(
             Icon::Window,
             "Windows & workspaces",
             Page::Windows(windows::Tab::Workspaces),
             "window management super key focus title buttons overview snap edges",
+            || crate::fl!("settings-kw-windows"),
         ),
     ],
     &[
@@ -339,30 +437,35 @@ const SIDEBAR: [&[Entry]; 4] = [
             "Displays",
             Page::Displays,
             "screen monitor brightness scale resolution mirroring orientation refresh rate",
+            || crate::fl!("settings-kw-displays"),
         ),
         entry(
             Icon::Volume,
             "Sound",
             Page::Sound,
             "volume output input microphone speakers headphones audio applications profiles",
+            || crate::fl!("settings-kw-sound"),
         ),
         entry(
             Icon::Battery,
             "Power & battery",
             Page::Power,
             "battery saver sleep charge suspend screen mode performance led",
+            || crate::fl!("settings-kw-power"),
         ),
         entry(
             Icon::Keyboard,
             "Keyboard",
             Page::Keyboard,
             "layout shortcuts typing language input source compose repeat",
+            || crate::fl!("settings-kw-keyboard"),
         ),
         entry(
             Icon::Mouse,
             "Mouse & touchpad",
             Page::Mouse(Tab::Mouse),
             "pointer speed scroll tap click gestures drawing tablet pen",
+            || crate::fl!("settings-kw-mouse"),
         ),
     ],
     &[
@@ -371,42 +474,49 @@ const SIDEBAR: [&[Entry]; 4] = [
             "Notifications",
             Page::Notifications,
             "quiet do not disturb banners",
+            || crate::fl!("settings-kw-notifications"),
         ),
         entry(
             Icon::Apps,
             "Apps",
             Page::Apps,
             "default startup autostart flatpak permissions x11",
+            || crate::fl!("settings-kw-apps"),
         ),
         entry(
             Icon::Accessibility,
             "Accessibility",
             Page::Accessibility,
             "zoom contrast reader",
+            || crate::fl!("settings-kw-accessibility"),
         ),
         entry(
             Icon::Clock,
             "Time & language",
             Page::Time(time::Tab::Date),
             "date zone region format locale clock calendar world",
+            || crate::fl!("settings-kw-time"),
         ),
         entry(
             Icon::User,
             "Users",
             Page::Users,
             "account password login people profile picture",
+            || crate::fl!("settings-kw-users"),
         ),
         entry(
             Icon::Updates,
             "Updates & storage",
             Page::Updates,
             "upgrade rollback previous version cleanup clean up free disk space flatpak runtimes system image",
+            || crate::fl!("settings-kw-updates"),
         ),
         entry(
             Icon::Info,
             "About",
             Page::About,
             "device name version hostname computer information",
+            || crate::fl!("settings-kw-about"),
         ),
     ],
 ];
@@ -604,6 +714,7 @@ pub fn run(program: &'static str, arguments: Vec<String>) -> Task<Message> {
 
 impl Window {
     fn new() -> (Self, Task<Message>) {
+        crate::i18n::init();
         let mut arguments = env::args().skip(1);
         let page = match arguments.next().as_deref() {
             Some("bluetooth") => Page::Bluetooth,
@@ -1231,7 +1342,8 @@ impl Window {
         let symbol = kit.symbol(&self.symbol, self.now, (false, false), events);
         let mut top = row![symbol].spacing(6).align_y(iced::Center);
         if names {
-            top = top.push(kit.search("Search settings", &self.query, Message::Search));
+            let placeholder = crate::fl!("settings-search-placeholder");
+            top = top.push(kit.search(&placeholder, &self.query, Message::Search));
         }
         let mut rows = column![];
         for (index, group) in SIDEBAR.into_iter().enumerate() {
@@ -1240,7 +1352,7 @@ impl Window {
             }
             rows = rows.extend(group.iter().map(|entry| {
                 let page = self.page.root();
-                let look = (entry.icon, entry.name);
+                let look = (entry.icon, entry.page.title());
                 kit.side_row(look, entry.page == page, names, Message::Go(entry.page))
             }));
         }
@@ -1289,11 +1401,11 @@ impl Window {
         // What is next to the title has this much
         let beside = room - buttons.whole_width();
         let title = kit.title(if searching {
-            "Results"
+            crate::fl!("settings-search-results")
         } else {
             let adapter = self.bluetooth.adapter();
             let named = adapter.filter(|_| self.page == Page::BluetoothAdapter);
-            named.map_or(self.page.title(), |adapter| adapter.name.as_str())
+            named.map_or_else(|| self.page.title(), |adapter| adapter.name.clone())
         });
         let switch = match self.page {
             _ if searching => None,
@@ -1414,118 +1526,136 @@ impl Window {
 
     /// The settings that match the search, and the pages that do if no setting on them does
     fn results(&self, kit: Colors) -> Element<'_, Message> {
-        let query = self.query.trim().to_lowercase();
-        let matches = |words: &str| words.to_lowercase().contains(&query);
+        let query = self.query.trim();
         let mut rows = Vec::new();
         for entry in SIDEBAR.into_iter().flatten() {
-            let mut names: Vec<(String, Page)> = Vec::new();
+            // (display name, canonical English name for bilingual search, target page)
+            let mut names: Vec<(String, String, Page)> = Vec::new();
+            let push_items = |names: &mut Vec<(String, String, Page)>, items: &[SearchItem]| {
+                names.extend(
+                    items
+                        .iter()
+                        .map(|item| ((item.localized)(), item.en_name.to_owned(), item.page)),
+                );
+            };
+            let push_found = |names: &mut Vec<(String, String, Page)>, items: Vec<Found>| {
+                names.extend(
+                    items
+                        .into_iter()
+                        .map(|Found(page, name)| (name.to_owned(), name.to_owned(), page)),
+                );
+            };
             match entry.page {
                 Page::Wifi => {
-                    let settings = ["Wi-Fi on or off", "Add network"].map(str::to_owned);
-                    let networks = self.wifi.names().map(str::to_owned);
-                    let all = settings.into_iter().chain(networks);
-                    names.extend(all.map(|name| (name, Page::Wifi)));
+                    names.push((
+                        crate::fl!("settings-wifi-search-toggle"),
+                        "Wi-Fi on or off".to_owned(),
+                        Page::Wifi,
+                    ));
+                    names.push((
+                        crate::fl!("settings-wifi-add-network"),
+                        "Add network".to_owned(),
+                        Page::Wifi,
+                    ));
+                    names.extend(
+                        self.wifi
+                            .names()
+                            .map(|name| (name.to_owned(), name.to_owned(), Page::Wifi)),
+                    );
                 }
                 Page::Bluetooth => {
                     let devices = self.bluetooth.names().map(str::to_owned);
                     let all = std::iter::once("Bluetooth on or off".to_owned()).chain(devices);
-                    names.extend(all.map(|name| (name, Page::Bluetooth)));
+                    names.extend(all.map(|name| (name.clone(), name, Page::Bluetooth)));
                 }
                 Page::Network => {
-                    let settings = ["Add profile", "Add VPN"].map(str::to_owned);
-                    let connections = self.network.names().map(str::to_owned);
-                    let all = settings.into_iter().chain(connections);
-                    names.extend(all.map(|name| (name, Page::Network)));
+                    names.push((
+                        crate::fl!("settings-network-add-profile"),
+                        "Add profile".to_owned(),
+                        Page::Network,
+                    ));
+                    names.push((
+                        crate::fl!("settings-network-add-vpn"),
+                        "Add VPN".to_owned(),
+                        Page::Network,
+                    ));
+                    names.extend(
+                        self.network
+                            .names()
+                            .map(|name| (name.to_owned(), name.to_owned(), Page::Network)),
+                    );
                 }
-                Page::Appearance => {
-                    let settings = appearance::SETTINGS.iter();
-                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
-                }
-                Page::Wallpaper => {
-                    let settings = wallpaper::SETTINGS.iter();
-                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
-                }
-                Page::Sound => {
-                    let settings = sound::SETTINGS.iter();
-                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
-                }
-                Page::Power => {
-                    let settings = power::SETTINGS.iter();
-                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
-                }
+                Page::Appearance => push_items(&mut names, &appearance::SETTINGS),
+                Page::Wallpaper => push_items(&mut names, &wallpaper::SETTINGS),
+                Page::Sound => push_found(&mut names, sound::SETTINGS.to_vec()),
+                Page::Power => push_found(&mut names, power::SETTINGS.to_vec()),
                 Page::Keyboard => {
-                    let settings = keyboard::SETTINGS.iter();
-                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                    push_found(&mut names, keyboard::SETTINGS.to_vec());
                     names.extend(Category::ALL.into_iter().flat_map(|category| {
                         let actions = category.actions();
-                        let names = actions.iter().map(shortcuts::name).collect::<Vec<_>>();
+                        let action_names = actions.iter().map(shortcuts::name).collect::<Vec<_>>();
                         let page = Page::ShortcutGroup(category);
-                        names.into_iter().map(move |name| (name, page))
+                        action_names
+                            .into_iter()
+                            .map(move |name| (name.clone(), name, page))
                     }));
                 }
                 Page::Mouse(Tab::Mouse) => {
-                    let settings = self.mouse.settings();
-                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                    push_found(&mut names, self.mouse.settings().copied().collect());
                 }
-                Page::Time(_) => {
-                    let settings = time::State::settings();
-                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
-                }
-                Page::Users => {
-                    let settings = self.users.settings();
-                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
-                }
-                Page::Windows(_) => {
-                    let settings = windows::SETTINGS.iter();
-                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
-                }
-                Page::Displays => {
-                    let settings = displays::SETTINGS.iter();
-                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
-                }
+                Page::Time(_) => push_found(&mut names, time::State::settings().copied().collect()),
+                Page::Users => push_found(&mut names, self.users.settings().copied().collect()),
+                Page::Windows(_) => push_items(&mut names, windows::SETTINGS),
+                Page::Displays => push_found(&mut names, displays::SETTINGS.to_vec()),
                 Page::Panel(_) => {
-                    let settings = panel::SETTINGS.iter();
-                    let settings = settings.chain(hub::SETTINGS).chain(dock::SETTINGS);
-                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                    push_items(&mut names, panel::SETTINGS);
+                    push_items(&mut names, hub::SETTINGS);
+                    push_items(&mut names, dock::SETTINGS);
                 }
-                Page::Updates => {
-                    let settings = updates::SETTINGS.iter();
-                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
-                }
-                Page::About => {
-                    let settings = about::SETTINGS.iter();
-                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
-                }
+                Page::Updates => push_found(&mut names, updates::SETTINGS.to_vec()),
+                Page::About => push_found(&mut names, about::SETTINGS.to_vec()),
                 Page::Apps => {
-                    names.extend(apps::State::settings());
-                    let settings = extras::SETTINGS.iter();
-                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
+                    names.extend(
+                        apps::State::settings().map(|(name, page)| (name.clone(), name, page)),
+                    );
+                    push_found(&mut names, extras::SETTINGS.to_vec());
                 }
-                Page::Notifications => {
-                    let settings = notifications::SETTINGS.iter();
-                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
-                }
-                Page::Accessibility => {
-                    let settings = accessibility::SETTINGS.iter();
-                    names.extend(settings.map(|Found(page, name)| ((*name).to_owned(), *page)));
-                }
+                Page::Notifications => push_found(&mut names, notifications::SETTINGS.to_vec()),
+                Page::Accessibility => push_found(&mut names, accessibility::SETTINGS.to_vec()),
                 _ => {}
             }
-            names.retain(|(name, page)| {
-                matches(name) || (page.parent().is_some() && matches(page.title()))
+            names.retain(|(name, en_name, page)| {
+                let page_title = page.title();
+                let parent_match = page.parent().is_some()
+                    && matches_bilingual(query, &[&page_title, page.en_title()]);
+                matches_bilingual(query, &[name, en_name]) || parent_match
             });
-            if names.is_empty() && (matches(entry.name) || matches(entry.words)) {
-                let name = entry.name.to_owned();
-                rows.push(kit.result(entry.icon, name, "", Message::Go(entry.page)));
+            let localized_entry_name = entry.page.title();
+            let localized_kw = (entry.localized_words)();
+            if names.is_empty()
+                && matches_bilingual(
+                    query,
+                    &[
+                        &localized_entry_name,
+                        entry.name,
+                        &localized_kw,
+                        entry.words,
+                    ],
+                )
+            {
+                rows.push(kit.result(
+                    entry.icon,
+                    localized_entry_name,
+                    "",
+                    Message::Go(entry.page),
+                ));
             }
-            rows.extend(
-                names.into_iter().map(|(name, page)| {
-                    kit.result(entry.icon, name, page.title(), Message::Go(page))
-                }),
-            );
+            rows.extend(names.into_iter().map(|(name, _, page)| {
+                kit.result(entry.icon, name, page.title(), Message::Go(page))
+            }));
         }
         if rows.is_empty() {
-            rows.push(kit.centered(None, "No setting matches that."));
+            rows.push(kit.centered(None, crate::fl!("settings-search-empty")));
         }
         kit.groups([Group { title: None, rows }])
     }
@@ -1581,4 +1711,38 @@ fn asked_to_close() -> impl futures::Stream<Item = Message> {
             }
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_bilingual;
+
+    #[test]
+    fn bilingual_settings_search_matches_en_de_and_folds_diacritics() {
+        let appearance = [
+            "Erscheinungsbild",
+            "Appearance",
+            "dunkel hell modus design",
+            "dark light mode theme",
+        ];
+        assert!(matches_bilingual("appearance", &appearance));
+        assert!(matches_bilingual("erscheinungsbild", &appearance));
+        assert!(matches_bilingual("dark mode", &appearance));
+        assert!(matches_bilingual("dunkel", &appearance));
+        assert!(!matches_bilingual("bluetooth", &appearance));
+        assert!(!matches_bilingual("dark bluetooth", &appearance));
+
+        let wallpaper = ["Hintergrundbild", "Wallpaper"];
+        assert!(matches_bilingual("wallpaper", &wallpaper));
+        assert!(matches_bilingual("hintergrund", &wallpaper));
+
+        let workspaces = ["Fenster & Arbeitsflächen", "Windows & workspaces"];
+        assert!(matches_bilingual("arbeitsflächen", &workspaces));
+        assert!(matches_bilingual("arbeitsflaechen", &workspaces));
+        assert!(matches_bilingual("arbeitsflachen", &workspaces));
+
+        let eszett = ["Große Symbole", "Large icons"];
+        assert!(matches_bilingual("große", &eszett));
+        assert!(matches_bilingual("grosse", &eszett));
+    }
 }

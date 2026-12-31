@@ -1,11 +1,12 @@
 //! The Network page: connections over cable and VPN, and what you can do with each. As on the
 //! Wi-Fi page, all of that slides open under its row, one thing at a time.
 
-use std::{path::PathBuf, time::Instant};
+use std::{borrow::Cow, path::PathBuf, time::Instant};
 
 use bluecosm_core::attempt::{Attempts, News, follow};
 use bluecosm_core::desktop::files;
 use bluecosm_core::hardware::network::{self, Adapter, Connections, Login, Profile, Vpn};
+use bluecosm_core::locale::region::Formats;
 use bluecosm_ui::kit::{Colors, Icon};
 use bluecosm_ui::motion::{Motion, Shown};
 use bluecosm_ui::widgets::page::{Address, ConnectionRow, Group, Pill, RowState, Status};
@@ -17,7 +18,7 @@ use zbus::Connection;
 
 /// `NetworkManager`'s own editor, which COSMIC uses too
 const EDITOR: &str = "nm-connection-editor";
-const FILES: files::Kind = ("VPN configuration", &["*.ovpn", "*.conf"]);
+const VPN_EXTS: &[&str] = &["*.ovpn", "*.conf"];
 /// The names of the fields
 const USER: &str = "vpn-user";
 const PASSWORD: &str = "vpn-password";
@@ -87,6 +88,7 @@ struct Copied {
 
 pub struct State {
     connections: Option<Connections>,
+    formats: Formats,
     open: Shown<Panel>,
     pointed: Shown<Row>,
     status_pointed: Shown<()>,
@@ -161,7 +163,7 @@ struct Look<'a> {
     address: Option<&'a str>,
     connected: bool,
     /// None if there is a cable
-    unplugged: Option<&'static str>,
+    unplugged: Option<String>,
     removable: bool,
 }
 
@@ -169,6 +171,7 @@ impl State {
     pub fn new() -> Self {
         Self {
             connections: None,
+            formats: Formats::of_env(),
             open: Shown::new(260),
             pointed: Shown::new(150),
             status_pointed: Shown::new(180),
@@ -356,8 +359,10 @@ impl State {
             Message::AddVpn if !self.adding => {
                 self.open.show(None, now);
                 self.adding = true;
+                let title = crate::fl!("settings-network-select-vpn-file");
+                let kind = crate::fl!("settings-network-vpn-file-kind");
                 return Task::perform(
-                    files::open("Select a VPN configuration file", FILES),
+                    async move { files::open(&title, (&kind, VPN_EXTS)).await },
                     |file| Message::Chosen(file.map_err(|why| why.to_string())).into(),
                 );
             }
@@ -375,7 +380,7 @@ impl State {
             Message::Chosen(Ok(None)) => self.adding = false,
             Message::Chosen(Err(why)) => {
                 self.complain(
-                    format!("The window to choose a file didn’t open. {why}"),
+                    crate::fl!("settings-network-file-dialog-error", why = why.as_str()),
                     now,
                 );
             }
@@ -395,7 +400,10 @@ impl State {
                 return Task::done(crate::Message::Changed);
             }
             Message::Imported(Err(why), _) => {
-                self.complain(format!("Failed to add VPN config. {why}"), now);
+                self.complain(
+                    crate::fl!("settings-network-vpn-add-error", why = why.as_str()),
+                    now,
+                );
             }
             _ => {}
         }
@@ -512,11 +520,13 @@ impl State {
     }
 
     /// What a row is busy with, if it is
-    fn busy(&self, row: &Row) -> Option<&'static str> {
+    fn busy(&self, row: &Row) -> Option<Cow<'static, str>> {
         let ending = self.ending.iter().any(|(ending, _)| ending == row);
-        ending
-            .then_some("Disconnecting…")
-            .or_else(|| self.attempts.words(row))
+        if ending {
+            Some(crate::fl!("settings-network-disconnecting").into())
+        } else {
+            self.attempts.words(row).map(Cow::Borrowed)
+        }
     }
 
     pub fn view(&self, kit: Colors, now: Instant) -> Element<'_, crate::Message> {
@@ -530,9 +540,10 @@ impl State {
             .enumerate()
             .map(|(index, adapter)| {
                 let title = if adapters.len() > 1 {
-                    format!("Wired adapter {}", index + 1)
+                    let number = self.formats.number((index + 1) as i64, 0);
+                    crate::fl!("settings-network-wired-adapter-n", number = number.as_str())
                 } else {
-                    "Wired connections".to_owned()
+                    crate::fl!("settings-network-wired-connections")
                 };
                 Group {
                     title: Some(title.into()),
@@ -542,12 +553,15 @@ impl State {
             .collect();
         if groups.is_empty() {
             groups.push(Group {
-                title: Some("Wired connections".into()),
-                rows: vec![kit.centered(None, "No wired adapter has been found.")],
+                title: Some(crate::fl!("settings-network-wired-connections").into()),
+                rows: vec![kit.centered(None, crate::fl!("settings-network-no-wired-adapter"))],
             });
         }
         if let Some(last) = groups.last_mut() {
-            let add = kit.elsewhere("Add profile", Message::AddProfile.into());
+            let add = kit.elsewhere(
+                crate::fl!("settings-network-add-profile"),
+                Message::AddProfile.into(),
+            );
             last.rows.push(add);
         }
         let mut vpns: Vec<_> = connections
@@ -572,13 +586,16 @@ impl State {
             })
             .collect();
         if vpns.is_empty() {
-            vpns.push(kit.centered(None, "No VPN connections available."));
+            vpns.push(kit.centered(None, crate::fl!("settings-network-no-vpn")));
         }
-        vpns.push(kit.elsewhere("Add VPN", Message::AddVpn.into()));
+        vpns.push(kit.elsewhere(
+            crate::fl!("settings-network-add-vpn"),
+            Message::AddVpn.into(),
+        ));
         vpns.push(self.slot(kit, &Panel::Device, now, || self.device(kit)));
         vpns.push(self.slot(kit, &Panel::Trouble, now, || self.trouble(kit)));
         groups.push(Group {
-            title: Some("VPN connections".into()),
+            title: Some(crate::fl!("settings-network-vpn-connections").into()),
             rows: vpns,
         });
         kit.groups(groups)
@@ -590,9 +607,10 @@ impl State {
         adapter: &'a Adapter,
         now: Instant,
     ) -> Vec<Element<'a, crate::Message>> {
-        let unplugged = (!adapter.plugged).then_some("Cable unplugged");
+        let unplugged = (!adapter.plugged).then(|| crate::fl!("settings-network-cable-unplugged"));
         if adapter.profiles.is_empty() {
-            return vec![kit.centered(None, unplugged.unwrap_or("No profiles yet."))];
+            let words = unplugged.unwrap_or_else(|| crate::fl!("settings-network-no-profiles"));
+            return vec![kit.centered(None, words)];
         }
         let profiles = adapter.profiles.iter();
         profiles
@@ -607,7 +625,7 @@ impl State {
                     },
                     address: profile.address.as_deref(),
                     connected: profile.is_connected(),
-                    unplugged,
+                    unplugged: unplugged.clone(),
                     removable: adapter.profiles.len() > 1,
                 };
                 self.row(kit, look, now)
@@ -647,7 +665,10 @@ impl State {
         let busy = self.busy(row);
         let failure = self.attempts.failure(row);
         let asking = self.open.current() == Some(log_in);
-        let status = if let Some(words) = busy.or(look.unplugged) {
+        let status = if let Some(words) = busy
+            .clone()
+            .or_else(|| look.unplugged.clone().map(Into::into))
+        {
             Status::Busy(words)
         } else if look.connected {
             // Only the row under the pointer changes its word
@@ -668,11 +689,11 @@ impl State {
                 shake: self.attempts.shake(row, now),
             }
         } else if asking {
-            Status::Busy("")
+            Status::Busy("".into())
         } else {
             Status::Joinable(connect.clone())
         };
-        let press = match (busy, look.unplugged) {
+        let press = match (&busy, &look.unplugged) {
             (None, None) if look.connected => Some(toggle.clone()),
             (None, None) if !asking => Some(connect),
             _ => None,
@@ -711,20 +732,22 @@ impl State {
     fn log_in<'a>(&'a self, kit: Colors, row: &Row) -> Element<'a, crate::Message> {
         let submit: crate::Message = Message::LogIn(row.clone()).into();
         let title = if self.refused {
-            "Failed to connect to VPN"
+            crate::fl!("settings-network-vpn-failed")
         } else {
-            "Authentication required"
+            crate::fl!("settings-network-auth-required")
         };
         let refused = self
             .refused
-            .then(|| kit.complaint("The username or password was not accepted."));
+            .then(|| kit.complaint(crate::fl!("settings-network-auth-rejected")));
+        let user_hint = crate::fl!("settings-network-username");
         let user = kit
-            .field("Username", &self.login.user)
+            .field(&user_hint, &self.login.user)
             .on_change(|user| Message::User(user).into())
             .on_submit(Message::Next.into())
             .id(USER);
+        let password_hint = crate::fl!("settings-network-password");
         let password = kit
-            .field("Password", &self.login.password)
+            .field(&password_hint, &self.login.password)
             .on_change(|password| Message::Password(password).into())
             .on_submit(submit.clone())
             .id(PASSWORD)
@@ -732,12 +755,16 @@ impl State {
         let connect = (!self.login.password.is_empty()).then_some(submit);
         let content = column![kit.question(title)]
             .push(refused)
-            .push(kit.explain("Enter the username and password required by the VPN service."))
+            .push(kit.explain(crate::fl!("settings-network-auth-explain")))
             .push(Element::from(user))
             .push(password)
             .push(kit.answers(vec![
-                kit.pill("Cancel", Pill::Plain, Some(Message::Close.into())),
-                kit.pill("Connect", Pill::Main, connect),
+                kit.pill(
+                    crate::fl!("settings-cancel"),
+                    Pill::Plain,
+                    Some(Message::Close.into()),
+                ),
+                kit.pill(crate::fl!("settings-connect"), Pill::Main, connect),
             ]));
         kit.under(content.spacing(8))
     }
@@ -750,15 +777,19 @@ impl State {
             .on_submit(import.clone())
             .id(DEVICE);
         let content = column![
-            kit.question("Add WireGuard device"),
-            kit.explain("Choose a device name for the WireGuard config."),
+            kit.question(crate::fl!("settings-network-add-wireguard")),
+            kit.explain(crate::fl!("settings-network-wireguard-explain")),
             Element::from(name),
             kit.answers(vec![
-                kit.pill("Cancel", Pill::Plain, Some(Message::Close.into())),
                 kit.pill(
-                    "Connect",
+                    crate::fl!("settings-cancel"),
+                    Pill::Plain,
+                    Some(Message::Close.into()),
+                ),
+                kit.pill(
+                    crate::fl!("settings-connect"),
                     Pill::Main,
-                    (!self.device.is_empty()).then_some(import)
+                    (!self.device.is_empty()).then_some(import),
                 ),
             ])
         ];
@@ -767,12 +798,12 @@ impl State {
 
     fn trouble(&self, kit: Colors) -> Element<'_, crate::Message> {
         let content = column![
-            kit.question("VPN Error"),
+            kit.question(crate::fl!("settings-network-vpn-error")),
             kit.explain(&self.trouble),
             kit.answers(vec![kit.pill(
-                "OK",
+                crate::fl!("settings-ok"),
                 Pill::Main,
-                Some(Message::Close.into())
+                Some(Message::Close.into()),
             )])
         ];
         kit.under(content.spacing(8))
@@ -796,32 +827,38 @@ fn options_of<'a>(
     let edit = Message::Edit(row.id.clone()).into();
     let remove = Message::Open(Panel::Remove(row.clone())).into();
     let options = [
-        (look.connected, ("Disconnect", false, disconnect)),
-        (true, ("Settings", true, edit)),
-        (look.removable, ("Remove connection profile", false, remove)),
+        (
+            look.connected,
+            (crate::fl!("settings-disconnect"), false, disconnect),
+        ),
+        (true, (crate::fl!("settings-settings"), true, edit)),
+        (
+            look.removable,
+            (crate::fl!("settings-network-remove-profile"), false, remove),
+        ),
     ];
     let fitting = options.into_iter().filter(|(fits, _)| *fits);
-    kit.actions(failure, fitting.map(|(_, option)| option))
+    kit.actions(failure.map(Into::into), fitting.map(|(_, option)| option))
 }
 
 fn remove_from<'a>(kit: Colors, row: &Row) -> Element<'a, crate::Message> {
     let words = if row.adapter.is_some() {
-        "You’ll need to recreate this profile to use it in the future."
+        crate::fl!("settings-network-remove-wired-note")
     } else {
-        "You’ll need to enter a password again to use this network in the future."
+        crate::fl!("settings-network-remove-vpn-note")
     };
     // Back to the list that this came from
     let cancel = Message::Open(Panel::Options(row.clone())).into();
     let answers = kit.answers(vec![
-        kit.pill("Cancel", Pill::Plain, Some(cancel)),
+        kit.pill(crate::fl!("settings-cancel"), Pill::Plain, Some(cancel)),
         kit.pill(
-            "Remove",
+            crate::fl!("settings-remove"),
             Pill::Danger,
             Some(Message::Remove(row.clone()).into()),
         ),
     ]);
     let content = column![
-        kit.question("Remove connection profile?"),
+        kit.question(crate::fl!("settings-network-remove-profile-question")),
         kit.explain(words),
         answers
     ];

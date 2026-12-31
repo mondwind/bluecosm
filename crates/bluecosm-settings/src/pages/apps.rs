@@ -916,7 +916,7 @@ impl State {
         let offer = Offer {
             words: self.note.clone(),
             dot: None,
-            action: undo.then(|| ("Undo", Message::Undo.into())),
+            action: undo.then(|| ("Undo".into(), Message::Undo.into())),
             close: Some(Message::Dismiss.into()),
             left: None,
         };

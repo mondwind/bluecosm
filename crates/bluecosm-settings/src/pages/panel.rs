@@ -7,6 +7,7 @@ use bluecosm_core::desktop::panel::{
     Appearance, Applet, Edge, MOST_DELAY, MOST_GAP, Menus, Panel, PanelSize, Place, Shape,
 };
 use bluecosm_core::hardware::wallpapers::{self, Display};
+use bluecosm_core::locale::region::Formats;
 use bluecosm_ui::kit::Colors;
 use bluecosm_ui::motion::{Motion, Shown};
 use bluecosm_ui::widgets::gallery::{Choice, Offer};
@@ -15,60 +16,171 @@ use bluecosm_ui::widgets::page::Group;
 use bluecosm_ui::widgets::reveal::reveal;
 use iced::{Element, Task, widget::column};
 
-use crate::{Found, Page, dock::label, time};
+use crate::{Page, SearchItem, dock::label, time};
 
-const MAXIMIZED: &str = "One line while a window is maximized";
-const ADD: &str = "Add applet";
-const POSITION: &str = "Position on screen";
-const DISPLAY: &str = "Show on display";
-const HIDE: &str = "Automatically hide";
-const MENUS: &str = "Menus";
-const OPENS: &str = "Open menus";
-const DELAY: &str = "Hover delay";
-const APPEARANCE: &str = "Appearance";
-const SIZE: &str = "Size";
-const OPACITY: &str = "Background opacity";
-const GAP: &str = "Gap to the screen edge";
-const VOLUME: &str = "Show volume and other news in the clock";
-const KEYS: &str = "Show keys while Super is held";
-const ALL: &str = "All displays";
 /// How long the pill at the bottom stays
 const PILL: Duration = Duration::from_secs(6);
 
 const HERE: Page = Page::Panel(Tab::Panel);
-pub const SETTINGS: &[Found] = &[
-    Found(HERE, MAXIMIZED),
-    Found(HERE, "Applets"),
-    Found(HERE, ADD),
-    Found(HERE, POSITION),
-    Found(HERE, DISPLAY),
-    Found(HERE, HIDE),
-    Found(HERE, OPENS),
-    Found(HERE, DELAY),
-    Found(HERE, MENUS),
-    Found(HERE, APPEARANCE),
-    Found(HERE, SIZE),
-    Found(HERE, OPACITY),
-    Found(HERE, GAP),
-    Found(HERE, VOLUME),
-    Found(HERE, KEYS),
+pub const SETTINGS: &[SearchItem] = &[
+    SearchItem {
+        page: HERE,
+        en_name: "One line while a window is maximized",
+        localized: || crate::fl!("settings-panel-maximized"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Applets",
+        localized: || crate::fl!("settings-panel-applets"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Add applet",
+        localized: || crate::fl!("settings-panel-add-applet"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Position on screen",
+        localized: || crate::fl!("settings-position-on-screen"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Show on display",
+        localized: || crate::fl!("settings-show-on-display"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Automatically hide",
+        localized: || crate::fl!("settings-panel-auto-hide"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Open menus",
+        localized: || crate::fl!("settings-panel-open-menus"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Hover delay",
+        localized: || crate::fl!("settings-hover-delay"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Menus",
+        localized: || crate::fl!("settings-panel-menus"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Appearance",
+        localized: || crate::fl!("settings-appearance-label"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Size",
+        localized: || crate::fl!("settings-size"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Background opacity",
+        localized: || crate::fl!("settings-opacity"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Gap to the screen edge",
+        localized: || crate::fl!("settings-panel-gap"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Show volume and other news in the clock",
+        localized: || crate::fl!("settings-panel-volume-clock"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Show keys while Super is held",
+        localized: || crate::fl!("settings-panel-keys-super"),
+    },
 ];
 
-const SHAPES: [(Shape, &str); 3] = [
-    (Shape::Islands, "Islands"),
-    (Shape::Notches, "Notches"),
-    (Shape::OneLine, "One line"),
-];
-const EDGES: [(Edge, &str); 2] = [(Edge::Top, "Top"), (Edge::Bottom, "Bottom")];
-const JOINTS: [(Menus, &str); 2] = [(Menus::Whole, "One box"), (Menus::Pieces, "Two pieces")];
-const OPENINGS: [(bool, &str); 2] = [(true, "On hover"), (false, "On click")];
 /// Between two choices for the delay, in milliseconds
 const DELAY_STEP: u32 = 50;
-const LOOKS: [(Appearance, &str); 3] = [
-    (Appearance::MatchDesktop, "Match desktop"),
-    (Appearance::Light, "Light"),
-    (Appearance::Dark, "Dark"),
-];
+
+fn shape_label(shape: Shape) -> String {
+    match shape {
+        Shape::Islands => crate::fl!("settings-panel-shape-islands"),
+        Shape::Notches => crate::fl!("settings-panel-shape-notches"),
+        Shape::OneLine => crate::fl!("settings-panel-shape-one-line"),
+    }
+}
+
+fn edge_label(edge: Edge) -> String {
+    match edge {
+        Edge::Top => crate::fl!("settings-top"),
+        Edge::Bottom => crate::fl!("settings-bottom"),
+    }
+}
+
+fn menus_label(menus: Menus) -> String {
+    match menus {
+        Menus::Whole => crate::fl!("settings-panel-menus-whole"),
+        Menus::Pieces => crate::fl!("settings-panel-menus-pieces"),
+    }
+}
+
+fn look_label(look: Appearance) -> String {
+    match look {
+        Appearance::MatchDesktop => crate::fl!("settings-match-desktop"),
+        Appearance::Light => crate::fl!("settings-light"),
+        Appearance::Dark => crate::fl!("settings-dark"),
+    }
+}
+
+fn size_label(size: PanelSize) -> String {
+    match size {
+        PanelSize::ExtraSmall | PanelSize::Small => crate::fl!("settings-panel-size-small"),
+        PanelSize::Medium => crate::fl!("settings-panel-size-medium"),
+        PanelSize::Large => crate::fl!("settings-panel-size-large"),
+        PanelSize::ExtraLarge => crate::fl!("settings-panel-size-xl"),
+    }
+}
+
+fn applet_label(applet: Applet) -> String {
+    match applet {
+        Applet::Workspaces => crate::fl!("settings-panel-applet-workspaces"),
+        Applet::Centre => crate::fl!("settings-panel-applet-hub"),
+        Applet::QuickMenu => crate::fl!("settings-panel-applet-quick-menu"),
+        Applet::Applications => crate::fl!("settings-panel-applet-applications"),
+        Applet::Launcher => crate::fl!("settings-panel-applet-launcher"),
+        Applet::Overview => crate::fl!("settings-panel-applet-overview"),
+        Applet::AppList => crate::fl!("settings-panel-applet-app-list"),
+        Applet::Minimized => crate::fl!("settings-panel-applet-minimized"),
+        Applet::Tiling => crate::fl!("settings-panel-applet-tiling"),
+        Applet::StatusArea => crate::fl!("settings-panel-applet-status-area"),
+        Applet::InputSource => crate::fl!("settings-panel-applet-input-source"),
+        Applet::ScreenKeyboard => crate::fl!("settings-panel-applet-screen-keyboard"),
+        Applet::Accessibility => crate::fl!("settings-panel-applet-accessibility"),
+        Applet::DateTime => crate::fl!("settings-panel-applet-date-time"),
+        Applet::Notifications => crate::fl!("settings-panel-applet-notifications"),
+        Applet::Network => crate::fl!("settings-panel-applet-network"),
+        Applet::Bluetooth => crate::fl!("settings-panel-applet-bluetooth"),
+        Applet::Sound => crate::fl!("settings-panel-applet-sound"),
+        Applet::Battery => crate::fl!("settings-panel-applet-battery"),
+        Applet::Power => crate::fl!("settings-panel-applet-power"),
+        Applet::WindowName => crate::fl!("settings-panel-applet-window-name"),
+        Applet::SystemLoad => crate::fl!("settings-panel-applet-system-load"),
+        Applet::Clipboard => crate::fl!("settings-panel-applet-clipboard"),
+        Applet::StayAwake => crate::fl!("settings-panel-applet-stay-awake"),
+    }
+}
+
+fn place_label(place: Place) -> String {
+    match place {
+        Place::FarLeft => crate::fl!("settings-panel-place-far-left"),
+        Place::LeftOfCentre => crate::fl!("settings-panel-place-left-of-hub"),
+        Place::Middle => crate::fl!("settings-panel-place-middle"),
+        Place::RightOfCentre => crate::fl!("settings-panel-place-right-of-hub"),
+        Place::FarRight => crate::fl!("settings-panel-place-far-right"),
+        Place::WithMenu => crate::fl!("settings-panel-place-with-menu"),
+    }
+}
 
 /// The three parts of the page
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,9 +193,9 @@ pub enum Tab {
 /// The tabs next to the title
 pub fn tabs<'a>(kit: Colors, used: Tab) -> Element<'a, crate::Message> {
     let tabs = [
-        (Tab::Panel, "Panel"),
-        (Tab::Hub, "Hub"),
-        (Tab::Dock, "Dock"),
+        (Tab::Panel, crate::fl!("settings-panel-tab-panel")),
+        (Tab::Hub, crate::fl!("settings-panel-tab-hub")),
+        (Tab::Dock, crate::fl!("settings-panel-tab-dock")),
     ];
     kit.tabs(tabs.map(|(tab, name)| {
         let go = crate::Message::Go(Page::Panel(tab));
@@ -150,6 +262,7 @@ pub struct State {
     /// When the file was as it is here
     changed: Option<SystemTime>,
     displays: Vec<Display>,
+    formats: Formats,
     open: Shown<Fold>,
     query: String,
 
@@ -168,6 +281,7 @@ impl State {
             panel: Panel::default(),
             changed: None,
             displays: Vec::new(),
+            formats: Formats::of_env(),
             open: Shown::new(240),
             query: String::new(),
             note: String::new(),
@@ -260,7 +374,12 @@ impl State {
                 let before = self.panel.clone();
                 self.open.show(None, now);
                 self.change(|panel| panel.remove(applet));
-                return self.tell(format!("{} removed", applet.label()), before, now);
+                let name = applet_label(applet);
+                return self.tell(
+                    crate::fl!("settings-removed-item", name = name.as_str()),
+                    before,
+                    now,
+                );
             }
             Message::Put(applet, place) => {
                 if self.panel.place_of(applet) != Some(place) {
@@ -276,7 +395,7 @@ impl State {
                 let before = self.panel.clone();
                 self.open.show(None, now);
                 self.change(|panel| *panel = usual(panel));
-                let note = "Back to how Bluecosm sets it up".to_owned();
+                let note = crate::fl!("settings-reset-bluecosm-default");
                 return self.tell(note, before, now);
             }
             Message::Undo => {
@@ -296,15 +415,15 @@ impl State {
     pub fn view(&self, kit: Colors, now: Instant) -> Element<'_, crate::Message> {
         let panel = &self.panel;
         let set = |change| Message::Set(change).into();
-        let shapes = SHAPES.map(|(shape, name)| Choice {
+        let shapes = [Shape::Islands, Shape::Notches, Shape::OneLine].map(|shape| Choice {
             picture: kit.panel_picture(shape, panel.edge),
-            name,
+            name: shape_label(shape).into(),
             on: panel.shape == shape,
             press: set(Change::Shape(shape)),
             point: None,
         });
         let maximized = kit.toggle(
-            MAXIMIZED,
+            crate::fl!("settings-panel-maximized"),
             None,
             panel.one_line_when_maximized,
             set(Change::Maximized),
@@ -318,106 +437,147 @@ impl State {
         let on_act = |applet, act| Message::Act(applet, act).into();
         let mut applets = vec![
             kit.lanes(lanes.into(), chosen, on_act),
-            kit.add_row(ADD, Message::Toggle(Fold::Add).into()),
+            kit.add_row(
+                crate::fl!("settings-panel-add-applet"),
+                Message::Toggle(Fold::Add).into(),
+            ),
         ];
         applets.extend(self.fold(kit, Fold::Add, now, || self.view_new(kit)));
 
-        let mut place = self.choices(kit, POSITION, Fold::Edge, now, EDGES, panel.edge, |edge| {
-            Change::Edge(edge)
-        });
+        let edges = [Edge::Top, Edge::Bottom].map(|edge| (edge, edge_label(edge)));
+        let mut place = self.choices(
+            kit,
+            crate::fl!("settings-position-on-screen"),
+            Fold::Edge,
+            now,
+            edges,
+            panel.edge,
+            Change::Edge,
+        );
         place.extend(self.view_displays(kit, now));
         place.push(kit.toggle(
-            HIDE,
-            Some("Move the pointer to the edge of the screen to bring it back"),
+            crate::fl!("settings-panel-auto-hide"),
+            Some(crate::fl!("settings-panel-auto-hide-note").into()),
             panel.hides,
             set(Change::Hides),
         ));
 
         // The longest value, so that all lines end at the same place
-        let room = PanelSize::ExtraLarge.label();
-        let line = |name, value: String, places, change: fn(u32) -> Change| {
-            kit.amount_for((name, 160.0), (value, room), places, None, move |at| {
+        let room = size_label(PanelSize::ExtraLarge);
+        let line = |name: String, value: String, places, change: fn(u32) -> Change| {
+            kit.amount_for((name, 160.0), (value, &room), places, None, move |at| {
                 Message::Set(change(at)).into()
             })
         };
+        let openings = [
+            (true, crate::fl!("settings-panel-open-hover")),
+            (false, crate::fl!("settings-panel-open-click")),
+        ];
         place.extend(self.choices(
             kit,
-            OPENS,
+            crate::fl!("settings-panel-open-menus"),
             Fold::Opens,
             now,
-            OPENINGS,
+            openings,
             panel.opens_on_hover,
             Change::Opens,
         ));
         if panel.opens_on_hover {
-            let delay = format!("{} ms", panel.hover_delay);
+            let num = self.formats.number(i64::from(panel.hover_delay), 0);
+            let delay = crate::fl!("settings-ms", value = num.as_str());
             let places = [panel.hover_delay / DELAY_STEP, MOST_DELAY / DELAY_STEP];
-            place.push(line(DELAY, delay, places, Change::Delay));
+            place.push(line(
+                crate::fl!("settings-hover-delay"),
+                delay,
+                places,
+                Change::Delay,
+            ));
         }
 
         let used = panel.appearance;
+        let looks = [
+            Appearance::MatchDesktop,
+            Appearance::Light,
+            Appearance::Dark,
+        ]
+        .map(|look| (look, look_label(look)));
         let mut style = self.choices(
             kit,
-            APPEARANCE,
+            crate::fl!("settings-appearance-label"),
             Fold::Appearance,
             now,
-            LOOKS,
+            looks,
             used,
             Change::Appearance,
         );
-        let joints = Change::Menus;
-        style.extend(self.choices(kit, MENUS, Fold::Menus, now, JOINTS, panel.menus, joints));
+        let joints = [Menus::Whole, Menus::Pieces].map(|menus| (menus, menus_label(menus)));
+        style.extend(self.choices(
+            kit,
+            crate::fl!("settings-panel-menus"),
+            Fold::Menus,
+            now,
+            joints,
+            panel.menus,
+            Change::Menus,
+        ));
         let size = PanelSize::ALL.iter().position(|size| *size == panel.size);
         let size = size.unwrap_or_default() as u32;
         let last = PanelSize::ALL.len() as u32 - 1;
         style.push(line(
-            SIZE,
-            panel.size.label().to_owned(),
+            crate::fl!("settings-size"),
+            size_label(panel.size),
             [size, last],
             Change::Size,
         ));
-        let opacity = format!("{}%", panel.opacity);
+        let num = self.formats.number(i64::from(panel.opacity), 0);
+        let opacity = crate::fl!("settings-percent", value = num.as_str());
         style.push(line(
-            OPACITY,
+            crate::fl!("settings-opacity"),
             opacity,
             [panel.opacity, 100],
             Change::Opacity,
         ));
         // The others are at the edge
         if panel.shape == Shape::Islands {
-            let gap = format!("{} px", panel.gap);
-            style.push(line(GAP, gap, [panel.gap, MOST_GAP], Change::Gap));
+            let num = self.formats.number(i64::from(panel.gap), 0);
+            let gap = crate::fl!("settings-px", value = num.as_str());
+            style.push(line(
+                crate::fl!("settings-panel-gap"),
+                gap,
+                [panel.gap, MOST_GAP],
+                Change::Gap,
+            ));
         }
 
         let work = vec![
             kit.toggle(
-                VOLUME,
-                Some("Also brightness, the battery and what else changes, for a moment"),
+                crate::fl!("settings-panel-volume-clock"),
+                Some(crate::fl!("settings-panel-volume-clock-note").into()),
                 panel.shows_volume,
                 set(Change::Volume),
             ),
             kit.toggle(
-                KEYS,
-                Some("Each applet shows the F key that opens it"),
+                crate::fl!("settings-panel-keys-super"),
+                Some(crate::fl!("settings-panel-keys-super-note").into()),
                 panel.shows_keys,
                 set(Change::Keys),
             ),
         ];
         let mut end = Vec::new();
         if *panel != usual(panel) {
-            end.push(kit.reset_row("Reset to default", Message::Reset.into()));
+            end.push(kit.reset_row(crate::fl!("settings-reset-default"), Message::Reset.into()));
         }
 
-        let group = |title: Option<&'static str>, rows| Group {
+        let group = |title: Option<String>, rows| Group {
             title: title.map(Into::into),
             rows,
         };
         kit.groups([
             group(None, vec![kit.pictures(shapes, 9.0), maximized]),
-            group(Some("Applets"), applets),
-            group(Some("Behavior and position"), place),
-            group(Some("Style"), style),
-            group(Some("While you work"), work),
+            group(Some(crate::fl!("settings-panel-applets")), applets),
+            group(Some(crate::fl!("settings-panel-group-behavior")), place),
+            group(Some(crate::fl!("settings-appearance-group-style")), style),
+            group(Some(crate::fl!("settings-panel-group-while-working")), work),
             group(None, end),
         ])
     }
@@ -440,15 +600,15 @@ impl State {
     fn choices<T: Copy + PartialEq, const N: usize>(
         &self,
         kit: Colors,
-        name: &'static str,
+        name: String,
         fold: Fold,
         now: Instant,
-        choices: [(T, &'static str); N],
+        choices: [(T, String); N],
         used: T,
         change: impl Fn(T) -> Change,
     ) -> Vec<Element<'_, crate::Message>> {
         let value = choices.iter().find(|(choice, _)| *choice == used);
-        let value = value.map_or("", |(_, name)| name);
+        let value = value.map_or_else(String::new, |(_, name)| name.clone());
         let open = self.open.at(&fold, now);
         let row = kit.unfold(name, value, open, Message::Toggle(fold).into());
         let picks = self.fold(kit, fold, now, || {
@@ -463,18 +623,21 @@ impl State {
 
     fn view_displays(&self, kit: Colors, now: Instant) -> Vec<Element<'_, crate::Message>> {
         let used = self.panel.display.as_deref();
-        let mut all = vec![(None, ALL.to_owned())];
+        let mut all = vec![(None, crate::fl!("settings-all-displays"))];
         let displays = self.displays.iter();
         all.extend(displays.map(|display| (Some(display.id.clone()), label(display))));
         // One that isn't plugged in now keeps its place
         if let Some(gone) = used.filter(|id| self.displays.iter().all(|it| it.id != *id)) {
-            all.push((Some(gone.to_owned()), format!("{gone}, not connected")));
+            all.push((
+                Some(gone.to_owned()),
+                crate::fl!("settings-not-connected", name = gone),
+            ));
         }
         let value = all.iter().find(|(id, _)| id.as_deref() == used);
         let value = value.map(|(_, name)| name.clone()).unwrap_or_default();
         let open = self.open.at(&Fold::Display, now);
         let toggle = Message::Toggle(Fold::Display).into();
-        let row = kit.unfold(DISPLAY, value, open, toggle);
+        let row = kit.unfold(crate::fl!("settings-show-on-display"), value, open, toggle);
         let picks = self.fold(kit, Fold::Display, now, || {
             let rows = all.into_iter().map(|(id, name)| {
                 let on = id.as_deref() == used;
@@ -500,15 +663,15 @@ impl State {
         };
         let chips = applets.into_iter().map(|applet| Chip {
             it: applet,
-            name: applet.label().to_owned(),
+            name: applet_label(applet),
             sign: Sign::Icon(applet.icon()),
             is_fixed: applet.is_fixed(),
         });
         Lane {
             place,
-            name: place.label(),
+            name: place_label(place).into(),
             chips: chips.collect(),
-            empty: "Empty",
+            empty: crate::fl!("settings-empty").into(),
             // Workspaces stay first
             takes_after: (place != Place::Middle).then_some(usize::from(place == Place::FarLeft)),
             more,
@@ -526,8 +689,8 @@ impl State {
             let places = Place::ALL.into_iter().filter(|it| *it != Place::Middle);
             let places = places.map(|it| {
                 let name = match it {
-                    Place::WithMenu => "With a menu",
-                    it => it.label(),
+                    Place::WithMenu => crate::fl!("settings-panel-place-with-menu"),
+                    it => place_label(it),
                 };
                 (name, it == place, Message::Put(applet, it).into())
             });
@@ -535,7 +698,7 @@ impl State {
         }
         if applet == Applet::Workspaces {
             rows.push(kit.toggle(
-                "Show windows as lines",
+                crate::fl!("settings-panel-window-lines"),
                 None,
                 self.panel.window_lines,
                 Message::Set(Change::WindowLines).into(),
@@ -543,25 +706,34 @@ impl State {
         }
         if applet.has_text() {
             let on = self.panel.shows_text(applet);
-            rows.push(kit.toggle("Show text", None, on, Message::Text(applet).into()));
+            rows.push(kit.toggle(
+                crate::fl!("settings-panel-show-text"),
+                None,
+                on,
+                Message::Text(applet).into(),
+            ));
         }
         let more = match applet {
             Applet::QuickMenu => Some((
-                "Add or remove settings in the quick menu",
+                crate::fl!("settings-panel-more-quick-menu").into(),
                 crate::Message::QuickMenu,
             )),
             Applet::Centre => Some((
-                "Tabs of the hub and more",
+                crate::fl!("settings-panel-more-hub").into(),
                 crate::Message::Go(Page::Panel(Tab::Hub)),
             )),
             Applet::DateTime => Some((
-                "Date and time settings",
+                crate::fl!("settings-panel-more-datetime").into(),
                 crate::Message::Go(Page::Time(time::Tab::Date)),
             )),
             _ => None,
         };
-        let remove =
-            (!applet.is_fixed()).then(|| ("Remove", Message::Act(applet, Act::Remove).into()));
+        let remove = (!applet.is_fixed()).then(|| {
+            (
+                crate::fl!("settings-remove").into(),
+                Message::Act(applet, Act::Remove).into(),
+            )
+        });
         if more.is_some() || remove.is_some() {
             rows.push(kit.applet_end(more, remove));
         }
@@ -572,17 +744,25 @@ impl State {
         let query = self.query.trim().to_lowercase();
         let found = self.panel.spare().filter(|applet| {
             // It comes by itself
-            !applet.is_fixed() && applet.label().to_lowercase().contains(&query)
+            !applet.is_fixed() && applet_label(*applet).to_lowercase().contains(&query)
         });
+        let hint = crate::fl!("settings-panel-search-applets");
         let field = kit
-            .field("Search applets", &self.query)
+            .field(&hint, &self.query)
             .on_change(|words| Message::Search(words).into());
         let found = found.map(|applet| {
             let sign = Sign::Icon(applet.icon());
-            let name = applet.label().to_owned();
+            let name = applet_label(applet);
             (sign, name, Message::Add(applet).into())
         });
-        kit.new_applets(field, ("Add", "No applets found"), found)
+        kit.new_applets(
+            field,
+            (
+                crate::fl!("settings-add"),
+                crate::fl!("settings-panel-no-applets"),
+            ),
+            found,
+        )
     }
 
     pub fn offer_view(&self, kit: Colors, now: Instant) -> Option<Element<'_, crate::Message>> {
@@ -591,7 +771,7 @@ impl State {
         let offer = Offer {
             words: self.note.clone(),
             dot: None,
-            action: Some(("Undo", Message::Undo.into())),
+            action: Some((crate::fl!("settings-undo").into(), Message::Undo.into())),
             close: None,
             left: Some((1.0 - passed / PILL.as_secs_f32()).max(0.0)),
         };

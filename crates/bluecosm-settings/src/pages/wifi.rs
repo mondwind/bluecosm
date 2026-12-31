@@ -24,11 +24,6 @@ const EDITOR: &str = "nm-connection-editor";
 const PASSWORD: &str = "password";
 const IDENTITY: &str = "identity";
 
-const ASK: &str = "Enter the password or encryption key. You can also connect by pressing the \
-                   “WPS” button on the router.";
-const FORGET: &str = "You’ll need to enter a password again to use this Wi-Fi network in the \
-                      future.";
-
 #[derive(Debug, Clone)]
 pub enum Message {
     /// The pointer is on a network, or left it
@@ -388,7 +383,7 @@ impl State {
         let Some(wifi) = &self.wifi else {
             return kit.groups([Group {
                 title: None,
-                rows: vec![kit.centered(None, "No Wi-Fi adapter has been found.")],
+                rows: vec![kit.centered(None, crate::fl!("settings-wifi-no-adapter"))],
             }]);
         };
         if wifi.adapters.len() > 1 {
@@ -396,9 +391,12 @@ impl State {
         }
         if !wifi.on || wifi.networks.is_empty() {
             let note = if !wifi.on && system.bluetooth_is_off() {
-                kit.centered(Some(Icon::Airplane), "Airplane mode is on.")
+                kit.centered(
+                    Some(Icon::Airplane),
+                    crate::fl!("settings-wifi-airplane-mode"),
+                )
             } else {
-                kit.centered(None, "No networks have been found.")
+                kit.centered(None, crate::fl!("settings-wifi-no-networks"))
             };
             groups.push(Group {
                 title: None,
@@ -411,7 +409,7 @@ impl State {
                 .partition(|network| self.is_known(network));
             if !known.is_empty() {
                 groups.push(Group {
-                    title: Some("Known networks".into()),
+                    title: Some(crate::fl!("settings-wifi-known").into()),
                     rows: self.rows(kit, known, now),
                 });
             }
@@ -419,14 +417,14 @@ impl State {
                 let in_range = wifi.networks.iter().filter(|network| network.is_in_range());
                 let many = in_range.count() >= MANY;
                 groups.push(Group {
-                    title: Some("Visible networks".into()),
+                    title: Some(crate::fl!("settings-wifi-visible").into()),
                     rows: self.visible(kit, others, many, now),
                 });
             }
         }
         groups.push(Group {
             title: None,
-            rows: vec![kit.elsewhere("Add network", Message::Add.into())],
+            rows: vec![kit.elsewhere(crate::fl!("settings-wifi-add-network"), Message::Add.into())],
         });
         kit.groups(groups)
     }
@@ -439,7 +437,12 @@ impl State {
     ) -> Group<'a, crate::Message> {
         let open = self.open.at(&Panel::Adapters, now);
         let toggle = Message::Toggle(Panel::Adapters).into();
-        let mut rows = vec![kit.unfold("Wi-Fi adapter", &wifi.adapter, open, toggle)];
+        let mut rows = vec![kit.unfold(
+            crate::fl!("settings-wifi-adapter"),
+            &wifi.adapter,
+            open,
+            toggle,
+        )];
         if open > 0.0 {
             let choices = wifi.adapters.iter().map(|name| {
                 let choose = Message::Adapter(name.clone()).into();
@@ -461,16 +464,15 @@ impl State {
             return self.rows(kit, networks, now);
         }
         let query = self.query.trim().to_lowercase();
-        let field = kit.search("Search networks", &self.query, |query| {
-            Message::Search(query).into()
-        });
+        let hint = crate::fl!("settings-wifi-search-networks");
+        let field = kit.search(&hint, &self.query, |query| Message::Search(query).into());
         let mut rows = vec![kit.under(field)];
         let found: Vec<_> = networks
             .into_iter()
             .filter(|network| network.name.to_lowercase().contains(&query))
             .collect();
         if found.is_empty() {
-            rows.push(kit.centered(None, "No networks match your search."));
+            rows.push(kit.centered(None, crate::fl!("settings-wifi-no-match")));
         }
         rows.extend(self.rows(kit, found, now));
         rows
@@ -508,7 +510,7 @@ impl State {
                 disconnect: Message::Leave.into(),
             }
         } else if let Some(words) = busy {
-            Status::Busy(words)
+            Status::Busy(words.into())
         } else if failure.is_some() {
             Status::Failed {
                 retry: join.clone(),
@@ -565,13 +567,17 @@ impl State {
         let code = self.code.as_ref().filter(|code| code.name == name);
         let content: Element<_> = match code.and_then(|code| code.words.as_ref()) {
             Some(Ok((password, picture))) => {
-                let words = column![kit.explain("Scan to connect"), kit.plain(password)].spacing(8);
+                let words = column![
+                    kit.explain(crate::fl!("settings-wifi-scan-qr")),
+                    kit.plain(password)
+                ]
+                .spacing(8);
                 row![kit.code(picture.clone()), words]
                     .spacing(16)
                     .align_y(iced::Center)
                     .into()
             }
-            Some(Err(())) => kit.explain("QR code not available"),
+            Some(Err(())) => kit.explain(crate::fl!("settings-wifi-qr-unavailable")),
             // It takes a moment to read, so there is nothing to say yet
             None => kit.explain(""),
         };
@@ -582,25 +588,31 @@ impl State {
         let name = &network.name;
         let submit: crate::Message = Message::Submit(name.clone()).into();
         let identity = (network.security == Security::Enterprise).then(|| {
+            let hint = crate::fl!("settings-wifi-identity");
             Element::from(
-                kit.field("Identity", &self.secret.identity)
+                kit.field(&hint, &self.secret.identity)
                     .on_change(|identity| Message::Identity(identity).into())
                     .on_submit(Message::Next.into())
                     .id(IDENTITY),
             )
         });
+        let password_hint = crate::fl!("settings-wifi-password");
         let password = kit
-            .field("Password", &self.secret.password)
+            .field(&password_hint, &self.secret.password)
             .on_change(|password| Message::Password(password).into())
             .on_submit(submit.clone())
             .id(PASSWORD)
             .secret(self.visible, Message::Look.into());
         let connect = self.can_submit(name).then_some(submit);
         let answers = kit.answers(vec![
-            kit.pill("Cancel", Pill::Plain, Some(Message::Close.into())),
-            kit.pill("Connect", Pill::Main, connect),
+            kit.pill(
+                crate::fl!("settings-cancel"),
+                Pill::Plain,
+                Some(Message::Close.into()),
+            ),
+            kit.pill(crate::fl!("settings-connect"), Pill::Main, connect),
         ]);
-        let content = column![kit.explain(ASK)]
+        let content = column![kit.explain(crate::fl!("settings-wifi-ask-password"))]
             .push(identity)
             .push(password)
             .push(answers)
@@ -614,34 +626,46 @@ fn options_of<'a>(
     network: &Network,
     failure: Option<&'a str>,
 ) -> Element<'a, crate::Message> {
-    let leave = network
-        .connected
-        .then(|| ("Disconnect", false, Message::Leave.into()));
+    let leave = network.connected.then(|| {
+        (
+            crate::fl!("settings-disconnect"),
+            false,
+            Message::Leave.into(),
+        )
+    });
     let edit = network.saved_id().map(|id| {
         let edit = Message::Edit(id.to_owned()).into();
-        ("Settings", true, edit)
+        (crate::fl!("settings-settings"), true, edit)
     });
     let forget = Message::Toggle(Panel::Forget(network.name.clone())).into();
-    let forget = network
-        .is_known()
-        .then_some(("Forget this network", false, forget));
-    kit.actions(failure, [leave, edit, forget].into_iter().flatten())
+    let forget =
+        network
+            .is_known()
+            .then_some((crate::fl!("settings-wifi-forget-network"), false, forget));
+    kit.actions(
+        failure.map(Into::into),
+        [leave, edit, forget].into_iter().flatten(),
+    )
 }
 
 fn forget<'a>(kit: Colors, name: &str) -> Element<'a, crate::Message> {
     // Back to the list that this came from
     let cancel = Message::Open(Panel::Options(name.to_owned()));
     let answers = kit.answers(vec![
-        kit.pill("Cancel", Pill::Plain, Some(cancel.into())),
         kit.pill(
-            "Forget",
+            crate::fl!("settings-cancel"),
+            Pill::Plain,
+            Some(cancel.into()),
+        ),
+        kit.pill(
+            crate::fl!("settings-wifi-forget"),
             Pill::Danger,
             Some(Message::Forget(name.to_owned()).into()),
         ),
     ]);
     let content = column![
-        kit.question("Forget this Wi-Fi network?"),
-        kit.explain(FORGET),
+        kit.question(crate::fl!("settings-wifi-forget-question")),
+        kit.explain(crate::fl!("settings-wifi-forget-note")),
         answers
     ]
     .spacing(6);

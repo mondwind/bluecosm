@@ -267,7 +267,11 @@ impl Colors {
     }
 
     /// A row that adds something, in the colour of what can be done
-    pub fn add_row<'a, M: Clone + 'a>(self, name: &'a str, message: M) -> Element<'a, M> {
+    pub fn add_row<'a, M: Clone + 'a>(
+        self,
+        name: impl text::IntoFragment<'a>,
+        message: M,
+    ) -> Element<'a, M> {
         let content = row![
             self.sized(Icon::Plus, self.accent, 15.0),
             self.words(name, TEXT, self.accent)
@@ -332,8 +336,8 @@ impl Colors {
     /// Choices that open under a row, in line with its words
     pub fn picks<'a, M: Clone + 'a>(
         self,
-        about: Option<&'a str>,
-        choices: impl IntoIterator<Item = (&'a str, bool, M)>,
+        about: Option<std::borrow::Cow<'a, str>>,
+        choices: impl IntoIterator<Item = (impl text::IntoFragment<'a>, bool, M)>,
     ) -> Element<'a, M> {
         let about = about.map(|words| {
             container(self.explain(words)).padding(iced::padding::horizontal(EDGE).top(2).bottom(6))

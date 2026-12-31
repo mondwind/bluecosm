@@ -1,6 +1,7 @@
 //! The page for wallpapers: what the displays show, and everything to choose from.
 
 use std::{
+    borrow::Cow,
     cell::Cell,
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -12,6 +13,7 @@ use bluecosm_core::hardware::wallpapers::{
     self, ALL, COLORS, Config, Display, Entry, Own, ScalingMode, Showing, Source, Wallpapers,
     entry, entry_mut,
 };
+use bluecosm_core::locale::region::Formats;
 use bluecosm_ui::kit::{Colors, Icon};
 use bluecosm_ui::motion::{Motion, Shown};
 use bluecosm_ui::pictures::{self, Half, Picture};
@@ -28,25 +30,15 @@ use iced::{
 };
 
 use crate::{
-    Found, Page,
+    Page, SearchItem,
     appearance::{color_words, read_color},
 };
 
-const PICTURES: files::Kind = (
-    "Pictures",
-    &[
-        "*.jpg", "*.jpeg", "*.png", "*.webp", "*.jxl", "*.JPG", "*.JPEG", "*.PNG",
-    ],
-);
-/// How long a slideshow can show each picture, in seconds
-const PACES: [(&str, u64); 6] = [
-    ("5 min", 300),
-    ("10 min", 600),
-    ("15 min", 900),
-    ("30 min", 1800),
-    ("1 h", 3600),
-    ("2 h", 7200),
+const PICTURE_EXTS: &[&str] = &[
+    "*.jpg", "*.jpeg", "*.png", "*.webp", "*.jxl", "*.JPG", "*.JPEG", "*.PNG",
 ];
+/// How long a slideshow can show each picture, in seconds
+const PACES: [u64; 6] = [300, 600, 900, 1800, 3600, 7200];
 /// How long the pills at the bottom stay
 const UNDO: Duration = Duration::from_secs(6);
 const ACCENT: Duration = Duration::from_secs(8);
@@ -62,12 +54,32 @@ const MOST_LARGE: usize = 24;
 const HUE: f32 = 215.0;
 
 /// The settings here, for the search
-pub const SETTINGS: [Found; 5] = [
-    Found(Page::Wallpaper, "Same wallpaper on all displays"),
-    Found(Page::Wallpaper, "Wallpaper fit"),
-    Found(Page::Wallpaper, "Slideshow"),
-    Found(Page::Wallpaper, "A second picture for dark mode"),
-    Found(Page::Wallpaper, "Add wallpaper"),
+pub const SETTINGS: [SearchItem; 5] = [
+    SearchItem {
+        page: Page::Wallpaper,
+        en_name: "Same wallpaper on all displays",
+        localized: || crate::fl!("settings-wallpaper-search-same"),
+    },
+    SearchItem {
+        page: Page::Wallpaper,
+        en_name: "Wallpaper fit",
+        localized: || crate::fl!("settings-wallpaper-search-fit"),
+    },
+    SearchItem {
+        page: Page::Wallpaper,
+        en_name: "Slideshow",
+        localized: || crate::fl!("settings-wallpaper-search-slideshow"),
+    },
+    SearchItem {
+        page: Page::Wallpaper,
+        en_name: "A second picture for dark mode",
+        localized: || crate::fl!("settings-wallpaper-search-pair"),
+    },
+    SearchItem {
+        page: Page::Wallpaper,
+        en_name: "Add wallpaper",
+        localized: || crate::fl!("settings-wallpaper-search-add"),
+    },
 ];
 
 #[derive(Debug, Clone)]
@@ -187,10 +199,10 @@ struct Notice {
 
 enum About {
     /// Something of your own is gone, and this is how it was
-    Removed(&'static str, Own),
+    Removed(String, Own),
     Accent {
         index: usize,
-        name: &'static str,
+        name: String,
         color: Color,
         /// Whether the picture is for dark and light mode
         both: bool,
@@ -249,6 +261,7 @@ pub struct State {
     read: bool,
     changes: u64,
     seen: Seen,
+    formats: Formats,
 }
 
 impl State {
@@ -286,6 +299,7 @@ impl State {
             read: false,
             changes: 0,
             seen: Seen::default(),
+            formats: Formats::of_env(),
         }
     }
 
@@ -460,14 +474,17 @@ impl State {
             }
             Message::Close => self.reset(now),
             Message::AskForPictures => {
-                let ask = files::open_several("Choose wallpaper image", PICTURES);
+                let title = crate::fl!("settings-wallpaper-choose-image");
+                let kind = crate::fl!("settings-wallpaper-file-kind");
+                let ask = async move { files::open_several(&title, (&kind, PICTURE_EXTS)).await };
                 return Task::perform(ask, |files| {
                     Message::Pictures(files.map_err(|why| why.to_string()))
                 });
             }
             Message::Pictures(Ok(files)) => return self.add_pictures(files),
             Message::AskForFolder => {
-                let ask = files::open_folder("Choose wallpaper folder");
+                let title = crate::fl!("settings-wallpaper-choose-folder");
+                let ask = async move { files::open_folder(&title).await };
                 return Task::perform(ask, |folder| {
                     Message::Folder(folder.map_err(|why| why.to_string()))
                 });
@@ -785,11 +802,11 @@ impl State {
         let words = match source {
             Source::Path(path) => {
                 all.own.pictures.retain(|picture| picture != path);
-                "Picture removed"
+                crate::fl!("settings-wallpaper-picture-removed")
             }
             Source::Color(gone) => {
                 all.own.colors.retain(|color| color != gone);
-                "Colour removed"
+                crate::fl!("settings-wallpaper-color-removed")
             }
         };
         self.notice = Some(Notice::new(About::Removed(words, before), now));
@@ -815,7 +832,7 @@ impl State {
     /// Asks whether to take an accent colour that goes with a picture.
     pub fn offer_accent(
         &mut self,
-        (index, name, color): (usize, &'static str, Color),
+        (index, name, color): (usize, String, Color),
         both: bool,
         now: Instant,
     ) {
@@ -980,16 +997,16 @@ impl State {
     }
 
     /// The displays on the page, with their names and shapes
-    fn screens(&self) -> Vec<(&str, &str, f32)> {
+    fn screens(&self) -> Vec<(&str, Cow<'_, str>, f32)> {
         let same = self.all.as_ref().is_none_or(|all| self.is_same(all));
         if same || self.displays.is_empty() {
             let shape = self.displays.get(self.display);
             let shape = shape.map_or(16.0 / 9.0, |display| display.shape);
-            return vec![(ALL, "All displays", shape)];
+            return vec![(ALL, crate::fl!("settings-all-displays").into(), shape)];
         }
         let displays = self.displays.iter();
         displays
-            .map(|display| (&*display.id, &*display.name, display.shape))
+            .map(|display| (&*display.id, Cow::Borrowed(&*display.name), display.shape))
             .collect()
     }
 
@@ -1136,7 +1153,7 @@ impl State {
 
     pub fn view(&self, kit: Colors, now: Instant) -> Element<'_, Message> {
         let Some(all) = &self.all else {
-            return kit.centered(None, "The wallpapers can’t be read.");
+            return kit.centered(None, crate::fl!("settings-wallpaper-unreadable"));
         };
         let mut top = Vec::new();
         if let Some(problem) = &self.problem {
@@ -1215,7 +1232,8 @@ impl State {
             return None;
         }
         let left = pace.saturating_sub(passed);
-        let words = format!("Next picture in {}", time_left(left));
+        let time = time_left(left);
+        let words = crate::fl!("settings-wallpaper-next-in", time = time.as_str());
         let left = left as f32 / pace.max(1) as f32;
         Some(kit.next_picture(words, left, Message::NextNow))
     }
@@ -1233,42 +1251,66 @@ impl State {
         let fits = matches!(chosen.scaling_mode, ScalingMode::Fit(_));
         let mut rows = vec![
             kit.toggle(
-                "Same wallpaper on all displays",
+                crate::fl!("settings-wallpaper-search-same"),
                 None,
                 same,
                 Message::Same(!same),
             ),
             kit.unfold(
-                "Wallpaper fit",
-                if fits { "Fit to screen" } else { "Fill" },
+                crate::fl!("settings-wallpaper-search-fit"),
+                if fits {
+                    crate::fl!("settings-wallpaper-fit-screen")
+                } else {
+                    crate::fl!("settings-wallpaper-fit-fill")
+                },
                 self.open.at(&Opening::Fit, now),
                 Message::Open(Opening::Fit),
             ),
         ];
         rows.extend(self.fold(kit, Opening::Fit, now, || {
             column![
-                kit.pick("Fill", !fits, Message::Fits(false)),
-                kit.pick("Fit to screen", fits, Message::Fits(true)),
+                kit.pick(
+                    crate::fl!("settings-wallpaper-fit-fill"),
+                    !fits,
+                    Message::Fits(false),
+                ),
+                kit.pick(
+                    crate::fl!("settings-wallpaper-fit-screen"),
+                    fits,
+                    Message::Fits(true),
+                ),
             ]
             .into()
         }));
         let is_color = matches!(chosen.source, Source::Color(_));
         if !is_color {
             let runs = folder_of(&chosen.source).is_some();
-            rows.push(kit.toggle("Slideshow", None, runs, Message::Slideshow(!runs)));
+            rows.push(kit.toggle(
+                crate::fl!("settings-wallpaper-search-slideshow"),
+                None,
+                runs,
+                Message::Slideshow(!runs),
+            ));
             if runs {
                 let pace = chosen.rotation_frequency;
-                let known = PACES.iter().position(|(_, known)| pace <= *known);
+                let known = PACES.iter().position(|known| pace <= *known);
                 let used = known.unwrap_or(PACES.len() - 1);
-                let paces = PACES.iter().enumerate();
-                let paces =
-                    paces.map(|(index, (name, pace))| (*name, index == used, Message::Pace(*pace)));
-                rows.push(kit.steps("Change every", "", paces));
+                let paces = PACES.into_iter().enumerate().map(|(index, pace)| {
+                    let label = if pace >= 3600 {
+                        let hours = self.formats.number((pace / 3600) as i64, 0);
+                        crate::fl!("settings-duration-hours", hours = hours.as_str())
+                    } else {
+                        let minutes = self.formats.number((pace / 60) as i64, 0);
+                        crate::fl!("settings-duration-min", minutes = minutes.as_str())
+                    };
+                    (label, index == used, Message::Pace(pace))
+                });
+                rows.push(kit.steps(crate::fl!("settings-wallpaper-change-every"), "", paces));
             }
         }
         if !is_color || self.pair {
             rows.push(kit.toggle(
-                "A second picture for dark mode",
+                crate::fl!("settings-wallpaper-search-pair"),
                 None,
                 self.pair,
                 Message::Pair(!self.pair),
@@ -1283,29 +1325,41 @@ impl State {
         all: &'a Wallpapers,
         now: Instant,
     ) -> Vec<Element<'a, Message>> {
-        let shelf = |name, shelf: Shelf| Kind {
+        let shelf = |name: Cow<'a, str>, shelf: Shelf| Kind {
             name,
             is_folder: matches!(shelf, Shelf::Folder(_)),
             on: self.shelf == shelf,
             press: Message::Show(shelf),
         };
         let mut shelves = vec![
-            shelf("Wallpapers", Shelf::Wallpapers),
-            shelf("Colors", Shelf::Colors),
+            shelf(
+                crate::fl!("settings-wallpaper-tab-wallpapers").into(),
+                Shelf::Wallpapers,
+            ),
+            shelf(
+                crate::fl!("settings-wallpaper-tab-colors").into(),
+                Shelf::Colors,
+            ),
         ];
         shelves.extend(all.own.folders.iter().filter_map(|folder| {
             let name = folder.file_name()?.to_str()?;
-            Some(shelf(name, Shelf::Folder(folder.clone())))
+            Some(shelf(name.into(), Shelf::Folder(folder.clone())))
         }));
         shelves.push(Kind {
-            name: "Open new folder",
+            name: crate::fl!("settings-wallpaper-open-folder").into(),
             is_folder: true,
             on: false,
             press: Message::AskForFolder,
         });
         let add = match self.shelf {
-            Shelf::Wallpapers => Some(("Add image", Message::AskForPictures)),
-            Shelf::Colors => Some(("Add color", Message::Open(Opening::Color))),
+            Shelf::Wallpapers => Some((
+                crate::fl!("settings-wallpaper-add-image").into(),
+                Message::AskForPictures,
+            )),
+            Shelf::Colors => Some((
+                crate::fl!("settings-wallpaper-add-color").into(),
+                Message::Open(Opening::Color),
+            )),
             Shelf::Folder(_) => None,
         };
         let mut rows = vec![kit.kinds(shelves, add)];
@@ -1313,7 +1367,7 @@ impl State {
             let typed = read_color(&self.words);
             let color = typed.unwrap_or_else(|| self.new_color());
             kit.new_color(
-                "Add color",
+                crate::fl!("settings-wallpaper-add-color"),
                 (self.hue, color),
                 &self.words,
                 Message::Hue,
@@ -1322,9 +1376,12 @@ impl State {
             )
         }));
         if self.pair {
-            let sides = [("Light mode", Mode::Light), ("Dark mode", Mode::Dark)];
+            let sides = [
+                (crate::fl!("settings-wallpaper-light-mode"), Mode::Light),
+                (crate::fl!("settings-wallpaper-dark-mode"), Mode::Dark),
+            ];
             let sides = sides.map(|(name, side)| (name, side == self.side, Message::Side(side)));
-            rows.push(kit.steps("Choosing for", "", sides));
+            rows.push(kit.steps(crate::fl!("settings-wallpaper-choosing-for"), "", sides));
         }
         let mark = match self.target() {
             _ if !self.pair => Icon::Check,
@@ -1345,7 +1402,7 @@ impl State {
         });
         let tiles: Vec<_> = tiles.collect();
         rows.push(if tiles.is_empty() {
-            kit.centered(Some(Icon::Picture), "No pictures here")
+            kit.centered(Some(Icon::Picture), crate::fl!("settings-wallpaper-empty"))
         } else {
             kit.tiles(tiles)
         });
@@ -1407,9 +1464,9 @@ impl State {
             About::Removed(words, _) => {
                 let passed = now.saturating_duration_since(notice.since).as_secs_f32();
                 gallery::Offer {
-                    words: (*words).to_owned(),
+                    words: words.clone(),
                     dot: None,
-                    action: Some(("Undo", Message::Undo)),
+                    action: Some((crate::fl!("settings-undo").into(), Message::Undo)),
                     close: None,
                     left: Some((1.0 - passed / UNDO.as_secs_f32()).max(0.0)),
                 }
@@ -1420,9 +1477,12 @@ impl State {
                 color,
                 both,
             } => gallery::Offer {
-                words: format!("Use this picture’s {name} as your accent?"),
+                words: crate::fl!("settings-wallpaper-use-accent", name = name.as_str()),
                 dot: Some(*color),
-                action: Some(("Use it", Message::UseAccent(*index, *both))),
+                action: Some((
+                    crate::fl!("settings-wallpaper-use-it").into(),
+                    Message::UseAccent(*index, *both),
+                )),
                 close: Some(Message::NoThanks),
                 left: None,
             },

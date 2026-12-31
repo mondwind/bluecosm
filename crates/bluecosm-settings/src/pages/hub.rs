@@ -20,50 +20,113 @@ use bluecosm_ui::widgets::page::Group;
 use bluecosm_ui::widgets::reveal::reveal;
 use iced::{Element, Task, widget::column};
 
-use crate::{Found, Page, panel};
+use crate::{Page, SearchItem, panel};
 
-const SIZE: &str = "Size";
-const POINTING: &str = "Change tabs by pointing at them";
-const OPENS: &str = "Open the hub with";
-const PLACE: &str = "Place";
-const UNIT: &str = "Unit";
-const BELL: &str = "Sound";
-const KEEP: &str = "Keep things";
-const CALENDARS: &str = "Add a calendar";
-const WEEK: &str = "Weeks start on";
 /// How long the pill at the bottom stays
 const PILL: Duration = Duration::from_secs(6);
 
 const HERE: Page = Page::Panel(panel::Tab::Hub);
-pub const SETTINGS: &[Found] = &[
-    Found(HERE, "Size of the hub"),
-    Found(HERE, "Tabs of the hub"),
-    Found(HERE, "Place for the weather"),
-    Found(HERE, "Celsius or Fahrenheit"),
-    Found(HERE, "Sound of the timer"),
-    Found(HERE, "Keep things on the shelf"),
-    Found(HERE, WEEK),
-    Found(HERE, CALENDARS),
-    Found(HERE, "Date, time, song and timer in the panel"),
-    Found(HERE, POINTING),
-    Found(HERE, OPENS),
+pub const SETTINGS: &[SearchItem] = &[
+    SearchItem {
+        page: HERE,
+        en_name: "Size of the hub",
+        localized: || crate::fl!("settings-hub-search-size"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Tabs of the hub",
+        localized: || crate::fl!("settings-hub-search-tabs"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Place for the weather",
+        localized: || crate::fl!("settings-hub-search-place"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Celsius or Fahrenheit",
+        localized: || crate::fl!("settings-hub-search-unit"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Sound of the timer",
+        localized: || crate::fl!("settings-hub-search-bell"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Keep things on the shelf",
+        localized: || crate::fl!("settings-hub-search-keep"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Weeks start on",
+        localized: || crate::fl!("settings-hub-weeks-start"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Add a calendar",
+        localized: || crate::fl!("settings-hub-add-calendar"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Date, time, song and timer in the panel",
+        localized: || crate::fl!("settings-hub-search-shows"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Change tabs by pointing at them",
+        localized: || crate::fl!("settings-hub-pointing"),
+    },
+    SearchItem {
+        page: HERE,
+        en_name: "Open the hub with",
+        localized: || crate::fl!("settings-hub-opens"),
+    },
 ];
 
-const SIDES: [(Side, &str); 3] = [
-    (Side::Left, "Left of the clock"),
-    (Side::Right, "Right of the clock"),
-    (Side::Out, "Not in the hub"),
-];
-const BELLS: [(Bell, &str); 3] = [
-    (Bell::Soft, "Soft bell"),
-    (Bell::Knocks, "Two knocks"),
-    (Bell::None, "None"),
-];
-const KEEPS: [(Keep, &str); 3] = [
-    (Keep::Hour, "An hour"),
-    (Keep::Day, "A day"),
-    (Keep::Always, "Until I remove them"),
-];
+fn side_label(side: Side) -> String {
+    match side {
+        Side::Left => crate::fl!("settings-hub-side-left"),
+        Side::Right => crate::fl!("settings-hub-side-right"),
+        Side::Out => crate::fl!("settings-hub-side-out"),
+    }
+}
+
+fn bell_label(bell: Bell) -> String {
+    match bell {
+        Bell::Soft => crate::fl!("settings-hub-bell-soft"),
+        Bell::Knocks => crate::fl!("settings-hub-bell-knocks"),
+        Bell::None => crate::fl!("settings-none"),
+    }
+}
+
+fn keep_label(keep: Keep) -> String {
+    match keep {
+        Keep::Hour => crate::fl!("settings-hub-keep-hour"),
+        Keep::Day => crate::fl!("settings-hub-keep-day"),
+        Keep::Always => crate::fl!("settings-hub-keep-always"),
+    }
+}
+
+fn tab_label(tab: Tab) -> String {
+    match tab {
+        Tab::Music => crate::fl!("settings-hub-tab-music"),
+        Tab::Weather => crate::fl!("settings-hub-tab-weather"),
+        Tab::Timer => crate::fl!("settings-hub-tab-timer"),
+        Tab::Todo => crate::fl!("settings-hub-tab-todo"),
+        Tab::Shelf => crate::fl!("settings-hub-tab-shelf"),
+        Tab::Bluetooth => crate::fl!("settings-hub-tab-bluetooth"),
+        Tab::Calendar => crate::fl!("settings-hub-tab-calendar"),
+    }
+}
+
+fn size_label(size: HubSize) -> String {
+    match size {
+        HubSize::Small => crate::fl!("settings-panel-size-small"),
+        HubSize::Medium => crate::fl!("settings-panel-size-medium"),
+        HubSize::Large => crate::fl!("settings-panel-size-large"),
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -278,7 +341,12 @@ impl State {
                     let before = Before::Hub(Box::new(self.panel.hub.clone()));
                     self.open.show(None, now);
                     self.change(|hub| hub.put(tab, Side::Out, 0));
-                    return self.tell(format!("{} removed", tab.name()), before, now);
+                    let name = tab_label(tab);
+                    return self.tell(
+                        crate::fl!("settings-removed-item", name = name.as_str()),
+                        before,
+                        now,
+                    );
                 }
             }
             Message::Set(change) => {
@@ -358,7 +426,7 @@ impl State {
             Message::RemoveCalendar(index) => {
                 let before = calendars::read();
                 if let Some(gone) = before.get(index) {
-                    let note = format!("{} removed", gone.name);
+                    let note = crate::fl!("settings-removed-item", name = gone.name.as_str());
                     let mut calendars = before.clone();
                     calendars.remove(index);
                     self.write_calendars(&calendars);
@@ -374,7 +442,7 @@ impl State {
                         ..Setup::default()
                     };
                 });
-                let note = "Back to how Bluecosm sets it up".to_owned();
+                let note = crate::fl!("settings-reset-bluecosm-default");
                 return self.tell(note, before, now);
             }
             Message::Undo => {
@@ -397,7 +465,8 @@ impl State {
         let hub = &self.panel.hub;
         let set = |change| Message::Set(change).into();
 
-        let lanes = SIDES.map(|(side, name)| self.lane(kit, side, name, now));
+        let lanes = [Side::Left, Side::Right, Side::Out]
+            .map(|side| self.lane(kit, side, side_label(side), now));
         let chosen = match self.open.current() {
             Some(Fold::Tab(tab)) => Some(*tab),
             _ => None,
@@ -406,57 +475,79 @@ impl State {
         let tabs = vec![kit.lanes(lanes.into(), chosen, on_act)];
 
         let shows = vec![
-            kit.toggle("Date", None, hub.date, set(Change::Date)),
             kit.toggle(
-                "Time",
-                Some("It shows anyway if there is nothing else"),
+                crate::fl!("settings-hub-date"),
+                None,
+                hub.date,
+                set(Change::Date),
+            ),
+            kit.toggle(
+                crate::fl!("settings-hub-time"),
+                Some(crate::fl!("settings-hub-time-note").into()),
                 hub.time,
                 set(Change::Time),
             ),
             kit.toggle(
-                "Song",
-                Some("While music plays"),
+                crate::fl!("settings-hub-song"),
+                Some(crate::fl!("settings-hub-song-note").into()),
                 hub.song,
                 set(Change::Song),
             ),
             kit.toggle(
-                "Timer",
-                Some("While it runs"),
+                crate::fl!("settings-hub-timer"),
+                Some(crate::fl!("settings-hub-timer-note").into()),
                 hub.timer,
                 set(Change::Timer),
             ),
         ];
 
         let firsts = [
-            (First::GoingOn, "What is going on"),
-            (First::LastUsed, "Last used"),
+            (First::GoingOn, crate::fl!("settings-hub-first-going-on")),
+            (First::LastUsed, crate::fl!("settings-hub-first-last-used")),
         ];
         let always = hub.tabs().into_iter();
-        let firsts = firsts.into_iter();
         let firsts: Vec<_> = firsts
-            .chain(always.map(|tab| (First::Always(tab), tab.name())))
+            .into_iter()
+            .chain(always.map(|tab| (First::Always(tab), tab_label(tab))))
             .collect();
         let used = firsts.iter().find(|(first, _)| *first == hub.first);
         // A tab that was taken out can't open
-        let (used, value) = used.copied().unwrap_or(firsts[0]);
+        let (used, value) = used
+            .map(|(first, name)| (*first, name.clone()))
+            .unwrap_or_else(|| (firsts[0].0, firsts[0].1.clone()));
         let open = self.open.at(&Fold::First, now);
         let size = HubSize::ALL.iter().position(|size| *size == hub.size);
         let places = [size.unwrap_or_default(), HubSize::ALL.len() - 1].map(|at| at as u32);
-        let size = kit.amount(SIZE, hub.size.name().to_owned(), places, None, |at| {
-            let size = HubSize::ALL.get(at as usize).copied();
-            Message::Set(Change::Size(size.unwrap_or_default())).into()
-        });
+        let size = kit.amount(
+            crate::fl!("settings-size"),
+            size_label(hub.size),
+            places,
+            None,
+            |at| {
+                let size = HubSize::ALL.get(at as usize).copied();
+                Message::Set(Change::Size(size.unwrap_or_default())).into()
+            },
+        );
         let mut opening = vec![
             size,
-            kit.toggle(POINTING, None, hub.turns_by_pointing, set(Change::Pointing)),
-            kit.unfold(OPENS, value, open, Message::Toggle(Fold::First).into()),
+            kit.toggle(
+                crate::fl!("settings-hub-pointing"),
+                None,
+                hub.turns_by_pointing,
+                set(Change::Pointing),
+            ),
+            kit.unfold(
+                crate::fl!("settings-hub-opens"),
+                value,
+                open,
+                Message::Toggle(Fold::First).into(),
+            ),
         ];
         opening.extend(self.fold(kit, Fold::First, now, || {
             let picks = firsts
                 .into_iter()
                 .map(|(first, name)| (name, first == used, set(Change::First(first))));
-            let about = "What is going on is a timer that runs, or music that plays.";
-            kit.picks(Some(about), picks)
+            kit.picks(Some(crate::fl!("settings-hub-first-note").into()), picks)
         }));
 
         let usual = Setup {
@@ -465,17 +556,20 @@ impl State {
         };
         let mut end = Vec::new();
         if *hub != usual {
-            end.push(kit.reset_row("Reset to default", Message::Reset.into()));
+            end.push(kit.reset_row(crate::fl!("settings-reset-default"), Message::Reset.into()));
         }
-        let group = |title: Option<&'static str>, rows| Group {
+        let group = |title: Option<String>, rows| Group {
             title: title.map(Into::into),
             rows,
         };
         kit.groups([
-            group(Some("Tabs"), tabs),
-            group(Some("In the panel, while the hub is closed"), shows),
-            group(Some("The open hub"), opening),
-            group(Some("Calendar"), self.view_calendars(kit)),
+            group(Some(crate::fl!("settings-hub-tabs")), tabs),
+            group(Some(crate::fl!("settings-hub-group-closed")), shows),
+            group(Some(crate::fl!("settings-hub-group-open")), opening),
+            group(
+                Some(crate::fl!("settings-hub-group-calendar")),
+                self.view_calendars(kit),
+            ),
             group(None, end),
         ])
     }
@@ -497,7 +591,7 @@ impl State {
         &self,
         kit: Colors,
         side: Side,
-        name: &'static str,
+        name: String,
         now: Instant,
     ) -> Lane<'_, crate::Message, Side, Tab> {
         let tabs = self.panel.hub.at(side);
@@ -512,15 +606,15 @@ impl State {
         };
         let chips = tabs.iter().map(|tab| Chip {
             it: *tab,
-            name: tab.name().to_owned(),
+            name: tab_label(*tab),
             sign: Sign::Icon(tab.icon()),
             is_fixed: false,
         });
         Lane {
             place: side,
-            name,
+            name: name.into(),
             chips: chips.collect(),
-            empty: "Empty",
+            empty: crate::fl!("settings-empty").into(),
             takes_after: Some(0),
             more,
         }
@@ -532,9 +626,9 @@ impl State {
         let set = |change| Message::Set(change).into();
         let mut rows = Vec::new();
         let side = hub.side_of(tab);
-        let sides = SIDES.map(|(it, name)| {
+        let sides = [Side::Left, Side::Right, Side::Out].map(|it| {
             let put = Message::Act(tab, Act::Drop(it, usize::MAX));
-            (name, it == side, put.into())
+            (side_label(it), it == side, put.into())
         });
         rows.push(kit.places(sides));
         match tab {
@@ -546,23 +640,26 @@ impl State {
                     let change = Change::Fahrenheit(unit);
                     (name, unit == fahrenheit, set(change))
                 });
-                rows.push(kit.steps(UNIT, "", units));
+                rows.push(kit.steps(crate::fl!("settings-hub-unit"), "", units));
             }
             Tab::Timer => {
-                let bells =
-                    BELLS.map(|(bell, name)| (name, bell == hub.bell, set(Change::Bell(bell))));
-                rows.push(kit.steps(BELL, "", bells));
+                let bells = [Bell::Soft, Bell::Knocks, Bell::None]
+                    .map(|bell| (bell_label(bell), bell == hub.bell, set(Change::Bell(bell))));
+                rows.push(kit.steps(crate::fl!("settings-hub-bell"), "", bells));
             }
             Tab::Shelf => {
-                let keeps =
-                    KEEPS.map(|(keep, name)| (name, keep == hub.keep, set(Change::Keep(keep))));
-                rows.push(kit.steps(KEEP, "", keeps));
+                let keeps = [Keep::Hour, Keep::Day, Keep::Always]
+                    .map(|keep| (keep_label(keep), keep == hub.keep, set(Change::Keep(keep))));
+                rows.push(kit.steps(crate::fl!("settings-hub-keep"), "", keeps));
             }
             // The calendar isn't among them
             Tab::Music | Tab::Todo | Tab::Bluetooth | Tab::Calendar => {}
         }
         if hub.has(tab) {
-            let remove = ("Remove tab", Message::Act(tab, Act::Remove).into());
+            let remove = (
+                crate::fl!("settings-hub-remove-tab").into(),
+                Message::Act(tab, Act::Remove).into(),
+            );
             rows.push(kit.applet_end(None, Some(remove)));
         }
         column(rows).into()
@@ -571,26 +668,32 @@ impl State {
     /// Where the weather is from, and a search for another place
     fn view_place(&self, kit: Colors) -> Vec<Element<'_, crate::Message>> {
         let hint = match &self.panel.hub.place {
-            Some(place) => place.name.as_str(),
-            None => "Which town?",
+            Some(place) => place.name.clone(),
+            None => crate::fl!("settings-hub-which-town"),
         };
         let field = kit
-            .field(hint, &self.search.words)
+            .field(&hint, &self.search.words)
             .on_change(|words| Message::Type(words).into())
             .on_submit(Message::Find.into());
         let found = self.search.found.as_ref();
         let wrong = match found {
-            Some(Err(_)) => Some("That didn’t work. Is the computer online?"),
-            Some(Ok(places)) if places.is_empty() => Some("There is no place with that name"),
+            Some(Err(_)) => Some(crate::fl!("settings-hub-place-error")),
+            Some(Ok(places)) if places.is_empty() => Some(crate::fl!("settings-hub-place-empty")),
             _ => None,
         };
+        let has_wrong = wrong.is_some();
         let note = if self.search.asks {
-            "Looking it up…"
+            crate::fl!("settings-hub-place-loading")
         } else {
-            "Only the town goes to Open-Meteo.com"
+            crate::fl!("settings-hub-place-note")
         };
-        let mut rows = vec![kit.named_field(PLACE, note, wrong, field)];
-        if let Some(Ok(places)) = found.filter(|_| wrong.is_none()) {
+        let mut rows = vec![kit.named_field(
+            crate::fl!("settings-hub-place"),
+            note,
+            wrong.map(Into::into),
+            field,
+        )];
+        if let Some(Ok(places)) = found.filter(|_| !has_wrong) {
             let used = self.panel.hub.place.as_ref();
             let picks = places.iter().map(|place| {
                 let name = format!("{}, {}", place.name, place.region);
@@ -612,9 +715,9 @@ impl State {
         let calendars = self.calendars.iter().enumerate();
         let rows = calendars.map(|(index, calendar)| {
             let remove = Message::RemoveCalendar(index).into();
-            kit.named_end(&calendar.name, ("Remove", remove))
+            kit.named_end(&calendar.name, (crate::fl!("settings-remove"), remove))
         });
-        let mut rows: Vec<_> = [kit.steps_owned(WEEK, "", days)]
+        let mut rows: Vec<_> = [kit.steps_owned(crate::fl!("settings-hub-weeks-start"), "", days)]
             .into_iter()
             .chain(rows)
             .collect();
@@ -622,18 +725,17 @@ impl State {
             .field("https://… or ~/file.ics", &self.new.address)
             .on_change(|words| Message::TypeAddress(words).into())
             .on_submit(Message::AddCalendar.into());
-        let wrong = self.new.failed.then_some("No calendar was found there");
+        let wrong = self
+            .new
+            .failed
+            .then(|| crate::fl!("settings-hub-calendar-error").into());
         let note = if self.new.asks {
-            "Looking at it…"
+            crate::fl!("settings-hub-calendar-loading")
         } else {
-            "Its address to subscribe to, or a file"
+            crate::fl!("settings-hub-calendar-note")
         };
-        rows.push(kit.named_field(CALENDARS, note, wrong, field));
-        rows.push(kit.under_note(
-            "In Google Calendar, it is the secret address in iCal format, in the settings of the \
-             calendar. Whoever has it can read the calendar, so it stays on this computer. The hub \
-             only reads calendars and never changes them.",
-        ));
+        rows.push(kit.named_field(crate::fl!("settings-hub-add-calendar"), note, wrong, field));
+        rows.push(kit.under_note(crate::fl!("settings-hub-calendar-explain")));
         rows
     }
 
@@ -643,7 +745,7 @@ impl State {
         let offer = Offer {
             words: self.note.clone(),
             dot: None,
-            action: Some(("Undo", Message::Undo.into())),
+            action: Some((crate::fl!("settings-undo").into(), Message::Undo.into())),
             close: None,
             left: Some((1.0 - passed / PILL.as_secs_f32()).max(0.0)),
         };

@@ -662,7 +662,7 @@ impl State {
         if self.clock.can_be_automatic {
             rows.push(kit.toggle(
                 "Set automatically",
-                Some("Date & time will update automatically when the time zone is set"),
+                Some("Date & time will update automatically when the time zone is set".into()),
                 self.clock.is_automatic,
                 Message::SetAutomatic.into(),
             ));
@@ -718,7 +718,7 @@ impl State {
     fn view_zone(&self, kit: Colors, now: Instant) -> Vec<Element<'_, crate::Message>> {
         let mut rows = vec![kit.toggle(
             "Automatic time zone",
-            Some("Requires location services and internet access"),
+            Some("Requires location services and internet access".into()),
             self.by_place,
             Message::ByPlace.into(),
         )];
@@ -1029,7 +1029,7 @@ impl State {
         let offer = Offer {
             words: self.note.clone(),
             dot: None,
-            action: action.map(|name| (name, Message::Undo.into())),
+            action: action.map(|name| (name.into(), Message::Undo.into())),
             close: Some(Message::Dismiss.into()),
             left: None,
         };

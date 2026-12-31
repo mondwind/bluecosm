@@ -1,6 +1,8 @@
 //! The parts of pages where you choose how something looks: small pictures, colours, and lines
 //! that show what they change.
 
+use std::borrow::Cow;
+
 use iced::{
     Alignment, Border, Color, Element, Length, Radians, Shadow, Theme, Vector, border,
     border::Radius,
@@ -21,7 +23,7 @@ use bluecosm_core::locale::day::Day;
 /// A picture to choose
 pub struct Choice<'a, M> {
     pub picture: Drawing,
-    pub name: &'a str,
+    pub name: Cow<'a, str>,
     pub on: bool,
     pub press: M,
     /// When the pointer comes and goes, for something that can be tried
@@ -48,7 +50,7 @@ pub struct Offer<'a, M> {
     pub words: String,
     /// A colour that it is about
     pub dot: Option<Color>,
-    pub action: Option<(&'a str, M)>,
+    pub action: Option<(Cow<'a, str>, M)>,
     pub close: Option<M>,
     /// How much of the time is left before it goes, as a dashed line
     pub left: Option<f32>,
@@ -56,7 +58,7 @@ pub struct Offer<'a, M> {
 
 /// One of the kinds to choose from
 pub struct Kind<'a, M> {
-    pub name: &'a str,
+    pub name: Cow<'a, str>,
     pub is_folder: bool,
     pub on: bool,
     pub press: M,
@@ -233,7 +235,7 @@ impl Colors {
                 ..container::Style::default()
             });
         let ink = if choice.on { self.text } else { self.quiet };
-        let name = self.words(self.fit(choice.name, size, 116.0), size, ink);
+        let name = self.words(self.fit(&choice.name, size, 116.0), size, ink);
         let content = column![framed, name].spacing(6).align_x(Alignment::Center);
         self.bare(content, choice.press, choice.point)
     }
@@ -290,7 +292,7 @@ impl Colors {
     }
 
     /// A small quiet title inside a group
-    pub fn caption<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
+    pub fn caption<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
         container(self.explain(words))
             .padding(iced::padding::right(EDGE).bottom(6).left(START))
             .into()
@@ -299,11 +301,12 @@ impl Colors {
     /// The theme in use, and what can be done with it
     pub fn theme_bar<'a, M: Clone + 'a>(
         self,
-        name: &'a str,
+        name: impl text::IntoFragment<'a>,
         rename: Option<M>,
         remove: Option<M>,
         customize: M,
     ) -> Element<'a, M> {
+        let name = name.into_fragment();
         let symbol = |icon, message: Option<M>| {
             message.map(|message| self.round_button(icon, 28.0, Tint::Quiet, message))
         };
@@ -324,7 +327,7 @@ impl Colors {
                     ..button::Style::default()
                 })
         };
-        let name = self.words(self.fit(name, TEXT, 240.0), TEXT, self.text);
+        let name = self.words(self.fit(&name, TEXT, 240.0), TEXT, self.text);
         let content = row![container(name).width(Length::Fill)]
             .push(symbol(Icon::Pencil, rename))
             .push(symbol(Icon::Bin, remove))
@@ -338,7 +341,11 @@ impl Colors {
     }
 
     /// A row for something that isn't there yet, such as a new theme
-    pub fn quiet_row<'a, M: Clone + 'a>(self, name: &'a str, message: M) -> Element<'a, M> {
+    pub fn quiet_row<'a, M: Clone + 'a>(
+        self,
+        name: impl text::IntoFragment<'a>,
+        message: M,
+    ) -> Element<'a, M> {
         self.press(
             container(self.words(name, TEXT, self.quiet)).center_y(Length::Fill),
             message,
@@ -350,10 +357,15 @@ impl Colors {
     }
 
     /// The file that is chosen, or a way to choose one
-    pub fn file<'a, M: Clone + 'a>(self, name: &'a str, message: M) -> Element<'a, M> {
+    pub fn file<'a, M: Clone + 'a>(
+        self,
+        name: impl text::IntoFragment<'a>,
+        message: M,
+    ) -> Element<'a, M> {
+        let name = name.into_fragment();
         let content = row![
             self.sized(Icon::File, self.quiet, 14.0),
-            self.words(self.fit(name, 13.0, 380.0), 13.0, self.text)
+            self.words(self.fit(&name, 13.0, 380.0), 13.0, self.text)
         ]
         .spacing(10)
         .align_y(Alignment::Center);
@@ -402,8 +414,8 @@ impl Colors {
     /// A row that shows a colour, and opens the way to change it
     pub fn color_row<'a, M: Clone + 'a>(
         self,
-        name: &'a str,
-        note: Option<&'a str>,
+        name: impl text::IntoFragment<'a>,
+        note: Option<Cow<'a, str>>,
         chip: Chip,
         message: M,
     ) -> Element<'a, M> {
@@ -426,10 +438,10 @@ impl Colors {
     pub fn hues<'a, M: Clone + 'a>(
         self,
         hue: f32,
-        (hint, words): (&'a str, &'a str),
+        (hint, words): (&str, &'a str),
         on_hue: impl Fn(u32) -> M + 'a,
         on_words: impl Fn(String) -> M + 'a,
-        (back, reset): (&'a str, M),
+        (back, reset): (impl text::IntoFragment<'a>, M),
     ) -> Element<'a, M> {
         let knob = hsl(hue, 0.7, 0.55);
         let line = Dots::hues(hue.round() as u32 % 360, knob, on_hue);
@@ -444,7 +456,11 @@ impl Colors {
     }
 
     /// A quiet button with only words
-    pub fn text_button<'a, M: Clone + 'a>(self, words: &'a str, message: M) -> Element<'a, M> {
+    pub fn text_button<'a, M: Clone + 'a>(
+        self,
+        words: impl text::IntoFragment<'a>,
+        message: M,
+    ) -> Element<'a, M> {
         self.ink_button(words, self.quiet, message)
     }
 
@@ -470,8 +486,8 @@ impl Colors {
     /// A number with buttons for less and more. At an end, one of them has nothing to do.
     pub fn count<'a, M: Clone + 'a>(
         self,
-        name: &'a str,
-        value: u32,
+        name: impl text::IntoFragment<'a>,
+        value: impl text::IntoFragment<'a>,
         less: Option<M>,
         more: Option<M>,
     ) -> Element<'a, M> {
@@ -486,7 +502,7 @@ impl Colors {
         let content = row![
             container(self.words(name, TEXT, self.text)).width(Length::Fill),
             step(Icon::Minus, less),
-            container(self.words(value.to_string(), TEXT, self.text)).center_x(28),
+            container(self.words(value, TEXT, self.text)).center_x(28),
             step(Icon::Plus, more),
         ]
         .spacing(6)
@@ -500,7 +516,7 @@ impl Colors {
     /// A line from less to more
     pub fn span<'a, M: Clone + 'a>(
         self,
-        name: &'a str,
+        name: impl text::IntoFragment<'a>,
         value: u32,
         most: u32,
         on_change: impl Fn(u32) -> M + 'a,
@@ -657,7 +673,7 @@ impl Colors {
     /// Displays next to each other, as wide as their part of the row, with their names
     pub fn screens<'a, M: Clone + 'a>(
         self,
-        screens: Vec<(Screen<'a, M>, &'a str)>,
+        screens: Vec<(Screen<'a, M>, Cow<'a, str>)>,
         height: f32,
     ) -> Element<'a, M> {
         const GAP: f32 = 14.0;
@@ -680,7 +696,7 @@ impl Colors {
                 } else {
                     self.quiet
                 };
-                let name = self.words(self.fit(name, SMALL, width), SMALL, ink);
+                let name = self.words(self.fit(&name, SMALL, width), SMALL, ink);
                 column![screen, name]
                     .spacing(6)
                     .align_x(Alignment::Center)
@@ -744,7 +760,7 @@ impl Colors {
     pub fn kinds<'a, M: Clone + 'a>(
         self,
         kinds: impl IntoIterator<Item = Kind<'a, M>>,
-        add: Option<(&'a str, M)>,
+        add: Option<(Cow<'a, str>, M)>,
     ) -> Element<'a, M> {
         let kinds = kinds.into_iter().map(|kind| {
             let ink = if kind.on { self.text } else { self.quiet };
@@ -753,7 +769,7 @@ impl Colors {
                 .then(|| self.sized(Icon::Folder, self.quiet, 13.0));
             let content = row![]
                 .push(icon)
-                .push(self.words(self.fit(kind.name, 13.0, 150.0), 13.0, ink))
+                .push(self.words(self.fit(&kind.name, 13.0, 150.0), 13.0, ink))
                 .spacing(6)
                 .align_y(Alignment::Center);
             button(container(content).center_y(Length::Fill))
@@ -823,7 +839,7 @@ impl Colors {
     /// A line of hues to make a new colour, which can be typed too
     pub fn new_color<'a, M: Clone + 'a>(
         self,
-        title: &'a str,
+        title: impl text::IntoFragment<'a>,
         (hue, color): (f32, Color),
         words: &'a str,
         on_hue: impl Fn(u32) -> M + 'a,
@@ -847,7 +863,7 @@ impl Colors {
     /// The wallpaper in use, as the way to the page that changes it
     pub fn wallpaper_row<'a, M: Clone + 'a>(
         self,
-        name: &'a str,
+        name: impl text::IntoFragment<'a>,
         layer: Layer,
         message: M,
     ) -> Element<'a, M> {

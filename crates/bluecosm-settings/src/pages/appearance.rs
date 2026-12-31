@@ -9,6 +9,7 @@ use std::{
 
 use bluecosm_core::desktop::files;
 use bluecosm_core::locale::day::{Day, clock, duration};
+use bluecosm_core::locale::region::Formats;
 use bluecosm_ui::kit::{Colors, colors};
 use bluecosm_ui::look::{color, same, srgb, stock};
 use bluecosm_ui::motion::{Motion, Shown};
@@ -24,12 +25,12 @@ use iced::{
     widget::{column, operation::focus},
 };
 
-use crate::{Found, Page};
+use crate::{Page, SearchItem};
 
 const NAME_FIELD: &str = "theme-name";
 /// COSMIC takes no longer names
 const LONGEST_NAME: usize = 40;
-const THEMES: files::Kind = ("COSMIC theme", &["*.zip", "*.ron"]);
+const THEME_EXTS: &[&str] = &["*.zip", "*.ron"];
 /// How long a change can be undone
 const OFFER: Duration = Duration::from_secs(6);
 const MOST_HINT: u32 = 64;
@@ -54,37 +55,107 @@ const ACCENTS: [[Color; 2]; 9] = [
     [iced::color!(0xb3aa9d), iced::color!(0x6f665a)],
 ];
 
-const ACCENT_NAMES: [&str; 9] = [
-    "blue",
-    "indigo",
-    "purple",
-    "pink",
-    "red",
-    "orange",
-    "yellow",
-    "green",
-    "warm grey",
-];
+fn accent_name(index: usize) -> String {
+    match index {
+        0 => crate::fl!("settings-appearance-accent-blue"),
+        1 => crate::fl!("settings-appearance-accent-indigo"),
+        2 => crate::fl!("settings-appearance-accent-purple"),
+        3 => crate::fl!("settings-appearance-accent-pink"),
+        4 => crate::fl!("settings-appearance-accent-red"),
+        5 => crate::fl!("settings-appearance-accent-orange"),
+        6 => crate::fl!("settings-appearance-accent-yellow"),
+        7 => crate::fl!("settings-appearance-accent-green"),
+        _ => crate::fl!("settings-appearance-accent-warm-grey"),
+    }
+}
 
 /// The settings here, for the search
-pub const SETTINGS: [Found; 17] = [
-    Found(Page::Appearance, "Light or dark mode"),
-    Found(Page::Appearance, "Dark theme"),
-    Found(Page::Appearance, "Light theme"),
-    Found(Page::Appearance, "Import theme"),
-    Found(Page::Appearance, "Interface density"),
-    Found(Page::Appearance, "Frosted glass"),
-    Found(Page::Appearance, "Active window hint size"),
-    Found(Page::Appearance, "Gaps around tiled windows"),
-    Found(Page::Appearance, "Window shadow and corners"),
-    Found(Page::Appearance, "GNOME apps look like Bluecosm"),
-    Found(Page::DarkTheme, "Accent colour"),
-    Found(Page::DarkTheme, "Window background"),
-    Found(Page::LightTheme, "Accent colour"),
-    Found(Page::LightTheme, "Window background"),
-    Found(Page::DarkTheme, "System font"),
-    Found(Page::DarkTheme, "Icons theme"),
-    Found(Page::DarkTheme, "Cursor theme"),
+pub const SETTINGS: [SearchItem; 17] = [
+    SearchItem {
+        page: Page::Appearance,
+        en_name: "Light or dark mode",
+        localized: || crate::fl!("settings-appearance-search-mode"),
+    },
+    SearchItem {
+        page: Page::Appearance,
+        en_name: "Dark theme",
+        localized: || crate::fl!("settings-appearance-search-dark-theme"),
+    },
+    SearchItem {
+        page: Page::Appearance,
+        en_name: "Light theme",
+        localized: || crate::fl!("settings-appearance-search-light-theme"),
+    },
+    SearchItem {
+        page: Page::Appearance,
+        en_name: "Import theme",
+        localized: || crate::fl!("settings-appearance-search-import"),
+    },
+    SearchItem {
+        page: Page::Appearance,
+        en_name: "Interface density",
+        localized: || crate::fl!("settings-appearance-search-density"),
+    },
+    SearchItem {
+        page: Page::Appearance,
+        en_name: "Frosted glass",
+        localized: || crate::fl!("settings-appearance-search-glass"),
+    },
+    SearchItem {
+        page: Page::Appearance,
+        en_name: "Active window hint size",
+        localized: || crate::fl!("settings-appearance-search-hint-size"),
+    },
+    SearchItem {
+        page: Page::Appearance,
+        en_name: "Gaps around tiled windows",
+        localized: || crate::fl!("settings-appearance-search-gaps"),
+    },
+    SearchItem {
+        page: Page::Appearance,
+        en_name: "Window shadow and corners",
+        localized: || crate::fl!("settings-appearance-search-corners"),
+    },
+    SearchItem {
+        page: Page::Appearance,
+        en_name: "GNOME apps look like Bluecosm",
+        localized: || crate::fl!("settings-appearance-search-gnome"),
+    },
+    SearchItem {
+        page: Page::DarkTheme,
+        en_name: "Accent colour",
+        localized: || crate::fl!("settings-appearance-search-accent"),
+    },
+    SearchItem {
+        page: Page::DarkTheme,
+        en_name: "Window background",
+        localized: || crate::fl!("settings-appearance-search-window-bg"),
+    },
+    SearchItem {
+        page: Page::LightTheme,
+        en_name: "Accent colour",
+        localized: || crate::fl!("settings-appearance-search-accent"),
+    },
+    SearchItem {
+        page: Page::LightTheme,
+        en_name: "Window background",
+        localized: || crate::fl!("settings-appearance-search-window-bg"),
+    },
+    SearchItem {
+        page: Page::DarkTheme,
+        en_name: "System font",
+        localized: || crate::fl!("settings-appearance-search-font"),
+    },
+    SearchItem {
+        page: Page::DarkTheme,
+        en_name: "Icons theme",
+        localized: || crate::fl!("settings-appearance-search-icons"),
+    },
+    SearchItem {
+        page: Page::DarkTheme,
+        en_name: "Cursor theme",
+        localized: || crate::fl!("settings-appearance-search-cursor"),
+    },
 ];
 
 #[derive(Debug, Clone)]
@@ -263,7 +334,7 @@ type Seen = Vec<Option<SystemTime>>;
 
 /// The chance to undo a change
 struct Offer {
-    what: &'static str,
+    what: String,
     back: Back,
     since: Instant,
     shown: Motion,
@@ -282,6 +353,7 @@ pub struct State {
     looks: Option<Looks>,
     cards: Cards,
     lists: Lists,
+    formats: Formats,
     page: Page,
     day: Option<Day>,
     /// The minute of the day to show instead of now
@@ -324,6 +396,7 @@ impl State {
             looks,
             cards: Cards::default(),
             lists: Lists::default(),
+            formats: Formats::of_env(),
             page: Page::Wifi,
             day: None,
             ahead: None,
@@ -541,7 +614,9 @@ impl State {
             Message::Type(words) => self.draft = words.chars().take(LONGEST_NAME).collect(),
             Message::Submit => return self.submit(now),
             Message::ChooseFile => {
-                let ask = files::open("Import theme", THEMES);
+                let title = crate::fl!("settings-appearance-import-dialog");
+                let kind = crate::fl!("settings-appearance-file-kind");
+                let ask = async move { files::open(&title, (&kind, THEME_EXTS)).await };
                 return Task::perform(ask, |file| {
                     Message::File(file.map_err(|why| why.to_string()))
                 });
@@ -573,7 +648,8 @@ impl State {
                 };
                 let mode = self.mode_of(looks);
                 let name = format!("{}.zip", shown_name(&looks.theme(mode).name));
-                let ask = async move { files::save("Export theme", &name).await };
+                let title = crate::fl!("settings-appearance-export-dialog");
+                let ask = async move { files::save(&title, &name).await };
                 return Task::perform(ask, move |file| {
                     Message::ExportTo(mode, file.map_err(|why| why.to_string()))
                 });
@@ -585,7 +661,7 @@ impl State {
                 let mode = self.mode(self.page);
                 if let Some(looks) = self.looks.clone() {
                     let back = Back::Reset(mode, Box::new(looks), themes::wallpaper(mode));
-                    self.offer("Theme", back, now);
+                    self.offer(crate::fl!("settings-appearance-theme"), back, now);
                     self.reset(now);
                     return self.work(Job::Reset(mode));
                 }
@@ -622,7 +698,11 @@ impl State {
             return Task::none();
         }
         let name = used.map(|card| card.name.clone()).unwrap_or_default();
-        self.offer("Theme", Back::Theme(mode, name), now);
+        self.offer(
+            crate::fl!("settings-appearance-theme"),
+            Back::Theme(mode, name),
+            now,
+        );
         self.reset(now);
         self.chosen = Some((mode, id.clone()));
         self.show(true, now);
@@ -705,7 +785,7 @@ impl State {
     /// Makes a change that can be undone, shows it and saves it.
     fn change(
         &mut self,
-        what: &'static str,
+        what: String,
         now: Instant,
         change: impl FnOnce(&mut Self, &mut Looks),
     ) -> Task<Message> {
@@ -840,18 +920,18 @@ impl State {
     }
 
     /// The accent colour that is closest to a hue, with its name and place, unless it is in use
-    pub fn accent_near(&self, hue: f32) -> Option<(usize, &'static str, Color)> {
+    pub fn accent_near(&self, hue: f32) -> Option<(usize, String, Color)> {
         let looks = self.looks.as_ref()?;
         let mode = usize::from(!looks.dark);
         let nearest = nearest_accent(hue, mode)?;
         let color = ACCENTS[nearest][mode];
         let used = self.look_of(Mode::from_is_dark(looks.dark)).accent_color();
-        (!same(color, used)).then_some((nearest, ACCENT_NAMES[nearest], color))
+        (!same(color, used)).then(|| (nearest, accent_name(nearest), color))
     }
 
-    fn offer(&mut self, what: &'static str, back: Back, now: Instant) {
+    fn offer(&mut self, what: String, back: Back, now: Instant) {
         let mut offer = Offer {
-            what,
+            what: what.clone(),
             back,
             since: now,
             shown: Motion::new(0.0, 220),
@@ -1010,7 +1090,7 @@ impl State {
     /// `wallpaper` is that of the mode whose theme is on the page.
     pub fn view(&self, kit: Colors, wallpaper: Layer, now: Instant) -> Element<'_, Message> {
         let Some(looks) = &self.looks else {
-            return kit.centered(None, "The themes can’t be read.");
+            return kit.centered(None, crate::fl!("settings-appearance-unreadable"));
         };
         match self.page {
             Page::DarkTheme => self.theme_page(kit, looks, Mode::Dark, wallpaper, now),
@@ -1030,32 +1110,59 @@ impl State {
             top.insert(0, kit.issue(problem, None));
         }
         let mut light = self.deck(kit, looks, Mode::Light, now);
-        light.push(kit.quiet_row("Import theme", Message::Open(Opening::Import)));
+        light.push(kit.quiet_row(
+            crate::fl!("settings-appearance-search-import"),
+            Message::Open(Opening::Import),
+        ));
         light.extend(self.fold(kit, Opening::Import, now, || self.import(kit)));
 
         let densities = [
-            ("Compact", Density::Compact),
-            ("Comfortable", Density::Standard),
-            ("Spacious", Density::Spacious),
+            (
+                crate::fl!("settings-appearance-density-compact"),
+                Density::Compact,
+            ),
+            (
+                crate::fl!("settings-appearance-density-comfortable"),
+                Density::Standard,
+            ),
+            (
+                crate::fl!("settings-appearance-density-spacious"),
+                Density::Spacious,
+            ),
         ];
         let densities = densities.map(|(name, density)| {
             let set = Message::Set(Edit::Density(density));
             kit.pick(name, looks.density == density, set)
         });
         let gnome = kit.toggle(
-            "GNOME apps look like Bluecosm",
-            Some("Colours, icons and font. Open apps change when you start them again."),
+            crate::fl!("settings-appearance-search-gnome"),
+            Some(crate::fl!("settings-appearance-gnome-note").into()),
             looks.gnome_apps,
             Message::Set(Edit::GnomeApps(!looks.gnome_apps)),
         );
         let groups = [
             (None, top),
-            (Some("Dark theme"), self.deck(kit, looks, Mode::Dark, now)),
-            (Some("Light theme"), light),
-            (Some("Interface density"), densities.into()),
-            (Some("Frosted glass"), self.glass_rows(kit, looks)),
-            (Some("Window management"), self.window_rows(kit, looks, now)),
-            (Some("Other apps"), vec![gnome]),
+            (
+                Some(crate::fl!("settings-page-dark-theme")),
+                self.deck(kit, looks, Mode::Dark, now),
+            ),
+            (Some(crate::fl!("settings-page-light-theme")), light),
+            (
+                Some(crate::fl!("settings-appearance-search-density")),
+                densities.into(),
+            ),
+            (
+                Some(crate::fl!("settings-appearance-search-glass")),
+                self.glass_rows(kit, looks),
+            ),
+            (
+                Some(crate::fl!("settings-appearance-group-window-management")),
+                self.window_rows(kit, looks, now),
+            ),
+            (
+                Some(crate::fl!("settings-appearance-group-other-apps")),
+                vec![gnome],
+            ),
         ];
         kit.groups(groups.map(|(title, rows)| Group {
             title: title.map(Into::into),
@@ -1065,9 +1172,9 @@ impl State {
 
     fn light_rows<'a>(&'a self, kit: Colors, looks: &'a Looks) -> Vec<Element<'a, Message>> {
         let (light, dark) = (self.look_of(Mode::Light), self.look_of(Mode::Dark));
-        let choice = |picture, name, on, mode| Choice {
+        let choice = |picture, name: String, on, mode| Choice {
             picture,
-            name,
+            name: name.into(),
             on,
             press: Message::Light(mode),
             point: None,
@@ -1077,19 +1184,19 @@ impl State {
             [
                 choice(
                     gallery::window(light),
-                    "Light",
+                    crate::fl!("settings-light"),
                     !automatic && !looks.dark,
                     LightMode::Light,
                 ),
                 choice(
                     gallery::window(dark),
-                    "Dark",
+                    crate::fl!("settings-dark"),
                     !automatic && looks.dark,
                     LightMode::Dark,
                 ),
                 choice(
                     gallery::window_by_day(light, dark),
-                    "Automatic",
+                    crate::fl!("settings-appearance-automatic"),
                     automatic,
                     LightMode::Automatic,
                 ),
@@ -1097,20 +1204,31 @@ impl State {
             8.0,
         );
         let below = match self.day {
-            _ if !automatic => {
-                kit.caption("Automatic switches between light and dark at sunrise and sunset.")
+            _ if !automatic => kit.caption(crate::fl!("settings-appearance-automatic-note")),
+            None if looks.dark => {
+                kit.caption(crate::fl!("settings-appearance-switches-light-sunrise"))
             }
-            None if looks.dark => kit.caption("Switches to light mode at next sunrise"),
-            None => kit.caption("Switches to dark mode at next sunset"),
+            None => kit.caption(crate::fl!("settings-appearance-switches-dark-sunset")),
             Some(day) => {
                 let words = match self.ahead {
                     Some(minute) => {
-                        format!("At {} it will look like this", clock(minute as f32))
+                        let time = clock(minute as f32);
+                        crate::fl!("settings-appearance-at-time-preview", time = time.as_str())
                     }
                     None if day.is_dark(day.now) => {
-                        format!("Switches to light at sunrise, in {}", duration(day.left))
+                        let dur = duration(day.left);
+                        crate::fl!(
+                            "settings-appearance-switches-light-in",
+                            duration = dur.as_str()
+                        )
                     }
-                    None => format!("Switches to dark at sunset, in {}", duration(day.left)),
+                    None => {
+                        let dur = duration(day.left);
+                        crate::fl!(
+                            "settings-appearance-switches-dark-in",
+                            duration = dur.as_str()
+                        )
+                    }
                 };
                 let minute = self.ahead.map_or(day.now, |minute| minute as f32);
                 let back = self.ahead.map(|_| Message::BackToNow);
@@ -1160,16 +1278,29 @@ impl State {
         );
         let mut rows = vec![kit.cards(cards), bar];
         rows.extend(self.fold(kit, Opening::Rename(mode), now, || {
-            self.ask(kit, Some("Rename theme"), None, "Rename")
+            self.ask(
+                kit,
+                Some(crate::fl!("settings-appearance-rename-theme")),
+                None,
+                crate::fl!("settings-rename"),
+            )
         }));
         rows.extend(self.fold(kit, Opening::Remove(mode), now, || {
             kit.under(
                 column![
-                    kit.question("Remove this theme?"),
-                    kit.explain("You’ll need to import or save it again to use it."),
+                    kit.question(crate::fl!("settings-appearance-remove-theme-question")),
+                    kit.explain(crate::fl!("settings-appearance-remove-theme-note")),
                     kit.answers(vec![
-                        kit.pill("Cancel", Pill::Plain, Some(Message::Close)),
-                        kit.pill("Remove", Pill::Danger, Some(Message::Submit)),
+                        kit.pill(
+                            crate::fl!("settings-cancel"),
+                            Pill::Plain,
+                            Some(Message::Close)
+                        ),
+                        kit.pill(
+                            crate::fl!("settings-remove"),
+                            Pill::Danger,
+                            Some(Message::Submit)
+                        ),
                     ])
                 ]
                 .spacing(8),
@@ -1183,22 +1314,29 @@ impl State {
             .file
             .as_ref()
             .and_then(|file| file.file_name()?.to_str());
-        let file = kit.file(name.unwrap_or("Select file"), Message::ChooseFile);
+        let file = kit.file(
+            name.map_or_else(
+                || crate::fl!("settings-appearance-select-file"),
+                str::to_owned,
+            ),
+            Message::ChooseFile,
+        );
         // The row above says what this is
-        self.ask(kit, None, Some(file), "Import")
+        self.ask(kit, None, Some(file), crate::fl!("settings-import"))
     }
 
     /// Asks for the name of a theme.
     fn ask<'a>(
         &'a self,
         kit: Colors,
-        title: Option<&'a str>,
+        title: Option<String>,
         file: Option<Element<'a, Message>>,
-        action: &'a str,
+        action: String,
     ) -> Element<'a, Message> {
         let ready = !self.draft.trim().is_empty() && (file.is_none() || self.file.is_some());
+        let hint = crate::fl!("settings-appearance-name");
         let field = kit
-            .field("Name", &self.draft)
+            .field(&hint, &self.draft)
             .on_change(Message::Type)
             .on_submit(Message::Submit)
             .id(NAME_FIELD);
@@ -1208,7 +1346,11 @@ impl State {
             .push(field)
             .push(self.problem.as_deref().map(|why| kit.complaint(why)))
             .push(kit.answers(vec![
-                kit.pill("Cancel", Pill::Plain, Some(Message::Close)),
+                kit.pill(
+                    crate::fl!("settings-cancel"),
+                    Pill::Plain,
+                    Some(Message::Close),
+                ),
                 kit.pill(action, Pill::Main, ready.then_some(Message::Submit)),
             ]));
         kit.under(content.spacing(8))
@@ -1240,9 +1382,9 @@ impl State {
         let glass = Glass::of(parts);
         let own = self.own_glass || !(glass.is_like(Glass::FROSTY) || glass.is_like(Glass::GLASSY));
         let look = self.look_of(self.mode(self.page));
-        let choice = |name, covered, on, press| Choice {
+        let choice = |name: String, covered, on, press| Choice {
             picture: look.glass_picture(covered),
-            name,
+            name: name.into(),
             on,
             press,
             point: None,
@@ -1251,19 +1393,19 @@ impl State {
         let kinds = kit.pictures(
             [
                 choice(
-                    "Frosty",
+                    crate::fl!("settings-appearance-glass-frosty"),
                     0.72,
                     is(Glass::FROSTY),
                     Message::Set(Edit::Glass(Glass::FROSTY)),
                 ),
                 choice(
-                    "Glassy",
+                    crate::fl!("settings-appearance-glass-glassy"),
                     0.45,
                     is(Glass::GLASSY),
                     Message::Set(Edit::Glass(Glass::GLASSY)),
                 ),
                 choice(
-                    "Custom",
+                    crate::fl!("settings-appearance-glass-custom"),
                     parts.alpha_map.blurred_alpha(parts.frosted),
                     own,
                     Message::CustomGlass,
@@ -1275,7 +1417,7 @@ impl State {
         if own {
             let most = u32::from(Glass::MOST_BLUR);
             rows.push(kit.span(
-                "Frost thickness",
+                crate::fl!("settings-appearance-frost-thickness"),
                 u32::from(glass.blur),
                 most,
                 move |blur| {
@@ -1284,36 +1426,41 @@ impl State {
                 },
             ));
             let cover = (glass.cover * 100.0).round() as u32;
-            rows.push(kit.span("Glass opacity", cover, 100, move |cover| {
-                let cover = cover as f32 / 100.0;
-                Message::Set(Edit::OwnGlass(Glass { cover, ..glass }))
-            }));
+            rows.push(kit.span(
+                crate::fl!("settings-appearance-glass-opacity"),
+                cover,
+                100,
+                move |cover| {
+                    let cover = cover as f32 / 100.0;
+                    Message::Set(Edit::OwnGlass(Glass { cover, ..glass }))
+                },
+            ));
         }
         let places = [
             (
                 Frosted::Panels,
                 parts.frosted_panel,
-                "Applies frosted glass to panel and dock",
+                crate::fl!("settings-appearance-frost-panels-note"),
             ),
             (
                 Frosted::Applets,
                 parts.frosted_applets,
-                "Applies frosted glass to applet menus on panel and dock",
+                crate::fl!("settings-appearance-frost-applets-note"),
             ),
             (
                 Frosted::System,
                 parts.frosted_system_interface,
-                "Launcher, app library, workspace overview, on-screen controls",
+                crate::fl!("settings-appearance-frost-system-note"),
             ),
             (
                 Frosted::Windows,
                 parts.frosted_windows,
-                "Applies frosted glass to windows and dialogs",
+                crate::fl!("settings-appearance-frost-windows-note"),
             ),
         ];
         rows.extend(places.map(|(place, on, note)| {
             let set = Message::Set(Edit::Frost(place, !on));
-            kit.toggle(place.name(), Some(note), on, set)
+            kit.toggle(place.name(), Some(note.into()), on, set)
         }));
         rows
     }
@@ -1334,19 +1481,19 @@ impl State {
         let mut rows = vec![
             kit.preview(preview),
             kit.count(
-                "Active window hint size",
-                hint,
+                crate::fl!("settings-appearance-search-hint-size"),
+                self.formats.number(i64::from(hint), 0),
                 (hint > 0).then(|| set_hint(hint - 1)),
                 (hint < MOST_HINT).then(|| set_hint(hint + 1)),
             ),
             kit.count(
-                "Gaps around tiled windows",
-                gaps,
+                crate::fl!("settings-appearance-search-gaps"),
+                self.formats.number(i64::from(gaps), 0),
                 (gaps > hint).then(|| set_gaps(gaps.saturating_sub(2))),
                 (gaps < MOST_GAP).then(|| set_gaps((gaps + 2).min(MOST_GAP))),
             ),
             kit.unfold(
-                "Window shadow and corners",
+                crate::fl!("settings-appearance-search-corners"),
                 "",
                 self.open.at(&Opening::Corners, now),
                 Message::Open(Opening::Corners),
@@ -1359,9 +1506,9 @@ impl State {
             let tiled = !corners.clip_tiled_windows;
             let shadow = !corners.shadow_tiled_windows;
             column![
-                kit.caption("Floating windows"),
+                kit.caption(crate::fl!("settings-appearance-floating-windows")),
                 kit.toggle(
-                    "Match system corners and apply shadows",
+                    crate::fl!("settings-appearance-match-corners-shadows"),
                     None,
                     corners.clip_floating_windows,
                     set(themes::Corners {
@@ -1369,9 +1516,9 @@ impl State {
                         ..corners
                     }),
                 ),
-                kit.caption("Tiled windows"),
+                kit.caption(crate::fl!("settings-appearance-tiled-windows")),
                 kit.toggle(
-                    "Match system corners",
+                    crate::fl!("settings-appearance-match-corners"),
                     None,
                     corners.clip_tiled_windows,
                     set(themes::Corners {
@@ -1380,7 +1527,7 @@ impl State {
                     }),
                 ),
                 kit.toggle(
-                    "Apply shadows",
+                    crate::fl!("settings-appearance-apply-shadows"),
                     None,
                     corners.shadow_tiled_windows,
                     set(themes::Corners {
@@ -1407,20 +1554,36 @@ impl State {
         if let Some(problem) = self.problem.as_deref().filter(|_| !self.is_asking()) {
             top.push(kit.issue(problem, None));
         }
-        top.push(kit.wallpaper_row("Change wallpaper", wallpaper, Message::Wallpaper));
+        top.push(kit.wallpaper_row(
+            crate::fl!("settings-appearance-change-wallpaper"),
+            wallpaper,
+            Message::Wallpaper,
+        ));
 
         let parts = &looks.theme(mode).parts;
         let style = Style::of(parts);
         let styles = [
-            ("Round", Style::Round, [13.0, 8.0, 8.0]),
-            ("Slightly round", Style::SlightlyRound, [9.0, 5.0, 5.0]),
-            ("Square", Style::Square, [4.0, 1.0, 1.0]),
+            (
+                crate::fl!("settings-appearance-style-round"),
+                Style::Round,
+                [13.0, 8.0, 8.0],
+            ),
+            (
+                crate::fl!("settings-appearance-style-slightly-round"),
+                Style::SlightlyRound,
+                [9.0, 5.0, 5.0],
+            ),
+            (
+                crate::fl!("settings-appearance-style-square"),
+                Style::Square,
+                [4.0, 1.0, 1.0],
+            ),
         ];
         let styles = styles.map(|(name, other, corners)| {
             let trial = Trial::Style(other);
             Choice {
                 picture: kit.style_picture(corners),
-                name,
+                name: name.into(),
                 on: style == other,
                 press: Message::Set(Edit::Style(other)),
                 point: Some((Message::Try(trial.clone()), Message::StopTrying(trial))),
@@ -1444,18 +1607,35 @@ impl State {
             std::iter::once(row).chain(choices)
         });
 
-        let mut end = vec![kit.quiet_row("Save as…", Message::Open(Opening::SaveAs))];
+        let mut end = vec![kit.quiet_row(
+            crate::fl!("settings-appearance-save-as"),
+            Message::Open(Opening::SaveAs),
+        )];
         end.extend(self.fold(kit, Opening::SaveAs, now, || {
-            self.ask(kit, Some("Save theme as"), None, "Save")
+            self.ask(
+                kit,
+                Some(crate::fl!("settings-appearance-save-theme-as")),
+                None,
+                crate::fl!("settings-save"),
+            )
         }));
-        end.push(kit.elsewhere("Export", Message::Export));
-        end.push(kit.quiet_row("Reset to default", Message::Reset));
+        end.push(kit.elsewhere(crate::fl!("settings-export"), Message::Export));
+        end.push(kit.quiet_row(crate::fl!("settings-reset-default"), Message::Reset));
 
         let groups = [
-            (Some("Wallpaper"), top),
-            (Some("Colors"), self.color_rows(kit, mode, now)),
-            (Some("Style"), vec![kit.pictures(styles, 8.0)]),
-            (Some("Font and icons"), lists.collect()),
+            (Some(crate::fl!("settings-page-wallpaper")), top),
+            (
+                Some(crate::fl!("settings-appearance-group-colors")),
+                self.color_rows(kit, mode, now),
+            ),
+            (
+                Some(crate::fl!("settings-appearance-group-style")),
+                vec![kit.pictures(styles, 8.0)],
+            ),
+            (
+                Some(crate::fl!("settings-appearance-group-font-icons")),
+                lists.collect(),
+            ),
             (None, end),
         ];
         kit.groups(groups.map(|(title, rows)| Group {
@@ -1503,17 +1683,17 @@ impl State {
             (Part::Window, None, Chip::Color(kit.surface_color())),
             (
                 Part::Container,
-                Some("Used for the sidebar, side drawer, dialogs and similar widgets"),
+                Some(crate::fl!("settings-appearance-part-container-note").into()),
                 sidebar.map_or(Chip::Auto, Chip::Color),
             ),
             (
                 Part::Text,
-                Some("Used to derive readable text colours on various surfaces"),
+                Some(crate::fl!("settings-appearance-part-text-note").into()),
                 Chip::Color(kit.text()),
             ),
             (
                 Part::Control,
-                Some("Used for buttons, search and text fields and similar"),
+                Some(crate::fl!("settings-appearance-part-control-note").into()),
                 Chip::Color(kit.control_color()),
             ),
         ];
@@ -1524,7 +1704,7 @@ impl State {
         }
         let hint = self.color(Part::Hint);
         rows.push(kit.toggle(
-            "Use the accent colour for the active window hint",
+            crate::fl!("settings-appearance-hint-like-accent"),
             None,
             hint.is_none(),
             Message::Set(Edit::HintLikeAccent(hint.is_some())),
@@ -1540,14 +1720,20 @@ impl State {
     /// The line of hues for a part, while that is open
     fn hue(&self, kit: Colors, part: Part, now: Instant) -> Option<Element<'_, Message>> {
         let (usual, reset) = if part == Part::Container {
-            ("Auto", "Reset to auto")
+            (
+                crate::fl!("settings-auto"),
+                crate::fl!("settings-reset-auto"),
+            )
         } else {
-            ("Default", "Reset to default")
+            (
+                crate::fl!("settings-default"),
+                crate::fl!("settings-reset-default"),
+            )
         };
         self.fold(kit, Opening::Color(part), now, || {
             kit.hues(
                 self.color(part).and_then(hue).unwrap_or(HUE),
-                (usual, &self.words),
+                (&usual, &self.words),
                 move |hue| Message::Set(Edit::Hue(part, hue)),
                 Message::ColorWords,
                 (reset, Message::Set(Edit::ResetColor(part))),
@@ -1570,8 +1756,9 @@ impl State {
         if all.len() <= LONG_LIST {
             return column(rows).into();
         }
+        let hint = crate::fl!("settings-search");
         let field = kit
-            .field("Search", &self.draft)
+            .field(&hint, &self.draft)
             .on_change(Message::Type)
             .id(NAME_FIELD);
         kit.long_list(field, rows)
@@ -1583,9 +1770,9 @@ impl State {
         let passed = now.saturating_duration_since(offer.since).as_secs_f32();
         let left = (1.0 - passed / OFFER.as_secs_f32()).max(0.0);
         let pill = gallery::Offer {
-            words: format!("{} changed", offer.what),
+            words: crate::fl!("settings-changed-item", name = offer.what.as_str()),
             dot: None,
-            action: Some(("Undo", Message::Undo)),
+            action: Some((crate::fl!("settings-undo").into(), Message::Undo)),
             close: None,
             left: Some(left),
         };
@@ -1615,33 +1802,33 @@ impl Job {
 
 impl Edit {
     /// What it changes, for the way back
-    fn name(&self) -> &'static str {
+    fn name(&self) -> String {
         match self {
             Self::Accent(_) | Self::KnownAccent(..) => Part::Accent.name(),
             Self::Hue(part, _) | Self::ResetColor(part) => part.name(),
             Self::HintLikeAccent(_) => Part::Hint.name(),
-            Self::Style(_) => "Style",
+            Self::Style(_) => crate::fl!("settings-appearance-group-style"),
             Self::Pick(list, _) => list.name(),
-            Self::Density(_) => "Density",
-            Self::Glass(_) | Self::OwnGlass(_) => "Frosted glass",
+            Self::Density(_) => crate::fl!("settings-appearance-density"),
+            Self::Glass(_) | Self::OwnGlass(_) => crate::fl!("settings-appearance-search-glass"),
             Self::Frost(place, _) => place.name(),
-            Self::Hint(_) => "Active window hint size",
-            Self::Gaps(_) => "Gaps around tiled windows",
-            Self::Corners(_) => "Window shadow and corners",
-            Self::GnomeApps(_) => "Theme of GNOME apps",
+            Self::Hint(_) => crate::fl!("settings-appearance-search-hint-size"),
+            Self::Gaps(_) => crate::fl!("settings-appearance-search-gaps"),
+            Self::Corners(_) => crate::fl!("settings-appearance-search-corners"),
+            Self::GnomeApps(_) => crate::fl!("settings-appearance-gnome-theme"),
         }
     }
 }
 
 impl Part {
-    fn name(self) -> &'static str {
+    fn name(self) -> String {
         match self {
-            Self::Accent => "Accent colour",
-            Self::Window => "Window background",
-            Self::Container => "Container background",
-            Self::Text => "Interface text tint",
-            Self::Control => "Control component tint",
-            Self::Hint => "Active window hint colour",
+            Self::Accent => crate::fl!("settings-appearance-search-accent"),
+            Self::Window => crate::fl!("settings-appearance-search-window-bg"),
+            Self::Container => crate::fl!("settings-appearance-part-container"),
+            Self::Text => crate::fl!("settings-appearance-part-text"),
+            Self::Control => crate::fl!("settings-appearance-part-control"),
+            Self::Hint => crate::fl!("settings-appearance-part-hint"),
         }
     }
 
@@ -1664,12 +1851,12 @@ impl Part {
 }
 
 impl List {
-    fn name(self) -> &'static str {
+    fn name(self) -> String {
         match self {
-            Self::Font => "System font",
-            Self::Monospace => "Monospace font",
-            Self::Icons => "Icons theme",
-            Self::Pointers => "Cursor theme",
+            Self::Font => crate::fl!("settings-appearance-search-font"),
+            Self::Monospace => crate::fl!("settings-appearance-font-monospace"),
+            Self::Icons => crate::fl!("settings-appearance-search-icons"),
+            Self::Pointers => crate::fl!("settings-appearance-search-cursor"),
         }
     }
 
@@ -1690,7 +1877,7 @@ impl Lists {
         let same_name = |name: String| (name.clone(), name);
         let mut pointers = themes::icon_themes(IconKind::Pointers);
         pointers.retain(|(id, _)| id != "default");
-        pointers.insert(0, (String::new(), "Default".to_owned()));
+        pointers.insert(0, (String::new(), crate::fl!("settings-default")));
         Self {
             fonts: fonts.into_iter().map(same_name).collect(),
             monospace: monospace.into_iter().map(same_name).collect(),
@@ -1710,12 +1897,12 @@ impl Lists {
 }
 
 impl Frosted {
-    fn name(self) -> &'static str {
+    fn name(self) -> String {
         match self {
-            Self::Panels => "Panels",
-            Self::Applets => "Applets",
-            Self::System => "System interface",
-            Self::Windows => "Windows",
+            Self::Panels => crate::fl!("settings-appearance-frost-panels"),
+            Self::Applets => crate::fl!("settings-appearance-frost-applets"),
+            Self::System => crate::fl!("settings-appearance-frost-system"),
+            Self::Windows => crate::fl!("settings-appearance-frost-windows"),
         }
     }
 
@@ -1749,11 +1936,11 @@ fn own_blue(mode: Mode) -> Color {
 }
 
 /// COSMIC's own themes have a name for files only.
-fn shown_name(name: &str) -> &str {
+fn shown_name(name: &str) -> std::borrow::Cow<'_, str> {
     match name {
-        "cosmic-dark" => "Default dark",
-        "cosmic-light" => "Default light",
-        name => name,
+        "cosmic-dark" => crate::fl!("settings-appearance-default-dark").into(),
+        "cosmic-light" => crate::fl!("settings-appearance-default-light").into(),
+        name => name.into(),
     }
 }
 
@@ -1791,6 +1978,17 @@ mod tests {
 
     #[test]
     fn finds_the_accent_for_a_picture() {
+        const ACCENT_KEYS: [&str; 9] = [
+            "settings-appearance-accent-blue",
+            "settings-appearance-accent-indigo",
+            "settings-appearance-accent-purple",
+            "settings-appearance-accent-pink",
+            "settings-appearance-accent-red",
+            "settings-appearance-accent-orange",
+            "settings-appearance-accent-yellow",
+            "settings-appearance-accent-green",
+            "settings-appearance-accent-warm-grey",
+        ];
         for (hue, name) in [
             (215.0, "blue"),
             (355.0, "red"),
@@ -1798,8 +1996,14 @@ mod tests {
             (110.0, "green"),
         ] {
             for mode in [0, 1] {
-                let found = nearest_accent(hue, mode).map(|index| ACCENT_NAMES[index]);
-                assert_eq!(found, Some(name), "{hue} {mode}");
+                let found = nearest_accent(hue, mode).map(|index| ACCENT_KEYS[index]);
+                let expected = match name {
+                    "blue" => "settings-appearance-accent-blue",
+                    "red" => "settings-appearance-accent-red",
+                    "green" => "settings-appearance-accent-green",
+                    _ => unreachable!(),
+                };
+                assert_eq!(found, Some(expected), "{hue} {mode}");
             }
         }
         assert_eq!(nearest_accent(168.0, 0), None);

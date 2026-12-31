@@ -229,7 +229,7 @@ impl State {
         kit.groups([
             Group {
                 title: None,
-                rows: vec![kit.named_field(NAME, NOTE, wrong.then_some(WRONG), field)],
+                rows: vec![kit.named_field(NAME, NOTE, wrong.then_some(WRONG.into()), field)],
             },
             Group {
                 title: Some("Hardware".into()),

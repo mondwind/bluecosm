@@ -867,7 +867,10 @@ impl State {
             let set = Message::Set(device, Change::LeftHanded(on));
             (name, on == is_left_handed, set.into())
         });
-        over(About::Primary, kit.either("Primary button", note, choices))
+        over(
+            About::Primary,
+            kit.either("Primary button", note.map(Into::into), choices),
+        )
     }
 
     fn speed<'a>(&self, kit: Colors, device: Device, name: &'a str) -> Element<'a, crate::Message> {
@@ -888,7 +891,7 @@ impl State {
         let set = Message::Set(device, Change::Accelerates).into();
         over(
             About::Acceleration,
-            kit.toggle(name, Some(ACCELERATION), on, set),
+            kit.toggle(name, Some(ACCELERATION.into()), on, set),
         )
     }
 
@@ -904,7 +907,7 @@ impl State {
         );
         let on = setup.is_natural(device == Device::Touchpad);
         let natural = Message::Set(device, Change::Natural).into();
-        let natural = kit.toggle("Natural scrolling", Some(NATURAL), on, natural);
+        let natural = kit.toggle("Natural scrolling", Some(NATURAL.into()), on, natural);
         vec![
             over(About::Scrolling, speed),
             over(About::Scrolling, natural),
@@ -1003,7 +1006,7 @@ impl State {
         let turn = tablet.can_turn.then(|| {
             kit.toggle(
                 "Turn it round for the left hand",
-                Some("The tablet lies upside down, buttons on the right"),
+                Some("The tablet lies upside down, buttons on the right".into()),
                 setup.is_left_handed(),
                 Message::Tablet(index, TabletChange::TurnRound).into(),
             )
@@ -1018,7 +1021,7 @@ impl State {
         let offer = Offer {
             words: note.words.to_owned(),
             dot: None,
-            action: action.map(|(name, message)| (name, message.into())),
+            action: action.map(|(name, message)| (name.into(), message.into())),
             close: Some(Message::Dismiss.into()),
             left: None,
         };

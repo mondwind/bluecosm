@@ -594,7 +594,7 @@ impl State {
         } else {
             kit.toggle(
                 "Administrator",
-                Some(ADMIN),
+                Some(ADMIN.into()),
                 account.is_admin,
                 Message::Admin.into(),
             )
@@ -602,7 +602,7 @@ impl State {
         let auto = self.can_auto.then(|| {
             kit.toggle(
                 "Log in automatically",
-                Some("No password at start-up"),
+                Some("No password at start-up".into()),
                 self.logs_in(account),
                 Message::Auto.into(),
             )
@@ -694,7 +694,7 @@ impl State {
         let fields = column![full, user].push(note).push(password).spacing(6);
         let admin = kit.toggle(
             "Administrator",
-            Some(ADMIN),
+            Some(ADMIN.into()),
             self.new.is_admin,
             Message::NewAdmin.into(),
         );

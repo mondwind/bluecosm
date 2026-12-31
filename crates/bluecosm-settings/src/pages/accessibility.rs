@@ -125,7 +125,7 @@ impl State {
                     kit.inner_page("Magnifier", "", crate::Message::Go(Page::Magnifier)),
                     kit.toggle(
                         SHAKE,
-                        Some(SHAKE_NOTE),
+                        Some(SHAKE_NOTE.into()),
                         self.shake,
                         Message::Shake(!self.shake).into(),
                     ),
@@ -172,7 +172,7 @@ impl State {
                 rows: vec![
                     kit.toggle(
                         SCROLL,
-                        Some("With a mouse or touchpad"),
+                        Some("With a mouse or touchpad".into()),
                         now.enable_mouse_zoom_shortcuts,
                         change(|zoom| {
                             zoom.enable_mouse_zoom_shortcuts = !zoom.enable_mouse_zoom_shortcuts;
@@ -215,7 +215,7 @@ impl State {
                 kit.toggle(TEXT_FIELD, None, text, Message::KeyboardText(!text).into()),
                 kit.toggle(
                     GAMEPAD,
-                    Some(GAMEPAD_NOTE),
+                    Some(GAMEPAD_NOTE.into()),
                     gamepad,
                     Message::KeyboardGamepad(!gamepad).into(),
                 ),
