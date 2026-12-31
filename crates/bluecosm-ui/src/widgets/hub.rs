@@ -79,13 +79,6 @@ pub enum Spot {
 }
 
 impl Spot {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Tab(tab) => tab.name(),
-            Self::Settings => "Settings",
-        }
-    }
-
     fn icon(self) -> Icon {
         match self {
             Self::Tab(tab) => tab.icon(),

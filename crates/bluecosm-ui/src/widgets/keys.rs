@@ -117,26 +117,31 @@ impl Colors {
         let line = |keys: Vec<Element<'a, M>>| row(keys).spacing(GAP).into();
         let mut top: Vec<_> = letters(0, 13).collect();
         top.push(plain("⌫", 2.0));
-        let mut second = vec![plain("Tab", 1.5)];
+        let mut second = vec![plain(&crate::fl!("common-key-tab"), 1.5)];
         second.extend(letters(1, 12));
         let last = board.letters.and_then(|all| all[1].get(12).cloned());
         second.push(key(last.unwrap_or_default(), 1.5, 0.0));
-        let mut third = vec![special(Key::CapsLock, "Caps", 1.8)];
+        let mut third = vec![special(Key::CapsLock, &crate::fl!("common-key-caps"), 1.8)];
         third.extend(letters(2, 11));
-        third.push(plain("Enter", 2.2));
-        let mut fourth = vec![plain("Shift", 2.3)];
+        third.push(plain(&crate::fl!("common-key-enter"), 2.2));
+        let shift = crate::fl!("common-key-shift");
+        let mut fourth = vec![plain(&shift, 2.3)];
         fourth.extend(letters(3, 10));
-        fourth.push(plain("Shift", 2.7));
+        fourth.push(plain(&shift, 2.7));
         // "Compose" has to fit on any of these
+        let ctrl = crate::fl!("common-key-ctrl");
+        let super_key = crate::fl!("common-key-super");
+        let alt = crate::fl!("common-key-alt");
+        let menu = crate::fl!("common-key-menu");
         let bottom = vec![
-            special(Key::LeftCtrl, "Ctrl", 1.6),
-            special(Key::LeftSuper, "Super", 1.6),
-            special(Key::LeftAlt, "Alt", 1.6),
+            special(Key::LeftCtrl, &ctrl, 1.6),
+            special(Key::LeftSuper, &super_key, 1.6),
+            special(Key::LeftAlt, &alt, 1.6),
             plain("", 4.0),
-            special(Key::RightAlt, "Alt", 1.6),
-            special(Key::RightSuper, "Super", 1.6),
-            special(Key::Menu, "Menu", 1.6),
-            special(Key::RightCtrl, "Ctrl", 1.6),
+            special(Key::RightAlt, &alt, 1.6),
+            special(Key::RightSuper, &super_key, 1.6),
+            special(Key::Menu, &menu, 1.6),
+            special(Key::RightCtrl, &ctrl, 1.6),
         ];
         let lines = [top, second, third, fourth, bottom].map(line);
         let ink = if board.is_warning {
@@ -188,7 +193,7 @@ impl Colors {
         let examples = examples.into_iter().map(|(keys, gives)| {
             row![
                 self.caps(keys),
-                self.words("gives", SMALL, self.quiet),
+                self.words(crate::fl!("common-keys-gives"), SMALL, self.quiet),
                 self.words(gives, 15.0, self.text)
             ]
             .spacing(5)
@@ -203,7 +208,7 @@ impl Colors {
     pub fn source<'a, M: Clone + 'a>(self, source: SourceRow<'a, M>) -> Element<'a, M> {
         let in_use = source
             .in_use
-            .then(|| self.words("In use", SMALL, self.quiet));
+            .then(|| self.words(crate::fl!("common-in-use"), SMALL, self.quiet));
         let content = row![container(self.words(source.name, TEXT, self.text)).width(Length::Fill)]
             .push(in_use)
             .push(self.options_button(Some(source.options)))
@@ -284,10 +289,10 @@ impl Colors {
         sources: Vec<NewSource<'a, M>>,
     ) -> Element<'a, M> {
         const HEIGHT: f32 = 192.0;
-        let words = self.words("Show extended input sources", 13.0, self.text);
+        let words = self.words(crate::fl!("common-keys-show-extended"), 13.0, self.text);
         let extended = self.small_row(words, Some(self.switch(extended)), Some(toggle));
         let list: Element<'a, M> = if sources.is_empty() {
-            let words = "No input sources match your search.";
+            let words = crate::fl!("common-keys-none");
             container(self.words(words, MEDIUM, self.quiet))
                 .padding([6.0, EDGE])
                 .into()
@@ -295,9 +300,9 @@ impl Colors {
             let height = HEIGHT.min(32.0 * sources.len() as f32);
             let rows = sources.into_iter().map(|source| {
                 let (state, ink) = if source.add.is_some() {
-                    ("Add", self.accent)
+                    (crate::fl!("common-add"), self.accent)
                 } else {
-                    ("Added", self.quiet)
+                    (crate::fl!("common-added"), self.quiet)
                 };
                 let name = container(self.words(source.name, 13.0, self.text))
                     .padding(iced::padding::left(if source.is_inside { 16 } else { 0 }))
@@ -439,11 +444,7 @@ impl Colors {
                 14.0,
                 self.text,
             ),
-            None => self.words(
-                "Rest the pointer on the key to hold it down",
-                14.0,
-                self.quiet,
-            ),
+            None => self.words(crate::fl!("common-keys-try-hint"), 14.0, self.quiet),
         };
         let words = container(words).height(18).width(Length::Fill).clip(true);
         let ticks = Ticks {
@@ -473,9 +474,14 @@ impl Colors {
         let combinations = column(combinations).spacing(3).align_x(Alignment::End);
         let name = text(name).size(TEXT).font(self.font).color(self.text);
         let content = row![container(name).width(Length::Fill)]
-            .push(is_changed.then(|| self.words("Changed", SMALL, self.accent)))
+            .push(
+                is_changed
+                    .then(|| self.words(crate::fl!("common-keys-changed"), SMALL, self.accent)),
+            )
             .push(combinations)
-            .push(is_off.then(|| self.words("Disabled", MEDIUM, self.quiet)))
+            .push(
+                is_off.then(|| self.words(crate::fl!("common-keys-disabled"), MEDIUM, self.quiet)),
+            )
             .push(self.arrow(Icon::ChevronDown, 14.0, open * std::f32::consts::PI))
             .spacing(10)
             .align_y(Alignment::Center);
@@ -522,7 +528,7 @@ impl Colors {
     /// Shows a combination while it is typed.
     pub fn typed<'a, M: Clone + 'a>(self, typed: Typed<M>) -> Element<'a, M> {
         let content: Element<'a, M> = if typed.keys.is_empty() {
-            self.words("Type key combination", 13.0, self.quiet)
+            self.words(crate::fl!("common-keys-type-combo"), 13.0, self.quiet)
         } else {
             self.caps(typed.keys)
         };
@@ -553,11 +559,11 @@ impl Colors {
         replace: M,
     ) -> Element<'a, M> {
         let answers = self.answers(vec![
-            self.pill("Cancel", Pill::Plain, Some(cancel)),
-            self.pill("Replace", Pill::Main, Some(replace)),
+            self.pill(crate::fl!("common-cancel"), Pill::Plain, Some(cancel)),
+            self.pill(crate::fl!("common-replace"), Pill::Main, Some(replace)),
         ]);
         column![
-            self.question("Replace shortcut?"),
+            self.question(crate::fl!("common-keys-replace-title")),
             self.explain(question),
             answers
         ]

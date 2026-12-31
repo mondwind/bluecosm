@@ -80,7 +80,7 @@ pub enum Beside {
 /// A place on the touchpad
 struct Zone {
     area: [f32; 4],
-    words: &'static str,
+    words: String,
     fill: Option<Color>,
 }
 
@@ -213,71 +213,88 @@ impl Hands<'_> {
     pub fn caption(&self) -> String {
         let setup = self.setup;
         let (left, right) = if setup.is_left_handed() {
-            ("right", "left")
+            (
+                crate::fl!("common-hands-side-right"),
+                crate::fl!("common-hands-side-left"),
+            )
         } else {
-            ("left", "right")
+            (
+                crate::fl!("common-hands-side-left"),
+                crate::fl!("common-hands-side-right"),
+            )
         };
         let taps = setup.taps();
-        let with_fingers = "Click with two fingers for the menu, three for a middle click";
-        let with_areas = "Press in a marked spot for the menu or a middle click";
         if self.off().is_some() {
-            return "These settings apply when the touchpad is on".to_owned();
+            return crate::fl!("common-hands-touchpad-off-apply");
         }
-        let words = match self.about {
+        match self.about {
             About::Nothing if self.kind == (Kind::Mouse { is_plugged: false }) => {
-                "No mouse plugged in. These apply when you plug one in."
+                crate::fl!("common-hands-mouse-unplugged")
             }
             about if about.is_scrolling() => {
                 let is_natural = self.is_natural();
-                let way = |up| if up { "up" } else { "down" };
-                return if self.is_mouse() {
-                    let way = way(!is_natural);
-                    format!("Roll towards you and the page goes {way}")
-                } else {
-                    let way = way(is_natural);
-                    let fingers = match about {
-                        About::Edge => "One finger up the right edge",
-                        _ if self.is_at_edge() => "One finger up",
-                        _ => "Two fingers up",
-                    };
-                    format!("{fingers}, the page goes {way}")
+                let way = |up| {
+                    if up {
+                        crate::fl!("common-hands-dir-up")
+                    } else {
+                        crate::fl!("common-hands-dir-down")
+                    }
                 };
+                if self.is_mouse() {
+                    let direction = way(!is_natural);
+                    crate::fl!("common-hands-mouse-scroll", direction = direction.as_str())
+                } else {
+                    let direction = way(is_natural);
+                    let fingers = match about {
+                        About::Edge => crate::fl!("common-hands-scroll-edge-right"),
+                        _ if self.is_at_edge() => crate::fl!("common-hands-scroll-edge"),
+                        _ => crate::fl!("common-hands-scroll-two"),
+                    };
+                    crate::fl!(
+                        "common-hands-touchpad-scroll",
+                        fingers = fingers.as_str(),
+                        direction = direction.as_str()
+                    )
+                }
             }
             About::Speed | About::Acceleration if setup.accelerates() => {
-                "Slow moves stay precise, quick ones travel further"
+                crate::fl!("common-hands-accel")
             }
             About::Speed | About::Acceleration if self.is_mouse() => {
-                "The pointer follows your hand evenly"
+                crate::fl!("common-hands-linear-mouse")
             }
-            About::Speed | About::Acceleration => "The pointer follows your finger evenly",
-            About::Primary if !self.is_mouse() => {
-                return format!(
-                    "The buttons: the {left} button clicks, the {right} one opens menus"
-                );
-            }
+            About::Speed | About::Acceleration => crate::fl!("common-hands-linear-touchpad"),
+            About::Primary if !self.is_mouse() => crate::fl!(
+                "common-hands-primary-touchpad",
+                left = left.as_str(),
+                right = right.as_str()
+            ),
             _ if self.is_mouse() => {
                 let first = if setup.is_left_handed() {
-                    "The right"
+                    crate::fl!("common-hands-first-right")
                 } else {
-                    "The left"
+                    crate::fl!("common-hands-first-left")
                 };
-                return format!("{first} button clicks, the {right} one opens menus");
+                crate::fl!(
+                    "common-hands-primary-mouse",
+                    first = first.as_str(),
+                    right = right.as_str()
+                )
             }
-            About::FingerClicks => "Press with one, two or three fingers",
-            About::Tap if taps.enabled => "Tap with one, two or three fingers",
-            About::Tap => "Only pressing the pad down clicks",
-            About::AreaClicks => with_areas,
-            About::Drag => "Tap, then tap again and hold to drag",
-            About::DragLock if taps.drag_lock => "Lift your finger and the drag keeps going",
-            About::DragLock => "Lifting your finger drops what you drag",
-            About::Gesture if self.is_vertical => "Four fingers up or down switch workspaces",
-            About::Gesture => "Four fingers sideways switch workspaces",
-            About::Typing if setup.rests_while_typing() => "A stray palm will not move the pointer",
-            About::Typing => "The touchpad stays awake while you type",
-            _ if setup.has_areas() => with_areas,
-            _ => with_fingers,
-        };
-        words.to_owned()
+            About::FingerClicks => crate::fl!("common-hands-finger-clicks"),
+            About::Tap if taps.enabled => crate::fl!("common-hands-tap-on"),
+            About::Tap => crate::fl!("common-hands-tap-off"),
+            About::AreaClicks => crate::fl!("common-hands-area-clicks"),
+            About::Drag => crate::fl!("common-hands-drag"),
+            About::DragLock if taps.drag_lock => crate::fl!("common-hands-drag-lock-on"),
+            About::DragLock => crate::fl!("common-hands-drag-lock-off"),
+            About::Gesture if self.is_vertical => crate::fl!("common-hands-gesture-vertical"),
+            About::Gesture => crate::fl!("common-hands-gesture-horizontal"),
+            About::Typing if setup.rests_while_typing() => crate::fl!("common-hands-typing-on"),
+            About::Typing => crate::fl!("common-hands-typing-off"),
+            _ if setup.has_areas() => crate::fl!("common-hands-area-clicks"),
+            _ => crate::fl!("common-hands-with-fingers"),
+        }
     }
 
     fn fingers(&self) -> Fingers {
@@ -343,35 +360,45 @@ impl Hands<'_> {
         if self.off().is_some() {
             return Vec::new();
         }
-        let zone = |area, words, fill| Zone { area, words, fill };
+        let zone = |area, words: String, fill| Zone { area, words, fill };
         let areas = || {
             let [middle, menu] = [[64.0, 74.0, 60.0, 30.0], [128.0, 74.0, 58.0, 30.0]];
             vec![
-                zone(middle, "Middle", Some(kit.tint)),
-                zone(menu, "Menu", Some(kit.tint)),
+                zone(middle, crate::fl!("common-middle"), Some(kit.tint)),
+                zone(menu, crate::fl!("common-hands-zone-menu"), Some(kit.tint)),
             ]
         };
         let words = || {
             [
-                (12.0, 42.0, "Click"),
-                (66.0, 42.0, "Menu"),
-                (132.0, 47.0, "Middle"),
+                (12.0, 42.0, crate::fl!("common-hands-zone-click")),
+                (66.0, 42.0, crate::fl!("common-hands-zone-menu")),
+                (132.0, 47.0, crate::fl!("common-middle")),
             ]
             .map(|(x, width, words)| zone([x, 64.0, width, 22.0], words, None))
             .into()
         };
         match self.about {
             about if about.is_scrolling() && self.is_at_edge() => {
-                vec![zone([170.0, 0.0, 20.0, HEIGHT], "", Some(kit.tint))]
+                vec![zone(
+                    [170.0, 0.0, 20.0, HEIGHT],
+                    String::new(),
+                    Some(kit.tint),
+                )]
             }
             About::FingerClicks => words(),
             About::Tap if self.setup.taps().enabled => words(),
             About::AreaClicks => areas(),
             About::Primary => {
                 let [left, right] = if self.setup.is_left_handed() {
-                    ["Menu", "Click"]
+                    [
+                        crate::fl!("common-hands-zone-menu"),
+                        crate::fl!("common-hands-zone-click"),
+                    ]
                 } else {
-                    ["Click", "Menu"]
+                    [
+                        crate::fl!("common-hands-zone-click"),
+                        crate::fl!("common-hands-zone-menu"),
+                    ]
                 };
                 let fill = |share| Some(between(kit.tint, kit.track, share));
                 vec![
@@ -386,14 +413,16 @@ impl Hands<'_> {
     }
 
     /// Words on a touchpad that does nothing now
-    fn rest(&self) -> &'static str {
+    fn rest(&self) -> String {
         let taps = self.setup.taps();
         match self.about {
-            _ if self.off().is_some() => self.off().unwrap_or_default(),
-            About::Tap if !taps.enabled => "Taps do nothing",
-            About::Drag if !taps.drag => "Off",
-            About::Typing if self.setup.rests_while_typing() => "Resting while you type",
-            _ => "",
+            _ if self.off().is_some() => self.off().unwrap_or_default().to_owned(),
+            About::Tap if !taps.enabled => crate::fl!("common-hands-rest-taps-off"),
+            About::Drag if !taps.drag => crate::fl!("common-off"),
+            About::Typing if self.setup.rests_while_typing() => {
+                crate::fl!("common-hands-rest-typing")
+            }
+            _ => String::new(),
         }
     }
 }
@@ -532,7 +561,11 @@ impl Colors {
         picture = picture.shape([33.0, 19.0 + y, 4.0, 8.0], 2, fade(wheel));
         let is_left_handed = hands.setup.is_left_handed();
         let word = |is_first: bool, share: f32| {
-            let words = if is_first { "Click" } else { "Menu" };
+            let words = if is_first {
+                crate::fl!("common-hands-zone-click")
+            } else {
+                crate::fl!("common-hands-zone-menu")
+            };
             self.words(words, 11.5, fade(between(self.quiet, self.accent, share)))
         };
         let words_at = iced::padding::top(14);
@@ -601,10 +634,14 @@ impl Colors {
              <path d='{path}' {accent} stroke-width='2' stroke-dasharray='10 4'/>"
         );
         let tint = self.quiet.scale_alpha(hands.shown);
-        let hand = container(self.words("Hand speed", 10.0, tint)).align_right(142);
+        let hand = container(self.words(crate::fl!("common-hands-chart-hand-speed"), 10.0, tint))
+            .align_right(142);
         stack![
             picture(&content, SIDE, HEIGHT).opacity(hands.shown),
-            at([20.0, 2.0], self.words("Pointer", 10.0, tint)),
+            at(
+                [20.0, 2.0],
+                self.words(crate::fl!("common-hands-chart-pointer"), 10.0, tint)
+            ),
             at([0.0, 94.0], hand),
         ]
         .into()
@@ -799,27 +836,53 @@ mod tests {
     fn says_which_way_the_page_goes() {
         let mut setup = Setup::default();
         let says = |setup: &Setup, kind, about| hands(setup, kind, about).caption();
-        let mouse = "Roll towards you and the page goes ";
-        assert_eq!(says(&setup, MOUSE, About::Scrolling), format!("{mouse}up"));
-        let pad = "Two fingers up, the page goes up";
-        assert_eq!(says(&setup, TOUCHPAD, About::Scrolling), pad);
+        let up = crate::fl!("common-hands-dir-up");
+        let down = crate::fl!("common-hands-dir-down");
+        let two = crate::fl!("common-hands-scroll-two");
+        let edge = crate::fl!("common-hands-scroll-edge");
+        assert_eq!(
+            says(&setup, MOUSE, About::Scrolling),
+            crate::fl!("common-hands-mouse-scroll", direction = up.as_str())
+        );
+        assert_eq!(
+            says(&setup, TOUCHPAD, About::Scrolling),
+            crate::fl!(
+                "common-hands-touchpad-scroll",
+                fingers = two.as_str(),
+                direction = up.as_str()
+            )
+        );
         setup.set_natural(true);
         assert_eq!(
             says(&setup, MOUSE, About::Scrolling),
-            format!("{mouse}down")
+            crate::fl!("common-hands-mouse-scroll", direction = down.as_str())
         );
         setup.set_natural(false);
         setup.set_scroll_by(ScrollBy::Edge);
-        let edge = "One finger up, the page goes down";
-        assert_eq!(says(&setup, TOUCHPAD, About::Scrolling), edge);
+        assert_eq!(
+            says(&setup, TOUCHPAD, About::Scrolling),
+            crate::fl!(
+                "common-hands-touchpad-scroll",
+                fingers = edge.as_str(),
+                direction = down.as_str()
+            )
+        );
     }
 
     #[test]
     fn shows_the_buttons_as_they_are() {
         let mut setup = Setup::default();
         setup.set_left_handed(true);
-        let words = "The right button clicks, the left one opens menus";
-        assert_eq!(hands(&setup, MOUSE, About::Nothing).caption(), words);
+        let first = crate::fl!("common-hands-first-right");
+        let second = crate::fl!("common-hands-side-left");
+        assert_eq!(
+            hands(&setup, MOUSE, About::Nothing).caption(),
+            crate::fl!(
+                "common-hands-primary-mouse",
+                first = first.as_str(),
+                right = second.as_str()
+            )
+        );
         setup.set_clicks(Clicks::ButtonAreas);
         let zones = hands(&setup, TOUCHPAD, About::Nothing).zones(crate::kit::colors(true));
         assert_eq!(zones.len(), 2);
@@ -831,7 +894,10 @@ mod tests {
         let off = Kind::Touchpad { off: Some("Off") };
         let hands = hands(&setup, off, About::Scrolling);
         assert!(!hands.is_acting() && hands.fingers().places.is_empty());
-        assert_eq!((hands.beside(), hands.rest()), (Beside::Nothing, "Off"));
+        assert_eq!(
+            (hands.beside(), hands.rest()),
+            (Beside::Nothing, "Off".to_owned())
+        );
     }
 
     #[test]

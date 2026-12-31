@@ -3,12 +3,15 @@
 # It goes to /usr/share/bluecosm/session/applications/com.system76.CosmicSettings.desktop.
 Type=Application
 Name=Settings
+Name[de]=Einstellungen
 Comment=Change how this computer looks and works
+Comment[de]=Aussehen und Verhalten des Computers anpassen
 Exec=bluecosm-settings
 Icon=com.system76.CosmicSettings
 Terminal=false
 Categories=Settings;
 Keywords=Settings;Preferences;Bluecosm;COSMIC;
+Keywords[de]=Einstellungen;Optionen;Systemeinstellungen;Bluecosm;COSMIC;
 OnlyShowIn=COSMIC
 StartupNotify=true
 StartupWMClass=bluecosm-settings

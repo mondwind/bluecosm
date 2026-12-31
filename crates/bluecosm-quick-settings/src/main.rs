@@ -33,6 +33,7 @@ fn main() -> Result<(), iced_exwlshell::Error> {
     if single::close_running(NAME) {
         return Ok(());
     }
+    bluecosm_ui::i18n::init();
     application(new, || NAME.to_owned(), update, view)
         .subscription(|menu: &Menu| {
             Subscription::batch([

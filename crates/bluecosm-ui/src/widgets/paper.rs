@@ -107,13 +107,13 @@ impl Paper {
         self.last = Some(end);
     }
 
-    fn words(&self) -> &'static str {
+    fn words(&self) -> String {
         if self.is_drawing {
-            "Drawing"
+            crate::fl!("common-paper-drawing")
         } else if self.is_pen {
-            "Press harder for a thicker line"
+            crate::fl!("common-paper-pressure-hint")
         } else {
-            ""
+            String::new()
         }
     }
 }
@@ -128,7 +128,7 @@ impl Colors {
         let hint = paper
             .ink
             .is_empty()
-            .then(|| self.words("Draw here with your pen", SMALL, self.quiet));
+            .then(|| self.words(crate::fl!("common-paper-draw-here"), SMALL, self.quiet));
         let hint = hint.map(|hint| container(hint).center(Length::Fill));
         let sheet = Sheet {
             ink: &paper.ink,
@@ -159,12 +159,13 @@ impl Colors {
             high: None,
         };
         let top = row![
-            container(self.words("Try your pen", TEXT, self.text)).width(Length::Fill),
+            container(self.words(crate::fl!("common-paper-try-pen"), TEXT, self.text))
+                .width(Length::Fill),
             self.words(paper.words(), SMALL, self.quiet)
         ]
         .align_y(iced::Center);
         let meter = row![
-            container(self.words("Pressure", SMALL, self.quiet)).width(56),
+            container(self.words(crate::fl!("common-paper-pressure"), SMALL, self.quiet)).width(56),
             Element::from(meter)
         ]
         .spacing(10)
@@ -245,7 +246,7 @@ mod tests {
         assert_eq!((paper.ink[0].size, paper.ink[50].size), (1.5, 9.5));
         paper.up(now);
         assert_eq!(paper.pressure, 0.0);
-        assert_eq!(paper.words(), "Press harder for a thicker line");
+        assert_eq!(paper.words(), crate::fl!("common-paper-pressure-hint"));
     }
 
     #[test]

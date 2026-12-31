@@ -152,9 +152,9 @@ impl Colors {
     ) -> Element<'a, M> {
         let account = person.account;
         let kind = if account.is_admin {
-            "Admin"
+            crate::fl!("common-people-admin")
         } else {
-            "Standard"
+            crate::fl!("common-people-standard")
         };
         let words = column![
             Short::new(account.name(), TEXT, self.font, self.text),
@@ -177,12 +177,17 @@ impl Colors {
     /// The row that opens the ways to change a picture
     pub fn picture_row<'a, M: Clone + 'a>(self, account: &Account, press: M) -> Element<'a, M> {
         let end = row![
-            self.words("Change", MEDIUM, self.quiet),
+            self.words(crate::fl!("common-change"), MEDIUM, self.quiet),
             self.portrait(account, 26.0)
         ]
         .spacing(8)
         .align_y(Alignment::Center);
-        self.page_row(self.words("Picture", TEXT, self.text), end, self.row, press)
+        self.page_row(
+            self.words(crate::fl!("common-people-picture"), TEXT, self.text),
+            end,
+            self.row,
+            press,
+        )
     }
 
     pub fn entry_row<'a, M: Clone + 'a>(self, typed: Entry<'a, M>) -> Element<'a, M> {
@@ -197,7 +202,7 @@ impl Colors {
         };
         let save = typed
             .save
-            .map(|save| self.pill("Save", Pill::Main, Some(save)));
+            .map(|save| self.pill(crate::fl!("common-save"), Pill::Main, Some(save)));
         let line = row![field].push(save);
         let line = self.line_row(None, (typed.name, NAME), line, self.row);
         let left = if self.is_narrow {
@@ -247,9 +252,15 @@ impl Colors {
     ) -> Element<'a, M> {
         let wrong = password
             .differs()
-            .then_some("Password and confirmation must match");
+            .then(|| crate::fl!("common-people-password-mismatch"));
         let good = strength(password.words);
-        let word = ["", "Weak", "Fair", "Good", "Strong"][usize::from(good)];
+        let word = match good {
+            1 => crate::fl!("common-people-pw-weak"),
+            2 => crate::fl!("common-people-pw-fair"),
+            3 => crate::fl!("common-people-pw-good"),
+            4.. => crate::fl!("common-people-pw-strong"),
+            _ => String::new(),
+        };
         let line = Progress {
             line: Line {
                 filled: f32::from(good) / 4.0,
@@ -264,7 +275,7 @@ impl Colors {
             Element::from(line),
             container(self.words(word, SMALL, self.quiet)).align_right(48)
         ];
-        let field = |hint, words, change: fn(String) -> M| {
+        let field = |hint: &str, words, change: fn(String) -> M| {
             let field = self.field(hint, words).on_change(change);
             match &password.submit {
                 Some(submit) => field.on_submit(submit.clone()),
@@ -272,8 +283,10 @@ impl Colors {
             }
         };
         let look = password.look.clone();
-        let first = field("Password", password.words, password.change).id(id);
-        let again = field("Confirm password", password.again, password.change_again);
+        let pw_hint = crate::fl!("common-people-password");
+        let confirm_hint = crate::fl!("common-people-confirm-password");
+        let first = field(&pw_hint, password.words, password.change).id(id);
+        let again = field(&confirm_hint, password.again, password.change_again);
         let wrong = wrong.map(|wrong| self.wrong(wrong));
         column![
             first.secret(password.is_visible, look.clone()),
@@ -286,7 +299,7 @@ impl Colors {
     }
 
     /// Something that is wrong with what is typed so far
-    pub fn wrong<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
+    pub fn wrong<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
         text(words).size(SMALL).font(self.font).color(LOW).into()
     }
 
@@ -299,17 +312,33 @@ impl Colors {
     pub fn remove_person<'a, M: Clone + 'a>(self, removal: Removal<'a, M>) -> Element<'a, M> {
         let keeps = removal.keeps_files;
         let what = if keeps {
-            "The account is removed. Their files stay on this computer."
+            crate::fl!("common-people-remove-keep-note")
         } else {
-            "The account and everything in their home folder are deleted. This can’t be undone."
+            crate::fl!("common-people-remove-delete-note")
         };
         let files = self.short_choices([
-            ("Keep files", keeps, (removal.keep_files)(true)),
-            ("Delete files", !keeps, (removal.keep_files)(false)),
+            (
+                crate::fl!("common-people-keep-files"),
+                keeps,
+                (removal.keep_files)(true),
+            ),
+            (
+                crate::fl!("common-people-delete-files"),
+                !keeps,
+                (removal.keep_files)(false),
+            ),
         ]);
         let answers = row![
-            self.pill("Cancel", Pill::Plain, Some(removal.cancel)),
-            self.pill("Remove", Pill::Danger, Some(removal.remove))
+            self.pill(
+                crate::fl!("common-cancel"),
+                Pill::Plain,
+                Some(removal.cancel)
+            ),
+            self.pill(
+                crate::fl!("common-remove"),
+                Pill::Danger,
+                Some(removal.remove)
+            )
         ]
         .spacing(8);
         let end: Element<'a, M> = if self.is_narrow {
@@ -320,7 +349,10 @@ impl Colors {
                 .align_y(Alignment::Center)
                 .into()
         };
-        let question = self.question(format!("Remove {}?", removal.name));
+        let question = self.question(crate::fl!(
+            "common-people-remove-title",
+            name = removal.name
+        ));
         self.under(column![question, self.explain(what), end].spacing(8))
     }
 

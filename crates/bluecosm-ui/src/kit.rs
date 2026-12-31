@@ -597,7 +597,7 @@ impl Colors {
     pub fn named<'a, M: 'a>(
         self,
         button: impl Into<Element<'a, M>>,
-        name: &'a str,
+        name: impl text::IntoFragment<'a>,
         side: tooltip::Position,
     ) -> Element<'a, M> {
         let words = container(self.words(name, SMALL, self.text)).padding([5, 9]);
@@ -654,9 +654,9 @@ impl Colors {
     }
 
     /// The short list that opens from the menu symbol
-    pub fn popover<'a, M: Clone + 'a>(
+    pub fn popover<'a, M: Clone + 'a, S: text::IntoFragment<'a>>(
         self,
-        rows: impl IntoIterator<Item = (Icon, &'a str, M)>,
+        rows: impl IntoIterator<Item = (Icon, S, M)>,
         progress: f32,
     ) -> Element<'a, M> {
         let rows = rows.into_iter().map(|(icon, words, message)| {
@@ -794,7 +794,7 @@ impl Colors {
         self,
         name: &str,
         chosen: bool,
-        end: End<'a>,
+        end: End,
         message: M,
     ) -> Element<'a, M> {
         let mark = if chosen {
@@ -825,11 +825,13 @@ impl Colors {
 
     /// A VPN that is on, and how far its row has slid open
     pub fn vpn<'a, M: Clone + 'a>(self, name: &str, off: M, shown: f32) -> Element<'a, M> {
-        let words = format!("{} VPN is on", self.fit(name, BODY, 150.0));
+        let short = self.fit(name, BODY, 150.0);
+        let words = crate::fl!("common-quick-vpn-on", name = short.as_str());
+        let disconnect_label = crate::fl!("common-disconnect");
         let disconnect: Element<'a, M> = if self.has_red_accent() {
-            self.danger_button("Disconnect", off)
+            self.danger_button(disconnect_label, off)
         } else {
-            let disconnect = text("Disconnect").size(SMALL).font(self.font);
+            let disconnect = text(disconnect_label).size(SMALL).font(self.font);
             button(container(disconnect).center_y(28))
                 .on_press(off)
                 .padding(0)
@@ -856,7 +858,7 @@ impl Colors {
     }
 
     /// A row with words and nothing to click
-    pub fn note<'a, M: 'a>(self, words: &'a str) -> Element<'a, M> {
+    pub fn note<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
         container(self.words(words, BODY, self.quiet))
             .center_y(ROW)
             .padding(iced::padding::left(8.0 + CHECK + 10.0))
@@ -886,11 +888,11 @@ impl Colors {
     }
 
     /// Settings that are not in the grid, to put back
-    pub fn tray<'a, M: Clone + 'a>(
+    pub fn tray<'a, M: Clone + 'a, S: AsRef<str>>(
         self,
-        spare: impl Iterator<Item = (Icon, &'a str, M)>,
+        spare: impl Iterator<Item = (Icon, S, M)>,
     ) -> Element<'a, M> {
-        self.spare("Not in your menu", spare)
+        self.spare(crate::fl!("common-quick-spare-title"), spare)
     }
 
     /// The same under another title
@@ -1004,9 +1006,9 @@ pub struct SymbolEvents<M> {
 }
 
 /// What is at the end of a row in a list
-pub enum End<'a> {
+pub enum End {
     Empty,
-    Action(&'a str),
+    Action(String),
     Locked,
 }
 

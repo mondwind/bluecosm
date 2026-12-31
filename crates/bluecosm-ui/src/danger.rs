@@ -64,7 +64,7 @@ impl Colors {
         ink: Color,
     ) -> Element<'a, M> {
         let words = words.into_fragment();
-        let icon = if words == "Disconnect" {
+        let icon = if words == crate::fl!("common-disconnect") || words == "Disconnect" {
             Icon::Unplugged
         } else {
             Icon::Bin
@@ -81,7 +81,7 @@ impl Colors {
     /// The quiet way to something that takes away
     pub(crate) fn danger_button<'a, M: Clone + 'a>(
         self,
-        words: &'a str,
+        words: impl iced::widget::text::IntoFragment<'a>,
         message: M,
     ) -> Element<'a, M> {
         const WORDS: f32 = 12.5;

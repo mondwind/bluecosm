@@ -81,9 +81,14 @@ impl Turn {
         (Self::ThreeQuarters, "Rotate 270°"),
     ];
 
-    pub fn label(self) -> &'static str {
-        let known = Self::ALL.iter().find(|(turn, _)| *turn == self);
-        known.map_or("Flipped", |(_, label)| label)
+    pub fn label(self) -> String {
+        match self {
+            Self::Normal => crate::fl!("common-display-standard"),
+            Self::Quarter => crate::fl!("common-display-rotate-90"),
+            Self::Half => crate::fl!("common-display-rotate-180"),
+            Self::ThreeQuarters => crate::fl!("common-display-rotate-270"),
+            Self::Flipped { .. } => crate::fl!("common-display-flipped"),
+        }
     }
 
     fn word(self) -> Option<&'static str> {
@@ -141,11 +146,15 @@ impl Display {
     pub fn name(&self) -> String {
         let inches = self.inches();
         if !self.is_built_in() {
-            format!("{inches}{} external display", self.id)
+            crate::fl!(
+                "common-display-external",
+                inches = inches.as_str(),
+                id = self.id.as_str()
+            )
         } else if inches.is_empty() {
-            "Laptop display".to_owned()
+            crate::fl!("common-display-laptop")
         } else {
-            format!("{inches}laptop display")
+            crate::fl!("common-display-laptop-sized", inches = inches.as_str())
         }
     }
 
@@ -154,9 +163,12 @@ impl Display {
         if !self.is_built_in() {
             format!("{inches}{}", self.id)
         } else if inches.is_empty() {
-            "Laptop".to_owned()
+            crate::fl!("common-display-laptop-short")
         } else {
-            format!("{inches}laptop")
+            crate::fl!(
+                "common-display-laptop-short-sized",
+                inches = inches.as_str()
+            )
         }
     }
 
@@ -553,8 +565,14 @@ output "eDP-1" enabled=#true {
         let all = read(LIST);
         let ids: Vec<_> = all.iter().map(|display| display.id.as_str()).collect();
         assert_eq!(ids, ["eDP-1", "DP-2", "HDMI-A-1"]);
-        assert_eq!(all[0].name(), "13.5″ laptop display");
-        assert_eq!(all[1].name(), "27.2″ DP-2 external display");
+        assert_eq!(
+            all[0].name(),
+            crate::fl!("common-display-laptop-sized", inches = "13.5″ ")
+        );
+        assert_eq!(
+            all[1].name(),
+            crate::fl!("common-display-external", inches = "27.2″ ", id = "DP-2")
+        );
         assert_eq!(all[2].short_name(), "HDMI-A-1");
         assert_eq!((all[0].scale, all[0].adapts), (150, Adapts::Always));
         assert_eq!(all[1].adaptive, Adaptive::Automatic);

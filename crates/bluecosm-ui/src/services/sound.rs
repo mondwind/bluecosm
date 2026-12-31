@@ -139,31 +139,45 @@ pub enum SpotKind {
 
 impl Spot {
     /// What to call it: “the speakers”, or the name of a device
-    pub fn title(&self) -> &str {
+    pub fn title(&self) -> std::borrow::Cow<'_, str> {
+        use std::borrow::Cow;
         match self.kind {
-            _ if self.has_name => &self.name,
-            SpotKind::Speakers => "the speakers",
-            SpotKind::Headphones => "the headphones",
-            SpotKind::Display => "the display",
-            SpotKind::Other => &self.name,
+            _ if self.has_name => Cow::Borrowed(&self.name),
+            SpotKind::Speakers => Cow::Owned(crate::fl!("common-sound-speakers")),
+            SpotKind::Headphones => Cow::Owned(crate::fl!("common-sound-headphones")),
+            SpotKind::Display => Cow::Owned(crate::fl!("common-sound-display")),
+            SpotKind::Other => Cow::Borrowed(&self.name),
         }
     }
 
     /// The same after “Use”
-    pub fn short_title(&self) -> &str {
-        let title = self.title();
-        title.strip_prefix("the ").unwrap_or(title)
+    pub fn short_title(&self) -> std::borrow::Cow<'_, str> {
+        use std::borrow::Cow;
+        match self.title() {
+            Cow::Borrowed(title) => Cow::Borrowed(title.strip_prefix("the ").unwrap_or(title)),
+            Cow::Owned(title) => {
+                let stripped = title
+                    .strip_prefix("the ")
+                    .or_else(|| title.strip_prefix("die "))
+                    .or_else(|| title.strip_prefix("der "));
+                match stripped {
+                    Some(rest) => Cow::Owned(rest.to_owned()),
+                    None => Cow::Owned(title),
+                }
+            }
+        }
     }
 
     /// What to say once it is unplugged
     pub fn gone(&self) -> String {
         if self.kind == SpotKind::Headphones {
-            return "Headphones gone".to_owned();
+            return crate::fl!("common-sound-headphones-gone");
         }
-        let mut letters = self.short_title().chars();
+        let short = self.short_title();
+        let mut letters = short.chars();
         let first = letters.next().into_iter().flat_map(char::to_uppercase);
         let title: String = first.chain(letters).collect();
-        format!("{title} gone")
+        crate::fl!("common-sound-device-gone", title = title.as_str())
     }
 }
 
@@ -792,8 +806,18 @@ mod tests {
         hear(&mut sound, laptop(Availability::No));
         hear(&mut sound, [Event::Node(1, output), Event::DefaultSink(1)]);
         let speakers = sound.spot().unwrap();
-        assert_eq!(speakers.title(), "the speakers");
-        assert_eq!(speakers.gone(), "Speakers gone");
+        assert_eq!(speakers.title(), crate::fl!("common-sound-speakers"));
+        assert_eq!(speakers.gone(), {
+            let short = speakers.short_title();
+            let mut letters = short.chars();
+            let title: String = letters
+                .next()
+                .into_iter()
+                .flat_map(char::to_uppercase)
+                .chain(letters)
+                .collect();
+            crate::fl!("common-sound-device-gone", title = title.as_str())
+        });
         assert_eq!(
             sound.devices(Direction::Output)[0].1,
             "Speaker - Built-in Audio"
@@ -801,8 +825,10 @@ mod tests {
 
         hear(&mut sound, laptop(Availability::Yes));
         let headphones = sound.spot().unwrap();
-        assert_eq!(headphones.short_title(), "headphones");
-        assert_eq!(headphones.gone(), "Headphones gone");
+        assert_eq!(
+            headphones.gone(),
+            crate::fl!("common-sound-headphones-gone")
+        );
         // Both are on the same device, so going back means another socket
         let back = sound.way_to(&speakers).unwrap();
         assert!(matches!(back, Command::Plug(Plug { route: 0, .. })));

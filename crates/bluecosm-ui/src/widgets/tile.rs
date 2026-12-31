@@ -44,15 +44,15 @@ const TURN: u64 = 280;
 /// The minus on a setting that can be taken away
 const MINUS: f32 = 18.0;
 
-pub struct Tile<'a, M> {
+pub struct Tile<M> {
     pub kit: Colors,
     /// What it shows now, and after a click
     pub icons: [Icon; 2],
     pub is_on: bool,
-    pub name: &'a str,
+    pub name: String,
     pub status: String,
     /// What a click on the icon does, in words
-    pub result: &'a str,
+    pub result: String,
     pub switch: M,
     pub list: Option<List<M>>,
     /// Whether a click takes it away
@@ -136,7 +136,7 @@ fn corners(leaf: f32) -> Radius {
     Radius::new(ROUND).top_right(turning).bottom_left(turning)
 }
 
-impl<M> Tile<'_, M> {
+impl<M> Tile<M> {
     /// The half at this place, and its area
     fn half(&self, bounds: Rectangle, half: Half) -> Rectangle {
         let width = if self.list.is_some() {
@@ -161,7 +161,7 @@ impl<M> Tile<'_, M> {
     }
 }
 
-impl<M: Clone> Widget<M, Theme, Renderer> for Tile<'_, M> {
+impl<M: Clone> Widget<M, Theme, Renderer> for Tile<M> {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<State>()
     }
@@ -378,7 +378,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tile<'_, M> {
                 visible,
             );
         };
-        write(self.name, NAME, kit.strong(), 14.5, words);
+        write(&self.name, NAME, kit.strong(), 14.5, words);
         // Quieter than the name, unless it lies on the accent colour
         let status = if is_split { 0.9 } else { mix(0.9, 1.0, on) };
         let status = mix(status, 0.0, next.max(inside));
@@ -393,15 +393,16 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tile<'_, M> {
         // colour of what comes next.
         let hint = |is_tinted| paint.hints[usize::from(is_tinted)];
         write(
-            self.result,
+            &self.result,
             STATUS,
             kit.font,
             30.0,
             hint(self.is_on == is_split).scale_alpha(next),
         );
         if let Some(list) = &self.list {
+            let fold_away = crate::fl!("common-tile-fold-away");
             let holds = if list.is_open {
-                "Fold away"
+                fold_away.as_str()
             } else {
                 &list.holds
             };
@@ -426,8 +427,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tile<'_, M> {
     }
 }
 
-impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
-    fn from(tile: Tile<'a, M>) -> Self {
+impl<'a, M: Clone + 'a> From<Tile<M>> for Element<'a, M> {
+    fn from(tile: Tile<M>) -> Self {
         Element::new(tile)
     }
 }

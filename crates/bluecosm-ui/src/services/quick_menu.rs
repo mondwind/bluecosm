@@ -73,7 +73,7 @@ struct State {
     icons: [Icon; 2],
     status: String,
     /// What a click does, in words
-    result: &'static str,
+    result: String,
     switch: Message,
 }
 
@@ -444,8 +444,16 @@ impl Menu {
         let options_shown = self.options_shown.at(self.now).clamp(0.0, 1.0);
         if self.options || options_shown > 0.0 {
             let rows = [
-                (Icon::Settings, "Add or remove settings", Message::Edit),
-                (Icon::Screenshot, "Take a screenshot", SCREENSHOT),
+                (
+                    Icon::Settings,
+                    crate::fl!("common-quick-edit"),
+                    Message::Edit,
+                ),
+                (
+                    Icon::Screenshot,
+                    crate::fl!("common-quick-take-screenshot"),
+                    SCREENSHOT,
+                ),
             ];
             let options = kit.popover(rows, options_shown);
             let behind = mouse_area(space().width(Length::Fill).height(Length::Fill))
@@ -477,16 +485,20 @@ impl Menu {
         column![
             named(
                 Icon::Power,
-                "Shut down",
+                crate::fl!("common-shut-down"),
                 Message::Open(&["cosmic-osd", "shutdown"])
             ),
             named(
                 Icon::Lock,
-                "Lock",
+                crate::fl!("common-lock"),
                 Message::Open(&["loginctl", "lock-session"])
             ),
             kit.symbol(&self.symbol, self.now, state, events),
-            named(Icon::Settings, "Settings", Message::Settings(Vec::new())),
+            named(
+                Icon::Settings,
+                crate::fl!("common-settings"),
+                Message::Settings(Vec::new())
+            ),
         ]
         .padding([0, 6])
         .into()
@@ -554,12 +566,12 @@ impl Menu {
         // The icon that shows it is on, and the one for off
         let state = |on: bool,
                      [lit, unlit]: [Icon; 2],
-                     status: &str,
-                     [off, turn_on]: [&'static str; 2],
+                     status: String,
+                     [off, turn_on]: [String; 2],
                      switch: Message| State {
             is_on: on,
             icons: if on { [lit, unlit] } else { [unlit, lit] },
-            status: status.to_owned(),
+            status,
             result: if on { off } else { turn_on },
             switch,
         };
@@ -569,9 +581,9 @@ impl Menu {
                 let on = wifi.is_some_and(|wifi| wifi.on);
                 let network = wifi.and_then(|wifi| wifi.connected.as_deref());
                 let status = if on {
-                    network.unwrap_or("Not connected")
+                    network.map_or_else(|| crate::fl!("common-not-connected"), str::to_owned)
                 } else {
-                    "Off"
+                    crate::fl!("common-off")
                 };
                 let icon = wifi.map_or(Icon::WifiOff, Wifi::icon);
                 let icons = if on {
@@ -580,7 +592,16 @@ impl Menu {
                     [Icon::Wifi, icon]
                 };
                 let switch = Message::Change(Change::Wifi(!on));
-                state(on, icons, status, ["Go offline", "Turn on"], switch)
+                state(
+                    on,
+                    icons,
+                    status,
+                    [
+                        crate::fl!("common-go-offline"),
+                        crate::fl!("common-turn-on"),
+                    ],
+                    switch,
+                )
             }
             Cell::Bluetooth => {
                 let bluetooth = self.system.bluetooth.as_ref();
@@ -589,9 +610,9 @@ impl Menu {
                     .filter(|_| on)
                     .and_then(|it| it.paired().find(|device| device.connected));
                 let status = match device {
-                    Some(device) => &device.name,
-                    None if on => "Not connected",
-                    None => "Off",
+                    Some(device) => device.name.clone(),
+                    None if on => crate::fl!("common-not-connected"),
+                    None => crate::fl!("common-off"),
                 };
                 let lit = if device.is_some() {
                     Icon::BluetoothConnected
@@ -600,7 +621,13 @@ impl Menu {
                 };
                 let icons = [lit, Icon::BluetoothOff];
                 let switch = Message::Change(Change::Bluetooth(!on));
-                state(on, icons, status, ["Turn off", "Turn on"], switch)
+                state(
+                    on,
+                    icons,
+                    status,
+                    [crate::fl!("common-turn-off"), crate::fl!("common-turn-on")],
+                    switch,
+                )
             }
             Cell::Keyboard => {
                 let light = self.system.keyboard;
@@ -612,69 +639,126 @@ impl Menu {
                 let level = light.filter(|_| !on).map_or(0, |light| light.max);
                 let icons = [Icon::KeyboardLight, Icon::KeyboardLightOff];
                 let switch = Message::Change(Change::KeyboardLight(level));
-                let status = status.map_or("Off", |(name, _)| name);
-                state(on, icons, status, ["Turn off", "Turn on"], switch)
+                let status = status.map_or_else(
+                    || crate::fl!("common-off"),
+                    |(name, _)| kbd_step_label(name),
+                );
+                state(
+                    on,
+                    icons,
+                    status,
+                    [crate::fl!("common-turn-off"), crate::fl!("common-turn-on")],
+                    switch,
+                )
             }
             Cell::Microphone => {
                 let on = self.sound.muted(Direction::Input) == Some(false);
                 let icons = [Icon::Microphone, Icon::MicrophoneOff];
-                let status = if on { "On" } else { "Muted" };
+                let status = if on {
+                    crate::fl!("common-on")
+                } else {
+                    crate::fl!("common-muted")
+                };
                 let switch = Message::Mute(Direction::Input);
-                state(on, icons, status, ["Mute", "Unmute"], switch)
+                state(
+                    on,
+                    icons,
+                    status,
+                    [
+                        crate::fl!("common-quick-mute"),
+                        crate::fl!("common-quick-unmute"),
+                    ],
+                    switch,
+                )
             }
             Cell::Quiet => {
                 let on = self.do_not_disturb;
                 let icons = [Icon::DoNotDisturb, Icon::Bell];
-                let status = if on { "Banners wait" } else { "Off" };
-                let results = ["Let banners in", "Hold banners back"];
+                let status = if on {
+                    crate::fl!("common-quick-banners-wait")
+                } else {
+                    crate::fl!("common-off")
+                };
+                let results = [
+                    crate::fl!("common-quick-banners-allow"),
+                    crate::fl!("common-quick-banners-hold"),
+                ];
                 state(on, icons, status, results, Message::DoNotDisturb)
             }
             Cell::DarkMode => {
                 let icons = [Icon::Dark, Icon::Brightness];
-                let status = if self.dark { "On" } else { "Off" };
-                let results = ["Turn light", "Turn dark"];
+                let status = if self.dark {
+                    crate::fl!("common-on")
+                } else {
+                    crate::fl!("common-off")
+                };
+                let results = [
+                    crate::fl!("common-quick-turn-light"),
+                    crate::fl!("common-quick-turn-dark"),
+                ];
                 state(self.dark, icons, status, results, Message::DarkMode)
             }
             Cell::Airplane => {
                 let on = self.system.airplane() == Some(true);
                 let icons = [Icon::Airplane, Icon::AirplaneOff];
-                let status = if on { "On" } else { "Off" };
+                let status = if on {
+                    crate::fl!("common-on")
+                } else {
+                    crate::fl!("common-off")
+                };
                 let switch = Message::Change(Change::Airplane(!on));
-                state(on, icons, status, ["Go online", "Go offline"], switch)
+                state(
+                    on,
+                    icons,
+                    status,
+                    [
+                        crate::fl!("common-go-online"),
+                        crate::fl!("common-go-offline"),
+                    ],
+                    switch,
+                )
             }
             Cell::Screenshot => {
                 let icons = [Icon::Screenshot; 2];
-                state(false, icons, "Of the screen", ["", "Take one"], SCREENSHOT)
+                state(
+                    false,
+                    icons,
+                    crate::fl!("common-quick-of-screen"),
+                    [String::new(), crate::fl!("common-quick-take-one")],
+                    SCREENSHOT,
+                )
             }
         }
     }
 
     /// What the list of a setting has, in a few words. None if it has no list.
     fn list_of(&self, cell: Cell) -> Option<(List, String)> {
-        let count = |count: usize, one: &str| match count {
-            1 => format!("1 {one}"),
-            count => format!("{count} {one}s"),
-        };
         Some(match cell {
             Cell::Wifi => {
                 let networks = &self.system.wifi.as_ref()?.networks;
                 let near = networks.iter().filter(|it| it.is_in_range()).count();
                 // They are only asked for once the list is open
                 let holds = if near == 0 {
-                    "Networks".to_owned()
+                    crate::fl!("common-quick-networks")
                 } else {
-                    count(near, "network")
+                    crate::fl!("common-quick-networks-count", count = near)
                 };
                 (List::Wifi, holds)
             }
             Cell::Bluetooth => {
                 let devices = self.system.bluetooth.as_ref()?.paired().count();
-                (List::Bluetooth, count(devices, "device"))
+                (
+                    List::Bluetooth,
+                    crate::fl!("common-quick-devices-count", count = devices),
+                )
             }
-            Cell::Keyboard => (List::KeyboardLight, "Brightness".to_owned()),
+            Cell::Keyboard => (List::KeyboardLight, crate::fl!("common-quick-brightness")),
             Cell::Microphone => {
                 let inputs = self.sound.devices(Direction::Input).len();
-                (List::Microphones, count(inputs, "input"))
+                (
+                    List::Microphones,
+                    crate::fl!("common-quick-inputs-count", count = inputs),
+                )
             }
             Cell::Quiet | Cell::DarkMode | Cell::Airplane | Cell::Screenshot => return None,
         })
@@ -712,7 +796,7 @@ impl Menu {
         };
         if self.editing {
             tile.icons[1] = tile.icons[0];
-            tile.result = "Take out";
+            tile.result = crate::fl!("common-quick-take-out");
             tile.switch = Message::Move(cell);
         }
         (tile.into(), content)
@@ -738,10 +822,20 @@ impl Menu {
                 let light = self.system.keyboard?;
                 let rows = light.choices().into_iter().map(|(name, level)| {
                     let choose = Message::Change(Change::KeyboardLight(level));
-                    rows_kit.choice(name, level == light.nearest(), End::Empty, choose)
+                    rows_kit.choice(
+                        &kbd_step_label(name),
+                        level == light.nearest(),
+                        End::Empty,
+                        choose,
+                    )
                 });
                 let settings = Message::Open(&["cosmic-settings", "keyboard"]);
-                Some(kit.list(rows.collect(), "Keyboard settings", settings, progress))
+                Some(kit.list(
+                    rows.collect(),
+                    crate::fl!("common-quick-kbd-settings"),
+                    settings,
+                    progress,
+                ))
             }
         }
     }
@@ -758,7 +852,12 @@ impl Menu {
             rows_kit.choice(&name, chosen, End::Empty, Message::Device(id))
         });
         let settings = Message::Settings(vec!["sound".to_owned()]);
-        kit.list(rows.collect(), "Sound settings", settings, progress)
+        kit.list(
+            rows.collect(),
+            crate::fl!("common-quick-sound-settings"),
+            settings,
+            progress,
+        )
     }
 }
 
@@ -775,14 +874,19 @@ fn networks(kit: Colors, wifi: &Wifi, progress: Option<f32>) -> Element<'_, Mess
         .peekable();
     let rows = if !wifi.on {
         let turn_on = Message::Change(Change::Wifi(true));
-        vec![rows_kit.choice("Turn on Wi-Fi", false, End::Empty, turn_on)]
+        vec![rows_kit.choice(
+            &crate::fl!("common-quick-turn-on-wifi"),
+            false,
+            End::Empty,
+            turn_on,
+        )]
     } else if networks.peek().is_none() {
-        vec![rows_kit.note("Looking for networks")]
+        vec![rows_kit.note(crate::fl!("common-quick-looking-networks"))]
     } else {
         let networks = networks.take(MOST).map(|network| {
             let join = Message::Change(Change::Network(network.clone()));
             let (end, message) = if network.connected {
-                (End::Action("Disconnect"), join)
+                (End::Action(crate::fl!("common-disconnect")), join)
             } else if network.needs_password() {
                 // The settings ask for the password
                 (End::Locked, settings(Some(&network.name)))
@@ -793,7 +897,12 @@ fn networks(kit: Colors, wifi: &Wifi, progress: Option<f32>) -> Element<'_, Mess
         });
         networks.collect()
     };
-    kit.list(rows, "Wi-Fi settings", settings(None), progress)
+    kit.list(
+        rows,
+        crate::fl!("common-quick-wifi-settings"),
+        settings(None),
+        progress,
+    )
 }
 
 fn bluetooth_devices(
@@ -804,14 +913,19 @@ fn bluetooth_devices(
     let rows_kit = progress.map_or(kit, |_| kit.inset());
     let rows = if !bluetooth.is_on() {
         let turn_on = Message::Change(Change::Bluetooth(true));
-        vec![rows_kit.choice("Turn on Bluetooth", false, End::Empty, turn_on)]
+        vec![rows_kit.choice(
+            &crate::fl!("common-quick-turn-on-bt"),
+            false,
+            End::Empty,
+            turn_on,
+        )]
     } else if bluetooth.paired().next().is_none() {
-        vec![rows_kit.note("No paired devices")]
+        vec![rows_kit.note(crate::fl!("common-quick-no-paired-bt"))]
     } else {
         let devices = bluetooth.paired().take(MOST).map(|device| {
             let connect = Message::Change(Change::Device(device.clone()));
             let end = if device.connected {
-                End::Action("Disconnect")
+                End::Action(crate::fl!("common-disconnect"))
             } else {
                 End::Empty
             };
@@ -820,14 +934,30 @@ fn bluetooth_devices(
         devices.collect()
     };
     let settings = Message::Settings(vec!["bluetooth".to_owned()]);
-    kit.list(rows, "Bluetooth settings", settings, progress)
+    kit.list(
+        rows,
+        crate::fl!("common-quick-bt-settings"),
+        settings,
+        progress,
+    )
 }
 
-fn mode_name(mode: Mode) -> &'static str {
+fn kbd_step_label(name: &str) -> String {
+    match name {
+        "Off" => crate::fl!("common-off"),
+        "On" => crate::fl!("common-on"),
+        "Low" => crate::fl!("common-quick-kbd-low"),
+        "Medium" => crate::fl!("common-quick-kbd-medium"),
+        "High" => crate::fl!("common-quick-kbd-high"),
+        other => other.to_owned(),
+    }
+}
+
+fn mode_name(mode: Mode) -> String {
     match mode {
-        Mode::Saver => "Saver",
-        Mode::Balanced => "Balanced",
-        Mode::Performance => "Fast",
+        Mode::Saver => crate::fl!("common-quick-mode-saver"),
+        Mode::Balanced => crate::fl!("common-quick-mode-balanced"),
+        Mode::Performance => crate::fl!("common-quick-mode-fast"),
     }
 }
 

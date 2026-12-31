@@ -159,7 +159,7 @@ pub fn choose_named(mode: Mode, name: &str) -> Result<(), String> {
     let bundle = bundles
         .iter()
         .find(|bundle| bundle.mode == mode && bundle.name == name)
-        .ok_or_else(|| format!("There is no theme “{name}” any more."))?;
+        .ok_or_else(|| crate::fl!("common-error-theme-missing", name = name))?;
     choose(&bundle.slug)
 }
 
@@ -218,7 +218,7 @@ pub fn import(file: &Path, name: &str) -> Result<(), String> {
     }
     let words = fs::read_to_string(file).map_err(|why| why.to_string())?;
     let parts: ThemeBuilder =
-        ron::from_str(&words).map_err(|_| "This file isn’t a COSMIC theme.".to_owned())?;
+        ron::from_str(&words).map_err(|_| crate::fl!("common-error-theme-invalid"))?;
     say(store.import_theme_builder(&parts, name)).map(drop)
 }
 

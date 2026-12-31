@@ -280,7 +280,7 @@ impl Colors {
         if rows.is_empty() {
             return column![
                 self.under(field),
-                self.centered(None, "Nothing matches that.")
+                self.centered(None, crate::fl!("common-gallery-empty"))
             ]
             .into();
         }
@@ -309,7 +309,7 @@ impl Colors {
         };
         let customize = {
             let words = row![
-                self.words("Customize", MEDIUM, self.accent),
+                self.words(crate::fl!("common-gallery-customize"), MEDIUM, self.accent),
                 self.sized(Icon::ChevronRight, self.accent, 14.0)
             ]
             .spacing(4)
@@ -408,7 +408,7 @@ impl Colors {
         message: M,
     ) -> Element<'a, M> {
         let end: Element<'a, M> = match chip {
-            Chip::Auto => self.words("Auto", MEDIUM, self.quiet),
+            Chip::Auto => self.words(crate::fl!("common-auto"), MEDIUM, self.quiet),
             Chip::Color(color) => container(space())
                 .width(40)
                 .height(22)
@@ -451,7 +451,7 @@ impl Colors {
     /// The same in another colour
     pub(crate) fn ink_button<'a, M: Clone + 'a>(
         self,
-        words: &'a str,
+        words: impl iced::widget::text::IntoFragment<'a>,
         ink: Color,
         message: M,
     ) -> Element<'a, M> {
@@ -507,9 +507,9 @@ impl Colors {
     ) -> Element<'a, M> {
         let line = Dots::new(value, most, self.accent, self.dots, self.text, on_change).on_page();
         let line = row![
-            self.words("less", 11.5, self.quiet),
+            self.words(crate::fl!("common-less"), 11.5, self.quiet),
             line,
-            self.words("more", 11.5, self.quiet),
+            self.words(crate::fl!("common-more"), 11.5, self.quiet),
         ];
         self.line_row(None, (name, 112.0), line, 40.0)
     }
@@ -524,10 +524,14 @@ impl Colors {
         back: Option<M>,
     ) -> Element<'a, M> {
         let back = back.map(|back| {
-            button(self.words("Back to now", MEDIUM, self.accent))
-                .on_press(back)
-                .padding(0)
-                .style(|_: &Theme, _| button::Style::default())
+            button(self.words(
+                crate::fl!("common-gallery-back-to-now"),
+                MEDIUM,
+                self.accent,
+            ))
+            .on_press(back)
+            .padding(0)
+            .style(|_: &Theme, _| button::Style::default())
         });
         let top = row![container(self.words(words, MEDIUM, self.quiet)).width(Length::Fill)]
             .push(back)
@@ -699,7 +703,7 @@ impl Colors {
     ) -> Element<'a, M> {
         let button = {
             let words = row![
-                self.words("Next now", MEDIUM, self.accent),
+                self.words(crate::fl!("common-gallery-next-now"), MEDIUM, self.accent),
                 self.sized(Icon::Next, self.accent, 13.0)
             ]
             .spacing(6)
@@ -827,12 +831,13 @@ impl Colors {
         (cancel, add): (M, Option<M>),
     ) -> Element<'a, M> {
         let line = Dots::hues(hue.round() as u32 % 360, color, on_hue);
-        let words = container(self.field("Colour", words).on_change(on_words)).width(104);
+        let colour = crate::fl!("common-gallery-colour");
+        let words = container(self.field(&colour, words).on_change(on_words)).width(104);
         let bottom = row![
             words,
             space().width(Length::Fill),
-            self.pill("Cancel", Pill::Plain, Some(cancel)),
-            self.pill("Add", Pill::Main, add),
+            self.pill(crate::fl!("common-cancel"), Pill::Plain, Some(cancel)),
+            self.pill(crate::fl!("common-add"), Pill::Main, add),
         ]
         .spacing(8)
         .align_y(Alignment::Center);

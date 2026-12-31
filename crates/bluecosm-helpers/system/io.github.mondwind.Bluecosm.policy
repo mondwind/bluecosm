@@ -11,7 +11,9 @@
 
   <action id="io.github.mondwind.Bluecosm.status">
     <description>Read the system versions</description>
+    <description xml:lang="de">Systemversionen auslesen</description>
     <message>Authentication is required to read the system versions</message>
+    <message xml:lang="de">Zum Auslesen der Systemversionen ist eine Legitimierung erforderlich</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
@@ -23,7 +25,9 @@
 
   <action id="io.github.mondwind.Bluecosm.check">
     <description>Look for a system update</description>
+    <description xml:lang="de">Nach einem Systemupdate suchen</description>
     <message>Authentication is required to look for a system update</message>
+    <message xml:lang="de">Zum Suchen nach einem Systemupdate ist eine Legitimierung erforderlich</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
@@ -35,7 +39,9 @@
 
   <action id="io.github.mondwind.Bluecosm.rollback">
     <description>Change which system version starts next</description>
+    <description xml:lang="de">Ändern, welche Systemversion als Nächstes startet</description>
     <message>Authentication is required to change which system version starts next</message>
+    <message xml:lang="de">Zum Ändern der nächsten Systemversion ist eine Legitimierung erforderlich</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
@@ -47,7 +53,9 @@
 
   <action id="io.github.mondwind.Bluecosm.rollback-and-pause">
     <description>Change which system version starts next and pause automatic updates</description>
+    <description xml:lang="de">Nächste Systemversion ändern und automatische Updates pausieren</description>
     <message>Authentication is required to roll back and pause automatic updates</message>
+    <message xml:lang="de">Zum Zurücksetzen und Pausieren automatischer Updates ist eine Legitimierung erforderlich</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
@@ -59,7 +67,9 @@
 
   <action id="io.github.mondwind.Bluecosm.updates-on">
     <description>Turn automatic updates on</description>
+    <description xml:lang="de">Automatische Updates aktivieren</description>
     <message>Authentication is required to turn automatic updates on</message>
+    <message xml:lang="de">Zum Aktivieren automatischer Updates ist eine Legitimierung erforderlich</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
@@ -71,7 +81,9 @@
 
   <action id="io.github.mondwind.Bluecosm.updates-off">
     <description>Turn automatic updates off</description>
+    <description xml:lang="de">Automatische Updates deaktivieren</description>
     <message>Authentication is required to turn automatic updates off</message>
+    <message xml:lang="de">Zum Deaktivieren automatischer Updates ist eine Legitimierung erforderlich</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
@@ -83,7 +95,9 @@
 
   <action id="io.github.mondwind.Bluecosm.virtual-machines-on">
     <description>Turn virtual machines on</description>
+    <description xml:lang="de">Virtuelle Maschinen aktivieren</description>
     <message>Authentication is required to turn virtual machines on</message>
+    <message xml:lang="de">Zum Aktivieren virtueller Maschinen ist eine Legitimierung erforderlich</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
@@ -95,7 +109,9 @@
 
   <action id="io.github.mondwind.Bluecosm.virtual-machines-off">
     <description>Turn virtual machines off</description>
+    <description xml:lang="de">Virtuelle Maschinen deaktivieren</description>
     <message>Authentication is required to turn virtual machines off</message>
+    <message xml:lang="de">Zum Deaktivieren virtueller Maschinen ist eine Legitimierung erforderlich</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
@@ -107,7 +123,9 @@
 
   <action id="io.github.mondwind.Bluecosm.bluetooth-on">
     <description>Turn Bluetooth on</description>
+    <description xml:lang="de">Bluetooth einschalten</description>
     <message>Authentication is required to turn Bluetooth on</message>
+    <message xml:lang="de">Zum Einschalten von Bluetooth ist eine Legitimierung erforderlich</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>

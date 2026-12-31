@@ -815,7 +815,7 @@ impl Colors {
     pub(crate) fn line_row<'a, M: 'a>(
         self,
         start: Option<(Element<'a, M>, f32)>,
-        (name, width): (&'a str, f32),
+        (name, width): (impl text::IntoFragment<'a>, f32),
         line: Row<'a, M>,
         height: f32,
     ) -> Element<'a, M> {
@@ -933,7 +933,11 @@ impl Colors {
     }
 
     /// Words in the middle, where rows would be
-    pub fn centered<'a, M: 'a>(self, icon: Option<Icon>, words: &'a str) -> Element<'a, M> {
+    pub fn centered<'a, M: 'a>(
+        self,
+        icon: Option<Icon>,
+        words: impl text::IntoFragment<'a>,
+    ) -> Element<'a, M> {
         let content = row![]
             .push(icon.map(|icon| self.sized(icon, self.quiet, 15.0)))
             .push(self.words(words, 13.0, self.quiet))
@@ -1097,7 +1101,7 @@ impl Colors {
     }
 
     /// A field to type in, with a line around it that lights up while you type
-    pub fn field<'a, M: Clone + 'a>(self, hint: &'a str, words: &'a str) -> Field<'a, M> {
+    pub fn field<'a, M: Clone + 'a>(self, hint: &str, words: &'a str) -> Field<'a, M> {
         let input = self
             .input(hint, words)
             .padding(iced::padding::vertical(9).left(10).right(10))
@@ -1344,12 +1348,17 @@ impl Colors {
         let (words, icon, ink, up) = match address.copied {
             Some(shown) => {
                 let ink = between(behind, self.accent, shown);
-                ("Copied", self.sized(Icon::Check, ink, 12.0), ink, shown)
+                (
+                    crate::fl!("common-copied"),
+                    self.sized(Icon::Check, ink, 12.0),
+                    ink,
+                    shown,
+                )
             }
             None => {
                 let ink = between(self.quiet, self.text, pointed);
                 let icon = self.sized(Icon::Copy, between(behind, self.quiet, pointed), 12.0);
-                (address.words, icon, ink, 1.0)
+                (address.words.to_owned(), icon, ink, 1.0)
             }
         };
         let content = row![self.words(words, SMALL, ink), icon]
@@ -1423,9 +1432,11 @@ impl Colors {
                 leave,
                 disconnect,
             } => {
+                let disconnect_label = crate::fl!("common-disconnect");
+                let connected_label = crate::fl!("common-connected");
                 let room = self
-                    .width("Disconnect", MEDIUM)
-                    .max(self.width("Connected", MEDIUM))
+                    .width(&disconnect_label, MEDIUM)
+                    .max(self.width(&connected_label, MEDIUM))
                     + if self.has_red_accent() { 36.0 } else { 16.0 };
                 let (ink, fill) = self.danger_paint();
                 let word = |words| {
@@ -1436,10 +1447,10 @@ impl Colors {
                 };
                 let connected = between(self.quiet, behind, pointed);
                 let disconnect_words =
-                    self.danger_words("Disconnect", MEDIUM, ink.scale_alpha(pointed));
+                    self.danger_words(disconnect_label, MEDIUM, ink.scale_alpha(pointed));
                 let fill = fill.map(|fill| fill.scale_alpha(pointed));
                 let words = stack![
-                    word(self.words("Connected", MEDIUM, connected)),
+                    word(self.words(connected_label, MEDIUM, connected)),
                     word(disconnect_words).style(move |_: &Theme| filled(fill, 14.0)),
                 ];
                 let press = button(words)
@@ -1454,22 +1465,20 @@ impl Colors {
                     .into(),
             ),
             Status::Failed { retry, shake } => {
+                let didnt = crate::fl!("common-didnt-connect");
+                let try_again = crate::fl!("common-try-again");
                 let room = self
-                    .width("Didn’t connect", MEDIUM)
-                    .max(self.width("Try again", MEDIUM));
-                let word = |words, color, shake: f32| {
+                    .width(&didnt, MEDIUM)
+                    .max(self.width(&try_again, MEDIUM));
+                let word = |words: String, color, shake: f32| {
                     container(self.words(words, MEDIUM, color))
                         .align_right(room + 16.0)
                         .center_y(28)
                         .padding(iced::padding::left(8.0 + shake).right(8.0 - shake))
                 };
                 let words = stack![
-                    word(
-                        "Didn’t connect",
-                        self.danger.scale_alpha(1.0 - state.pointed),
-                        shake
-                    ),
-                    word("Try again", self.accent.scale_alpha(state.pointed), 0.0),
+                    word(didnt, self.danger.scale_alpha(1.0 - state.pointed), shake),
+                    word(try_again, self.accent.scale_alpha(state.pointed), 0.0),
                 ];
                 let press = button(words)
                     .on_press(retry)
@@ -1479,10 +1488,12 @@ impl Colors {
             }
             Status::Joinable(join) if state.pointed > 0.0 => {
                 let color = between(behind, self.accent, state.pointed);
-                let press = button(container(self.words("Connect", MEDIUM, color)).center_y(28))
-                    .on_press(join)
-                    .padding([0, 8])
-                    .style(|_: &Theme, _| button::Style::default());
+                let press = button(
+                    container(self.words(crate::fl!("common-connect"), MEDIUM, color)).center_y(28),
+                )
+                .on_press(join)
+                .padding([0, 8])
+                .style(|_: &Theme, _| button::Style::default());
                 Some(press.into())
             }
             Status::Joinable(_) => None,

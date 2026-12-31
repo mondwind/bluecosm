@@ -42,32 +42,32 @@ impl Role {
         Self::Text,
     ];
 
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Self::Web => "Web browser",
-            Self::Files => "File manager",
-            Self::Mail => "Mail client",
-            Self::Music => "Music",
-            Self::Video => "Video",
-            Self::Photos => "Photos",
-            Self::Calendar => "Calendar",
-            Self::Terminal => "Terminal",
-            Self::Text => "Text Editor",
+            Self::Web => crate::fl!("common-role-web"),
+            Self::Files => crate::fl!("common-role-files"),
+            Self::Mail => crate::fl!("common-role-mail"),
+            Self::Music => crate::fl!("common-role-music"),
+            Self::Video => crate::fl!("common-role-video"),
+            Self::Photos => crate::fl!("common-role-photos"),
+            Self::Calendar => crate::fl!("common-role-calendar"),
+            Self::Terminal => crate::fl!("common-role-terminal"),
+            Self::Text => crate::fl!("common-role-text"),
         }
     }
 
     /// What it opens
-    pub fn things(self) -> &'static str {
+    pub fn things(self) -> String {
         match self {
-            Self::Web => "Links",
-            Self::Files => "Folders",
-            Self::Mail => "Mail links",
-            Self::Music => "Music",
-            Self::Video => "Videos",
-            Self::Photos => "Photos",
-            Self::Calendar => "Calendar files",
-            Self::Terminal => "The terminal shortcut",
-            Self::Text => "Text files",
+            Self::Web => crate::fl!("common-role-things-web"),
+            Self::Files => crate::fl!("common-role-things-files"),
+            Self::Mail => crate::fl!("common-role-things-mail"),
+            Self::Music => crate::fl!("common-role-things-music"),
+            Self::Video => crate::fl!("common-role-things-video"),
+            Self::Photos => crate::fl!("common-role-things-photos"),
+            Self::Calendar => crate::fl!("common-role-things-calendar"),
+            Self::Terminal => crate::fl!("common-role-things-terminal"),
+            Self::Text => crate::fl!("common-role-things-text"),
         }
     }
 
