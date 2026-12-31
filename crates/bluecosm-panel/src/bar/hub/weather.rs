@@ -300,8 +300,15 @@ impl Bar {
         let line = container(line).padding(iced::padding::left(28).bottom(5));
 
         let say = |words: String| {
-            let words = container(kit.words(words, BODY, kit.quiet_color()));
-            words.padding(iced::padding::left(28)).center_y(ROW).into()
+            let words = text(words)
+                .size(BODY)
+                .font(kit.font())
+                .color(kit.quiet_color())
+                .wrapping(text::Wrapping::Word);
+            container(words)
+                .width(Length::Fill)
+                .padding(iced::padding::left(28).top(8).bottom(8))
+                .into()
         };
         let found: Element<'_, Message> = match &weather.places {
             _ if weather.asks => say(fl!("panel-hub-weather-searching")),

@@ -99,7 +99,7 @@ const ROOMY: f32 = 660.0;
 /// With less room than this, a page has some things below each other
 const TIGHT: f32 = 450.0;
 /// So much room there has to be for the long names of tabs next to the title
-const ROOM_FOR_TABS: f32 = 540.0;
+const ROOM_FOR_TABS: f32 = 600.0;
 /// And for three of them after a long title
 const ROOM_FOR_MORE_TABS: f32 = 640.0;
 /// The same for the whole names of two displays

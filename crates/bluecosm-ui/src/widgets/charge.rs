@@ -539,10 +539,22 @@ impl Colors {
         mode: ModeRow<'a, M>,
         formats: &Formats,
     ) -> Element<'a, M> {
-        let (icon, note) = match mode.mode {
-            Mode::Saver => (Icon::Leaf, crate::fl!("common-charge-mode-saver")),
-            Mode::Balanced => (Icon::Scale, crate::fl!("common-charge-mode-balanced")),
-            Mode::Performance => (Icon::Zap, crate::fl!("common-charge-mode-fast")),
+        let (icon, title, note) = match mode.mode {
+            Mode::Saver => (
+                Icon::Leaf,
+                crate::fl!("common-charge-mode-name-saver"),
+                crate::fl!("common-charge-mode-saver"),
+            ),
+            Mode::Balanced => (
+                Icon::Scale,
+                crate::fl!("common-charge-mode-name-balanced"),
+                crate::fl!("common-charge-mode-balanced"),
+            ),
+            Mode::Performance => (
+                Icon::Zap,
+                crate::fl!("common-charge-mode-name-fast"),
+                crate::fl!("common-charge-mode-fast"),
+            ),
         };
         let on = mode.on;
         let ink = if on { self.accent } else { self.quiet };
@@ -558,7 +570,7 @@ impl Colors {
             space().width(CHECK).into()
         };
         let words = column![
-            self.words(mode.mode.name(), TEXT, self.text),
+            self.words(title, TEXT, self.text),
             self.several(note, SMALL, self.quiet)
         ]
         .spacing(2)
