@@ -132,14 +132,14 @@ COSMIC's own panel should not run at the same edge. "Show keys while Super is he
 `bluecosm-lock` runs for as long as the session and waits for the system to lock the screen: with the
 shortcut, when nobody was there for a while, or before the computer sleeps. `bluecosm-lock now` locks too.
 
-- It shows the time, how far the day is and what comes next, the song that plays, and how many notifications
+- It shows the time, how far the day is, the song that plays, and how many notifications
   are new. It shows no words of theirs, and nothing about them in Do Not Disturb.
 - Just type the password. It is checked by the same rules as in COSMIC's lock screen (`cosmic-greeter` in
   PAM), so fingers and security keys that work there work here. After five wrong ones in a row it waits for
   half a minute.
 - If those rules ask for more, such as a code or a security key, the question shows in place of "Type your
   password".
-- It never opens calendars itself. `bluecosm-saver --coming` does, and gives it only times.
+- It stays offline and never downloads calendars.
 - The compositor keeps the screen locked, not this program. If it crashes, nothing can be seen, and it is
   back and locked at once. If it keeps crashing, COSMIC's lock screen takes over.
 - On the way out, the clock moves to its place in the panel.

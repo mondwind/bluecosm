@@ -135,7 +135,7 @@ fn homebrew_installed(casks: &Path, bin: &Path, cask: &str, binary: Option<&str>
 }
 
 pub async fn list() -> Result<Vec<Entry>, Error> {
-    blocking("Could not read the installed apps", || {
+    blocking(Error::InstalledApps, || {
         let mut installed = Vec::new();
         let mut succeeded = 0usize;
         let mut first_error = None;
@@ -227,10 +227,8 @@ pub async fn remove(app: App, place: Place) -> Result<(), Error> {
                 if !present {
                     continue;
                 }
-                if let Err(Error::Failed(msg)) =
-                    run("flatpak", &["uninstall", scope.option(), "-y", id]).await
-                {
-                    errors.push(msg);
+                if let Err(err) = run("flatpak", &["uninstall", scope.option(), "-y", id]).await {
+                    errors.push(err.to_string());
                 }
             }
             if errors.is_empty() {
@@ -245,13 +243,13 @@ pub async fn remove(app: App, place: Place) -> Result<(), Error> {
 
 /// Runs calls to Flatpak's library, which wait for the disk, away from the window
 pub async fn blocking<T: Send + 'static>(
-    failure: &'static str,
+    wrap: impl FnOnce(String) -> Error + Send + 'static,
     work: impl FnOnce() -> Result<T, libflatpak::glib::Error> + Send + 'static,
 ) -> Result<T, Error> {
     match tokio::task::spawn_blocking(work).await {
         Ok(Ok(value)) => Ok(value),
-        Ok(Err(error)) => Err(Error::Failed(format!("{failure}: {}", error.message()))),
-        Err(error) => Err(Error::Failed(format!("{failure}: {error}"))),
+        Ok(Err(error)) => Err(wrap(error.message().to_string())),
+        Err(error) => Err(wrap(error.to_string())),
     }
 }
 
@@ -269,9 +267,7 @@ pub async fn virtual_machines() -> Option<bool> {
 pub async fn set_virtual_machines(on: bool) -> (Option<bool>, Option<Error>) {
     // They would keep running, with nothing left to control them
     let error = if !on && has_running_machines().await {
-        Some(Error::Failed(
-            "Shut down your virtual machines first, then switch this off.".to_owned(),
-        ))
+        Some(Error::VirtualMachinesRunning)
     } else {
         let action = if on {
             HelperAction::VirtualMachinesOn

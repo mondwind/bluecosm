@@ -416,7 +416,7 @@ pub async fn add(new: New) -> zbus::Result<()> {
         return Err(why);
     }
     let made = give_picture(&path, move || {
-        draw(&new.full, new.color).ok_or_else(|| failed("Could not draw avatar image"))
+        draw(&new.full, new.color).ok_or_else(|| failed(crate::fl!("common-error-draw-avatar")))
     });
     if let Err(why) = made.await {
         eprintln!("The new account has no picture: {why}");
@@ -451,8 +451,12 @@ mod tests {
 
     #[test]
     fn knows_what_can_be_a_username() {
-        assert!(is_username("sam-2"));
-        for name in ["", "2sam", "Sam", "sam lind", "-sam", "sam\n"] {
+        for name in ["sam-2", "john.doe", "alice_b", "_admin", "j.smith_2-a"] {
+            assert!(is_username(name), "{name}");
+        }
+        for name in [
+            "", ".", "..", ".sam", "2sam", "Sam", "sam lind", "-sam", "sam\n",
+        ] {
             assert!(!is_username(name), "{name}");
         }
         assert!(!is_username(&"a".repeat(32)));

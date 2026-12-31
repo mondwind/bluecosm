@@ -80,13 +80,35 @@ pub struct Prompt {
     pub words: String,
     /// Whether nobody may see the answer
     pub is_hidden: bool,
+    /// Whether the PAM worker recognized this as the standard localized password prompt.
+    pub is_password: bool,
+}
+
+/// Trims surrounding whitespace, trailing ASCII/fullwidth colons (and space before them), and
+/// lowercases for locale-safe prompt comparisons.
+pub fn normalize_prompt(words: &str) -> String {
+    let trimmed = words.trim();
+    let without_colon = trimmed.trim_end_matches([':', '：']).trim_end();
+    without_colon.to_lowercase()
+}
+
+fn is_english_password(words: &str) -> bool {
+    let normalized = normalize_prompt(words);
+    normalized.is_empty() || normalized == "password"
 }
 
 impl Prompt {
     /// Whether it wants the password.
     pub fn is_password(&self) -> bool {
-        let words = self.words.trim_end_matches(':');
-        self.is_hidden && (words.is_empty() || words.eq_ignore_ascii_case("password"))
+        self.is_hidden && (self.is_password || is_english_password(&self.words))
+    }
+
+    /// Whether it wants the password, also matching a localized password word from the UI catalog.
+    pub fn is_password_with(&self, localized_word: &str) -> bool {
+        self.is_password()
+            || (self.is_hidden
+                && !localized_word.is_empty()
+                && normalize_prompt(&self.words) == normalize_prompt(localized_word))
     }
 }
 
@@ -141,9 +163,18 @@ impl From<WorkerResult> for Result<(), Refusal> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WorkerEvent {
-    Asks { words: String, is_hidden: bool },
-    Tells { words: String },
-    Decided { result: WorkerResult },
+    Asks {
+        words: String,
+        is_hidden: bool,
+        #[serde(default)]
+        is_password: bool,
+    },
+    Tells {
+        words: String,
+    },
+    Decided {
+        result: WorkerResult,
+    },
 }
 
 #[cfg(test)]
@@ -166,12 +197,17 @@ mod tests {
 
     #[test]
     fn knows_which_question_wants_the_password() {
-        let prompt = |words: &str, is_hidden| Prompt {
+        let prompt = |words: &str, is_hidden, is_password| Prompt {
             words: words.to_owned(),
             is_hidden,
+            is_password,
         };
-        assert!(prompt("Password:", true).is_password());
-        assert!(!prompt("Password:", false).is_password());
-        assert!(!prompt("Verification code:", true).is_password());
+        assert!(prompt("Password:", true, false).is_password());
+        assert!(prompt("Passwort:", true, true).is_password());
+        assert!(prompt("Passwort:", true, false).is_password_with("passwort"));
+        assert!(prompt("Mot de passe :", true, false).is_password_with("mot de passe"));
+        assert!(!prompt("Password:", false, true).is_password());
+        assert!(!prompt("Verification code:", true, false).is_password());
+        assert!(!prompt("Verification code:", true, false).is_password_with("passwort"));
     }
 }

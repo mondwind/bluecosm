@@ -6,7 +6,7 @@ use std::time::Instant;
 use bluecosm_core::attempt::Line;
 use bluecosm_core::locale::region::Formats;
 use bluecosm_core::system::leftovers::{self, Leftovers, Room, size};
-use bluecosm_core::system::updates::{self, Error, Status, Version};
+use bluecosm_core::system::updates::{self, Error, RollbackOutcome, Status, Version};
 use bluecosm_ui::kit::Colors;
 use bluecosm_ui::motion::{Motion, Shown};
 use bluecosm_ui::widgets::page::{Group, Pill};
@@ -50,7 +50,7 @@ pub enum Message {
     Rollback,
     RollbackAndPause,
     Refreshed(Read),
-    RolledBack(Read, bool),
+    RolledBack(Box<Result<RollbackOutcome, Error>>),
     Automatic(bool),
     AutomaticIs(bool, Option<Error>),
     Restart,
@@ -203,8 +203,10 @@ impl State {
     }
 
     fn complain(&mut self, error: Option<Error>) {
-        if let Some(Error::Failed(why)) = error {
-            self.problem = Some(why);
+        if let Some(error) = error
+            && error != Error::Cancelled
+        {
+            self.problem = Some(bluecosm_ui::format_system_error(&error));
         }
     }
 
@@ -271,17 +273,28 @@ impl State {
             Message::Rollback => return self.work(Busy::GoingBack, updates::rollback(), now),
             Message::RollbackAndPause => {
                 self.begin(Busy::GoingBack, now);
-                return Task::perform(updates::rollback_and_pause(), |result| match result {
-                    Ok((status, automatic)) => Message::RolledBack(Box::new(Ok(status)), automatic),
-                    Err(err) => Message::RolledBack(Box::new(Err(err)), true),
+                return Task::perform(updates::rollback_and_pause(), |result| {
+                    Message::RolledBack(Box::new(result))
                 });
             }
             Message::Refreshed(status) => self.settle(*status),
-            Message::RolledBack(status, automatic) => {
-                let ok = status.is_ok();
-                self.settle(*status);
-                if ok {
-                    self.automatic = automatic;
+            Message::RolledBack(result) => {
+                self.busy = None;
+                match *result {
+                    Ok(outcome) => {
+                        self.status = Some(outcome.status);
+                        self.automatic = outcome.automatic;
+                        if let Some(pause_error) = outcome.pause_error
+                            && pause_error != Error::Cancelled
+                        {
+                            let why = bluecosm_ui::format_system_error(&pause_error);
+                            self.problem = Some(crate::fl!(
+                                "settings-rollback-pause-failed",
+                                why = why.as_str()
+                            ));
+                        }
+                    }
+                    Err(error) => self.complain(Some(error)),
                 }
             }
             Message::Automatic(on) => {
@@ -859,5 +872,27 @@ mod tests {
         assert_eq!(state.problem, None);
         state.complain(Some(Error::Failed("No network".to_owned())));
         assert_eq!(state.problem.as_deref(), Some("No network"));
+    }
+
+    #[test]
+    fn keeps_queued_rollback_when_only_pausing_fails() {
+        let mut state = State::new();
+        let outcome = RollbackOutcome {
+            status: Status {
+                rollback_queued: true,
+                ..Status::default()
+            },
+            automatic: true,
+            pause_error: Some(Error::Failed("polkit denied".to_owned())),
+        };
+        let _ = state.update(Message::RolledBack(Box::new(Ok(outcome))), Instant::now());
+        assert!(state.status.as_ref().is_some_and(|s| s.rollback_queued));
+        assert!(state.automatic);
+        assert!(
+            state
+                .problem
+                .as_deref()
+                .is_some_and(|p| p.contains("polkit denied"))
+        );
     }
 }

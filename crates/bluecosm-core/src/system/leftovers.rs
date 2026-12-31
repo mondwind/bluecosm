@@ -69,7 +69,7 @@ impl Room {
 }
 
 pub async fn find() -> Result<Leftovers, Error> {
-    let runtimes = blocking("Could not look for unused Flatpak parts", || {
+    let runtimes = blocking(Error::UnusedFlatpaks, || {
         let mut runtimes = Vec::new();
         for scope in Scope::ALL {
             let unused = scope.open()?.list_unused_refs(None, Cancellable::NONE)?;

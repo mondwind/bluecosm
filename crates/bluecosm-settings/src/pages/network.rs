@@ -66,7 +66,7 @@ pub enum Message {
     Chosen(Result<Option<PathBuf>, String>),
     Device(String),
     Import,
-    Imported(Result<String, String>, bool),
+    Imported(Result<String, network::ImportError>, bool),
 }
 
 /// What is open under a row
@@ -400,8 +400,20 @@ impl State {
                 return Task::done(crate::Message::Changed);
             }
             Message::Imported(Err(why), _) => {
+                let detail = match why {
+                    network::ImportError::ReadFile(detail) => {
+                        crate::fl!("settings-network-vpn-err-read", detail = detail.as_str())
+                    }
+                    network::ImportError::StartNmcli(detail) => {
+                        crate::fl!("settings-network-vpn-err-start", detail = detail.as_str())
+                    }
+                    network::ImportError::MissingId => {
+                        crate::fl!("settings-network-vpn-err-missing-id")
+                    }
+                    network::ImportError::Nmcli(detail) => detail,
+                };
                 self.complain(
-                    crate::fl!("settings-network-vpn-add-error", why = why.as_str()),
+                    crate::fl!("settings-network-vpn-add-error", why = detail.as_str()),
                     now,
                 );
             }

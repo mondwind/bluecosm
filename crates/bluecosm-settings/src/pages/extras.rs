@@ -109,8 +109,10 @@ impl State {
     }
 
     fn complain(&mut self, error: Option<Error>) {
-        if let Some(Error::Failed(why)) = error {
-            self.problem = Some(why);
+        if let Some(error) = error
+            && error != Error::Cancelled
+        {
+            self.problem = Some(bluecosm_ui::format_system_error(&error));
         }
     }
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Starts Bluecosm's panel and target inside the Bluecosm session.
-# Falls back to stock COSMIC's panel if Bluecosm's keeps crashing.
+# Restarts Bluecosm's panel with exponential backoff if it crashes so panel and
+# org.freedesktop.Notifications stay Bluecosm-native without falling back to COSMIC.
 set -uo pipefail
 
 if command -v systemctl > /dev/null; then
@@ -8,21 +9,27 @@ if command -v systemctl > /dev/null; then
 fi
 
 panel=
-trap '[[ -z "${panel}" ]] || kill "${panel}" 2>/dev/null; exit 0' TERM INT HUP
+waiter=
+trap '[[ -z "${panel}" ]] || kill "${panel}" 2>/dev/null; [[ -z "${waiter}" ]] || kill "${waiter}" 2>/dev/null; exit 0' TERM INT HUP
 
-crashes=()
+pause=1
+max_pause=30
 while true; do
+    started=${SECONDS}
     /usr/bin/bluecosm-panel "$@" &
     panel=$!
     wait "${panel}" && exit 0
-    now=${SECONDS}
-    crashes+=("${now}")
-    if ((${#crashes[@]} >= 4 && now - crashes[-4] < 60)); then
-        echo "Bluecosm's panel keeps crashing, so COSMIC's takes over." >&2
-        if command -v systemctl > /dev/null; then
-            systemctl --user stop --no-block bluecosm-dock.service 2> /dev/null || true
-        fi
-        exec /usr/bin/cosmic-panel "$@"
+    panel=
+    if ((SECONDS - started >= 60)); then
+        pause=1
     fi
-    sleep 1
+    echo "Bluecosm's panel stopped unexpectedly; restarting in ${pause}s." >&2
+    sleep "${pause}" &
+    waiter=$!
+    wait "${waiter}" || true
+    waiter=
+    pause=$((pause * 2))
+    if ((pause > max_pause)); then
+        pause=${max_pause}
+    fi
 done

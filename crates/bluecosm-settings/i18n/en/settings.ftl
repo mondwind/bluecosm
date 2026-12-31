@@ -1,16 +1,15 @@
-settings-title = Settings
 settings-search-placeholder = Search settings
 settings-search-results = Results
 settings-search-empty = No setting matches that.
 settings-time-measurement = Measurement
 settings-time-paper = Paper
 settings-time-summary = { $hours }-hour clock, weeks start { $day }
-settings-updates-none = No updates available
 settings-rollback-pause-note = It starts at the next restart. Automatic updates are on, so pausing them stops the newer version from being downloaded again.
 settings-rollback-pause-drops-note = It starts at the next restart, and the update that is ready is dropped. Automatic updates are on, so pausing them stops the newer version from being downloaded again.
 settings-rollback-and-pause = Go back and pause updates
 settings-rollback-keep-updates = Keep updates on
 settings-rollback-automatic-warning = Automatic updates are still on and may download the newer version again before the next restart.
+settings-rollback-pause-failed = The previous version is queued for the next restart, but automatic updates could not be paused: { $why }
 
 # Shared actions & common labels inside settings
 settings-cancel = Cancel
@@ -57,7 +56,6 @@ settings-px = { $value } px
 settings-percent = { $value }%
 settings-duration-min = { $minutes } min
 settings-duration-hours = { $hours } h
-settings-duration-hours-min = { $hours } h { $minutes } min
 
 # Page titles
 settings-page-wifi = Wi-Fi
@@ -141,6 +139,9 @@ settings-network-vpn-file-kind = VPN configuration
 settings-network-select-vpn-file = Select a VPN configuration file
 settings-network-file-dialog-error = The window to choose a file didn’t open. { $why }
 settings-network-vpn-add-error = Failed to add VPN config. { $why }
+settings-network-vpn-err-read = The file could not be read: { $detail }
+settings-network-vpn-err-start = nmcli didn’t start: { $detail }
+settings-network-vpn-err-missing-id = nmcli didn’t say what it added.
 settings-network-disconnecting = Disconnecting…
 settings-network-wired-adapter-n = Wired adapter { $number }
 settings-network-wired-connections = Wired connections

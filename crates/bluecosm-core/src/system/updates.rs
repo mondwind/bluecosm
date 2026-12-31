@@ -61,11 +61,66 @@ impl Status {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RollbackOutcome {
+    pub status: Status,
+    pub automatic: bool,
+    /// Set when the rollback itself is queued, but pausing automatic updates failed.
+    pub pause_error: Option<Error>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// The password prompt was closed
     Cancelled,
+    StatusBusy,
+    StatusParse(String),
+    UpdateFailed(&'static str),
+    UnitWatchLost(&'static str),
+    Systemd(String),
+    StartFailed {
+        program: String,
+        detail: String,
+    },
+    EmptyFailure,
+    VirtualMachinesRunning,
+    InstalledApps(String),
+    UnusedFlatpaks(String),
     Failed(String),
 }
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cancelled => f.write_str("Cancelled"),
+            Self::StatusBusy => {
+                f.write_str("System updates are currently busy. Try again in a moment.")
+            }
+            Self::StatusParse(detail) => write!(f, "Could not read the system status: {detail}"),
+            Self::UpdateFailed(unit) => {
+                write!(
+                    f,
+                    "The update didn’t finish. Details: journalctl -eu {unit}"
+                )
+            }
+            Self::UnitWatchLost(unit) => write!(f, "Lost connection while watching {unit}."),
+            Self::Systemd(detail) => f.write_str(detail),
+            Self::StartFailed { program, detail } => {
+                write!(f, "Could not start {program}: {detail}")
+            }
+            Self::EmptyFailure => f.write_str("The command failed without a message."),
+            Self::VirtualMachinesRunning => {
+                f.write_str("Shut down your virtual machines first, then switch this off.")
+            }
+            Self::InstalledApps(detail) => write!(f, "Could not read the installed apps: {detail}"),
+            Self::UnusedFlatpaks(detail) => {
+                write!(f, "Could not look for unused Flatpak parts: {detail}")
+            }
+            Self::Failed(detail) => f.write_str(detail),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
 
 // The parts of `bootc status --format=json` that the app uses
 
@@ -129,8 +184,8 @@ impl From<Image> for Version {
 }
 
 pub fn parse_status(json: &str) -> Result<Status, Error> {
-    let host: Host = serde_json::from_str(json)
-        .map_err(|error| Error::Failed(format!("Could not read the system status: {error}")))?;
+    let host: Host =
+        serde_json::from_str(json).map_err(|error| Error::StatusParse(error.to_string()))?;
     let version = |entry: Option<BootEntry>| entry.and_then(|entry| entry.image).map(Version::from);
 
     let mut booted = host.status.booted;
@@ -162,7 +217,10 @@ pub async fn helper(action: HelperAction) -> Result<String, Error> {
         .args([HELPER_PATH, action.as_str()])
         .output()
         .await
-        .map_err(|error| Error::Failed(format!("Could not start pkexec: {error}")))?;
+        .map_err(|error| Error::StartFailed {
+            program: "pkexec".to_owned(),
+            detail: error.to_string(),
+        })?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
@@ -170,17 +228,24 @@ pub async fn helper(action: HelperAction) -> Result<String, Error> {
     if output.status.code() == Some(126) {
         return Err(Error::Cancelled);
     }
-    Err(Error::Failed(last_line(&output.stderr)))
+    Err(last_error(&output.stderr))
 }
 
-fn last_line(output: &[u8]) -> String {
+fn last_error(output: &[u8]) -> Error {
     String::from_utf8_lossy(output)
         .lines()
         .rev()
         .map(str::trim)
         .find(|line| !line.is_empty())
-        .unwrap_or("The command failed without a message.")
-        .to_owned()
+        .map_or(Error::EmptyFailure, |line| Error::Failed(line.to_owned()))
+}
+
+#[cfg(test)]
+fn last_line(output: &[u8]) -> String {
+    match last_error(output) {
+        Error::Failed(line) => line,
+        other => other.to_string(),
+    }
 }
 
 fn is_lock_contention(message: &str) -> bool {
@@ -204,9 +269,7 @@ pub async fn status() -> Result<Status, Error> {
             Ok(json) => return parse_status(&json),
             Err(Error::Failed(msg)) if is_lock_contention(&msg) => {
                 if attempt == STATUS_RETRIES {
-                    return Err(Error::Failed(
-                        "System updates are currently busy. Try again in a moment.".to_owned(),
-                    ));
+                    return Err(Error::StatusBusy);
                 }
                 tokio::time::sleep(backoff).await;
                 backoff *= 2;
@@ -229,10 +292,40 @@ pub async fn rollback() -> Result<Status, Error> {
     status().await
 }
 
+fn settle_rollback_and_pause(
+    helper_result: Result<(), Error>,
+    current_status: Result<Status, Error>,
+    automatic: bool,
+) -> Result<RollbackOutcome, Error> {
+    match helper_result {
+        Ok(()) => Ok(RollbackOutcome {
+            status: current_status?,
+            automatic,
+            pause_error: None,
+        }),
+        Err(Error::Cancelled) => Err(Error::Cancelled),
+        Err(err) => match current_status {
+            Ok(status) if status.rollback_queued => Ok(RollbackOutcome {
+                status,
+                automatic,
+                pause_error: Some(err),
+            }),
+            _ => Err(err),
+        },
+    }
+}
+
 /// Queues the previous version for the next start and pauses automatic updates (`uupd.timer`).
-pub async fn rollback_and_pause() -> Result<(Status, bool), Error> {
-    helper(HelperAction::RollbackAndPause).await?;
-    Ok((status().await?, automatic_updates().await))
+/// If the rollback succeeded but pausing updates failed, returns `Ok` with `pause_error` set so
+/// callers do not report the entire rollback as failed.
+pub async fn rollback_and_pause() -> Result<RollbackOutcome, Error> {
+    let helper_result = helper(HelperAction::RollbackAndPause).await.map(drop);
+    if matches!(helper_result, Err(Error::Cancelled)) {
+        return Err(Error::Cancelled);
+    }
+    let current_status = status().await;
+    let automatic = automatic_updates().await;
+    settle_rollback_and_pause(helper_result, current_status, automatic)
 }
 
 /// Follows an update that is already running without starting a new one or touching `uupd.service`.
@@ -255,9 +348,7 @@ pub async fn update() -> Result<Status, Error> {
     } else {
         let output = systemctl(&["start", UPDATE_SERVICE]).await?;
         if !output.status.success() {
-            return Err(Error::Failed(format!(
-                "The update didn’t finish. Details: journalctl -eu {UPDATE_SERVICE}"
-            )));
+            return Err(Error::UpdateFailed(UPDATE_SERVICE));
         }
     }
     status().await
@@ -288,39 +379,39 @@ async fn is_running(service: &str) -> bool {
         .is_ok_and(|output| matches!(output.stdout.trim_ascii(), b"activating" | b"reloading"))
 }
 
-async fn wait_for_unit(unit: &str) -> Result<(), Error> {
+async fn wait_for_unit(unit: &'static str) -> Result<(), Error> {
     let bus = Connection::system()
         .await
-        .map_err(|err| Error::Failed(format!("Could not connect to systemd: {err}")))?;
+        .map_err(|err| Error::Systemd(format!("Could not connect to systemd: {err}")))?;
     let manager = Proxy::new(&bus, SYSTEMD, SYSTEMD_PATH, SYSTEMD_MANAGER)
         .await
-        .map_err(|err| Error::Failed(format!("Could not reach systemd manager: {err}")))?;
+        .map_err(|err| Error::Systemd(format!("Could not reach systemd manager: {err}")))?;
     // Subscribe so systemd emits unit PropertiesChanged signals.
     let _: () = manager
         .call("Subscribe", &())
         .await
-        .map_err(|err| Error::Failed(format!("Could not subscribe to systemd updates: {err}")))?;
+        .map_err(|err| Error::Systemd(format!("Could not subscribe to systemd updates: {err}")))?;
     let path: OwnedObjectPath = manager
         .call("LoadUnit", &(unit,))
         .await
-        .map_err(|err| Error::Failed(format!("Could not inspect {unit}: {err}")))?;
+        .map_err(|err| Error::Systemd(format!("Could not inspect {unit}: {err}")))?;
     let props = PropertiesProxy::new(&bus, SYSTEMD, path.clone())
         .await
-        .map_err(|err| Error::Failed(format!("Could not watch {unit}: {err}")))?;
+        .map_err(|err| Error::Systemd(format!("Could not watch {unit}: {err}")))?;
     // Subscribe before reading initial ActiveState to avoid missing the transition.
     let mut changes = props
         .receive_properties_changed()
         .await
-        .map_err(|err| Error::Failed(format!("Could not watch {unit} state: {err}")))?;
+        .map_err(|err| Error::Systemd(format!("Could not watch {unit} state: {err}")))?;
     let unit_proxy = Proxy::new(&bus, SYSTEMD, path.clone(), SYSTEMD_UNIT)
         .await
-        .map_err(|err| Error::Failed(format!("Could not read {unit}: {err}")))?;
+        .map_err(|err| Error::Systemd(format!("Could not read {unit}: {err}")))?;
 
     loop {
         let state: String = unit_proxy
             .get_property("ActiveState")
             .await
-            .map_err(|err| Error::Failed(format!("Could not read {unit} state: {err}")))?;
+            .map_err(|err| Error::Systemd(format!("Could not read {unit} state: {err}")))?;
         if !matches!(state.as_str(), "activating" | "reloading") {
             let failed = if state == "failed" {
                 true
@@ -335,16 +426,12 @@ async fn wait_for_unit(unit: &str) -> Result<(), Error> {
                 }
             };
             if failed {
-                return Err(Error::Failed(format!(
-                    "The update didn’t finish. Details: journalctl -eu {unit}"
-                )));
+                return Err(Error::UpdateFailed(unit));
             }
             return Ok(());
         }
         if changes.next().await.is_none() {
-            return Err(Error::Failed(format!(
-                "Lost connection while watching {unit}."
-            )));
+            return Err(Error::UnitWatchLost(unit));
         }
     }
 }
@@ -371,7 +458,7 @@ pub async fn restart() -> Result<(), Error> {
     if output.status.success() {
         Ok(())
     } else {
-        Err(Error::Failed(last_line(&output.stderr)))
+        Err(last_error(&output.stderr))
     }
 }
 
@@ -382,11 +469,14 @@ pub async fn run(program: &str, args: &[&str]) -> Result<String, Error> {
         .stdin(std::process::Stdio::null())
         .output()
         .await
-        .map_err(|error| Error::Failed(format!("Could not start {program}: {error}")))?;
+        .map_err(|error| Error::StartFailed {
+            program: program.to_owned(),
+            detail: error.to_string(),
+        })?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
-        Err(Error::Failed(last_line(&output.stderr)))
+        Err(last_error(&output.stderr))
     }
 }
 
@@ -395,7 +485,10 @@ pub(crate) async fn systemctl(args: &[&str]) -> Result<Output, Error> {
         .args(args)
         .output()
         .await
-        .map_err(|error| Error::Failed(format!("Could not start systemctl: {error}")))
+        .map_err(|error| Error::StartFailed {
+            program: "systemctl".to_owned(),
+            detail: error.to_string(),
+        })
 }
 
 #[cfg(test)]
@@ -481,5 +574,49 @@ mod tests {
     #[test]
     fn shows_the_last_line_of_an_error() {
         assert_eq!(last_line(b"warning: a\nerror: b\n\n"), "error: b");
+        assert_eq!(last_error(b"\n  \n"), Error::EmptyFailure);
+    }
+
+    #[test]
+    fn reports_partial_rollback_and_pause_outcome() {
+        let queued = Status {
+            rollback_queued: true,
+            ..Status::default()
+        };
+        let not_queued = Status::default();
+
+        // Both succeeded
+        let both = settle_rollback_and_pause(Ok(()), Ok(queued.clone()), false).unwrap();
+        assert!(both.status.rollback_queued);
+        assert!(!both.automatic);
+        assert_eq!(both.pause_error, None);
+
+        // Rollback succeeded, pausing uupd.timer failed
+        let partial = settle_rollback_and_pause(
+            Err(Error::Failed("disable failed".to_owned())),
+            Ok(queued.clone()),
+            true,
+        )
+        .unwrap();
+        assert!(partial.status.rollback_queued);
+        assert!(partial.automatic);
+        assert_eq!(
+            partial.pause_error,
+            Some(Error::Failed("disable failed".to_owned()))
+        );
+
+        // Rollback itself failed
+        let failed = settle_rollback_and_pause(
+            Err(Error::Failed("rollback failed".to_owned())),
+            Ok(not_queued),
+            true,
+        );
+        assert_eq!(failed, Err(Error::Failed("rollback failed".to_owned())));
+
+        // Cancelled prompt
+        assert_eq!(
+            settle_rollback_and_pause(Err(Error::Cancelled), Ok(queued), true),
+            Err(Error::Cancelled)
+        );
     }
 }

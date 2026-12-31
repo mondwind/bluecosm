@@ -4,11 +4,8 @@ common-units-imperial = Miles, °F
 common-units-uk = Miles, °C
 common-paper-a4 = A4
 common-paper-letter = Letter
-common-today = Today
 common-settings = Settings
 common-cancel = Cancel
-common-close = Close
-common-restart = Restart
 common-done = Done
 common-add = Add
 common-added = Added
@@ -125,6 +122,15 @@ common-error-theme-missing = There is no theme “{ $name }” any more.
 common-error-theme-invalid = This file isn’t a COSMIC theme.
 common-error-hash-password = Password hashing failed on this system
 common-error-draw-avatar = Account picture could not be created
+common-error-status-busy = System updates are currently busy. Try again in a moment.
+common-error-status-parse = Could not read the system status: { $detail }
+common-error-update-failed = The update didn’t finish. Details: journalctl -eu { $unit }
+common-error-unit-watch-lost = Lost connection while watching { $unit }.
+common-error-start-failed = Could not start { $program }: { $detail }
+common-error-empty-failure = The command failed without a message.
+common-error-vms-running = Shut down running virtual machines first, then switch this off.
+common-error-installed-apps = Could not read the installed apps: { $detail }
+common-error-unused-flatpaks = Could not look for unused Flatpak parts: { $detail }
 
 # Displays
 common-display-standard = Standard
