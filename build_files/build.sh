@@ -72,6 +72,15 @@ jq '
 ' "${policy}" > /tmp/policy.json
 install -m644 /tmp/policy.json "${policy}"
 
+### Default wallpaper
+# Fedora's defaults for COSMIC name pictures that it doesn't ship, and one has a typo
+# (#true). With no picture, cosmic-bg never draws its surface, and a wallpaper chosen
+# later fades in on top of it unseen until the next login.
+cosmic=/usr/share/cosmic/com.system76.CosmicBackground
+sed -i 's|Path(".*")|Path("/usr/share/backgrounds/default-dark.jxl")|' "${cosmic}.Dark/v1/all"
+sed -i 's|Path(".*")|Path("/usr/share/backgrounds/default.jxl")|' "${cosmic}.Light/v1/all"
+sed -i 's|#true|true|' "${cosmic}/v1/all"
+
 ### Apps come from Flathub and FlatPark, not Fedora's own Flatpak repository
 # Flatpak adds the sources in /usr/share/flatpak/remotes.d to the system by itself. They are in system_files,
 # so that their signing keys only change when someone looked at it.
