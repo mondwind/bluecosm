@@ -26,8 +26,8 @@ dock, the lock screen and `bluecosm-saver`. They follow the example of [Isle](ht
 
 - The wave under a song moves while Music is open in the hub and the song plays, 30 times a second. In the closed
   hub, the bars beside a song stand still.
-- The weather and calendars are asked for only while somebody looks at them, and at most every half hour. For the
-  lock screen `bluecosm-saver --coming` does that and ends, because the program with the password stays off the web.
+- The weather and calendars are asked for only while somebody looks at them, and at most every half hour. The
+  lock screen stays completely off the web and never downloads calendars.
 - Previews of the files on the shelf are made once, when the shelf is first looked at. Dropped files are heard
   about through the panel's own connection to the compositor, which says nothing while nobody drags anything.
 - The dock takes pictures of an app's windows when the pointer rests on it, once each time. The launcher looks
@@ -45,8 +45,8 @@ dock, the lock screen and `bluecosm-saver`. They follow the example of [Isle](ht
 ## How this is checked
 
 - `clippy.toml` forbids `iced::time::every`. An exception needs an `#[expect]` that says why.
-- `checks/at-rest.sh` runs the panel, the dock, the lock screen and `bluecosm-saver` without a screen and counts how often each wakes up and draws in a minute.
-  Every pull request that changes the shell runs it. It fails above 120 times (one new minute takes 35 to 70, since threads wake each other) and 6 pictures.
+- `checks/at-rest.sh` runs the panel, the dock, the lock screen and `bluecosm-saver` without a screen and counts how often each wakes up, draws, and uses CPU in a minute.
+  Every pull request that changes the shell runs it. It fails above 120 wakeups (typically ~28 to 40 on `bluecosm-panel`), 6 pictures, and 5000 ms of CPU time.
 
 That check has no networks, batteries or sound to follow, and no windows. So also try a change on a real
 computer.

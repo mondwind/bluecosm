@@ -526,8 +526,30 @@ pub fn device_name(words: &str) -> String {
     fitting.take(LONGEST_DEVICE).collect()
 }
 
+/// Structured error returned when importing a VPN configuration fails.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportError {
+    ReadFile(String),
+    StartNmcli(String),
+    MissingId,
+    Nmcli(String),
+}
+
+impl std::fmt::Display for ImportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ReadFile(detail) => write!(f, "The file could not be read: {detail}"),
+            Self::StartNmcli(detail) => write!(f, "nmcli didn’t start: {detail}"),
+            Self::MissingId => f.write_str("nmcli didn’t say what it added."),
+            Self::Nmcli(detail) => f.write_str(detail),
+        }
+    }
+}
+
+impl std::error::Error for ImportError {}
+
 /// Adds a VPN from a file, and says its ID. `WireGuard` needs a name for its device.
-pub async fn import(file: &Path, device: Option<&str>) -> Result<String, String> {
+pub async fn import(file: &Path, device: Option<&str>) -> Result<String, ImportError> {
     let Some(device) = device else {
         return import_as("openvpn", file).await;
     };
@@ -537,7 +559,7 @@ pub async fn import(file: &Path, device: Option<&str>) -> Result<String, String>
     let copy = folder.join(format!("{device}.conf"));
     let imported = match copy_private(file, &folder, &copy) {
         Ok(()) => import_as("wireguard", &copy).await,
-        Err(why) => Err(format!("The file could not be read: {why}")),
+        Err(why) => Err(ImportError::ReadFile(why.to_string())),
     };
     // It holds a key
     if let Err(why) = std::fs::remove_dir_all(&folder) {
@@ -554,7 +576,7 @@ fn copy_private(file: &Path, folder: &Path, copy: &Path) -> io::Result<()> {
     Ok(())
 }
 
-async fn import_as(kind: &str, file: &Path) -> Result<String, String> {
+async fn import_as(kind: &str, file: &Path) -> Result<String, ImportError> {
     let nmcli = |arguments: &[&str]| {
         let mut command = Command::new("nmcli");
         command.env("LC_ALL", "C.UTF-8").args(arguments);
@@ -563,13 +585,15 @@ async fn import_as(kind: &str, file: &Path) -> Result<String, String> {
     };
     let mut import = nmcli(&["connection", "import", "type", kind, "file"]);
     let ended = import.arg(file).output().await;
-    let ended = ended.map_err(|why| format!("nmcli didn’t start: {why}"))?;
+    let ended = ended.map_err(|why| ImportError::StartNmcli(why.to_string()))?;
     if !ended.status.success() {
         let why = String::from_utf8_lossy(&ended.stderr);
-        return Err(as_sentence(why.trim().trim_start_matches("Error: ")));
+        return Err(ImportError::Nmcli(as_sentence(
+            why.trim().trim_start_matches("Error: "),
+        )));
     }
     let said = String::from_utf8_lossy(&ended.stdout);
-    let id = id_in(&said).ok_or("nmcli didn’t say what it added.")?;
+    let id = id_in(&said).ok_or(ImportError::MissingId)?;
     // As in COSMIC, it is on only when you say so
     let settings = ["connection", "modify", id, "connection.autoconnect", "no"];
     match nmcli(&settings).status().await {

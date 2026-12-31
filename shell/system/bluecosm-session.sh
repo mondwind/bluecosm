@@ -4,9 +4,11 @@
 set -euo pipefail
 
 # Match start-cosmic: acquire the user's login-shell environment before prepending session paths.
+# Embed the script path directly instead of relying on $0, which fish does not set for `-c`.
 if [[ -n "${SHELL:-}" && "${1:-}" != "--in-login-shell" ]]; then
-    # shellcheck disable=SC2016 # $0 must expand inside the login shell
-    exec "${SHELL}" -l -c 'exec "$0" --in-login-shell' "$0"
+    self=$(realpath -e -- "$0" 2> /dev/null || printf '%s' "$0")
+    quoted_self="'${self//\'/\'\\\'\'}'"
+    exec "${SHELL}" -l -c "exec ${quoted_self} --in-login-shell"
 fi
 
 orig_path="${PATH}"

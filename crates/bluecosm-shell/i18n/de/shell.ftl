@@ -347,3 +347,4 @@ panel-hub-weather-searching = Suche läuft …
 panel-hub-weather-search-failed = Fehlgeschlagen. Besteht eine Internetverbindung?
 panel-hub-weather-search-hint = Zum Suchen Eingabetaste drücken. Nur der Ort wird an Open-Meteo.com gesendet.
 panel-hub-weather-no-results = Kein Ort mit diesem Namen gefunden.
+lock-pam-password-word = passwort

@@ -268,3 +268,35 @@ pub fn paper_label(paper: bluecosm_core::locale::region::PaperSize) -> String {
         PaperSize::Letter => crate::fl!("common-paper-letter"),
     }
 }
+
+/// Formats a structured system/update error using the `common` Fluent catalog.
+pub fn format_system_error(error: &bluecosm_core::system::updates::Error) -> String {
+    use bluecosm_core::system::updates::Error;
+    match error {
+        Error::Cancelled => String::new(),
+        Error::StatusBusy => crate::fl!("common-error-status-busy"),
+        Error::StatusParse(detail) => {
+            crate::fl!("common-error-status-parse", detail = detail.as_str())
+        }
+        Error::UpdateFailed(unit) => {
+            crate::fl!("common-error-update-failed", unit = (*unit).to_owned())
+        }
+        Error::UnitWatchLost(unit) => {
+            crate::fl!("common-error-unit-watch-lost", unit = (*unit).to_owned())
+        }
+        Error::StartFailed { program, detail } => crate::fl!(
+            "common-error-start-failed",
+            program = program.as_str(),
+            detail = detail.as_str()
+        ),
+        Error::EmptyFailure => crate::fl!("common-error-empty-failure"),
+        Error::VirtualMachinesRunning => crate::fl!("common-error-vms-running"),
+        Error::InstalledApps(detail) => {
+            crate::fl!("common-error-installed-apps", detail = detail.as_str())
+        }
+        Error::UnusedFlatpaks(detail) => {
+            crate::fl!("common-error-unused-flatpaks", detail = detail.as_str())
+        }
+        Error::Systemd(detail) | Error::Failed(detail) => detail.clone(),
+    }
+}

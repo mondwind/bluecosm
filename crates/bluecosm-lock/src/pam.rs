@@ -121,9 +121,17 @@ fn spawn_with(
                     match line {
                         Ok(Some(line)) => {
                             match serde_json::from_str::<WorkerEvent>(&line) {
-                                Ok(WorkerEvent::Asks { words, is_hidden }) => {
+                                Ok(WorkerEvent::Asks {
+                                    words,
+                                    is_hidden,
+                                    is_password,
+                                }) => {
                                     let _ = events_tx.unbounded_send(Event::Says(Says::Asks(
-                                        Prompt { words, is_hidden },
+                                        Prompt {
+                                            words,
+                                            is_hidden,
+                                            is_password,
+                                        },
                                     )));
                                 }
                                 Ok(WorkerEvent::Tells { words }) => {
@@ -229,6 +237,7 @@ fi
             Some(Event::Says(Says::Asks(Prompt {
                 words: "Code:".to_owned(),
                 is_hidden: false,
+                is_password: false,
             })))
         );
         let mut code = Secret::default();
@@ -239,6 +248,7 @@ fi
             Some(Event::Says(Says::Asks(Prompt {
                 words: "Password:".to_owned(),
                 is_hidden: true,
+                is_password: false,
             })))
         );
         let mut pw = Secret::default();

@@ -1,16 +1,15 @@
-settings-title = Einstellungen
 settings-search-placeholder = Suchen …
 settings-search-results = Ergebnisse
 settings-search-empty = Keine passende Einstellung gefunden.
 settings-time-measurement = Maßeinheiten
 settings-time-paper = Papierformat
 settings-time-summary = { $hours }-Stunden-Uhr, Wochenbeginn { $day }
-settings-updates-none = Keine Updates verfügbar
 settings-rollback-pause-note = Die vorherige Version startet beim nächsten Neustart. Automatische Updates sind aktiviert; durch Pausieren wird die neuere Version nicht erneut heruntergeladen.
 settings-rollback-pause-drops-note = Die vorherige Version startet beim nächsten Neustart, und das bereitstehende Update wird verworfen. Automatische Updates sind aktiviert; durch Pausieren wird die neuere Version nicht erneut heruntergeladen.
 settings-rollback-and-pause = Zurücksetzen und Updates pausieren
 settings-rollback-keep-updates = Updates aktiviert lassen
 settings-rollback-automatic-warning = Automatische Updates sind noch aktiviert und können die neuere Version vor dem nächsten Neustart erneut herunterladen.
+settings-rollback-pause-failed = Die vorherige Version ist für den nächsten Neustart vorgemerkt, aber automatische Updates konnten nicht pausiert werden: { $why }
 
 # Gemeinsame Aktionen & Begriffe
 settings-cancel = Abbrechen
@@ -57,7 +56,6 @@ settings-px = { $value } px
 settings-percent = { $value } %
 settings-duration-min = { $minutes } min
 settings-duration-hours = { $hours } h
-settings-duration-hours-min = { $hours } h { $minutes } min
 
 # Seitentitel
 settings-page-wifi = WLAN
@@ -141,6 +139,9 @@ settings-network-vpn-file-kind = VPN-Konfiguration
 settings-network-select-vpn-file = VPN-Konfigurationsdatei auswählen
 settings-network-file-dialog-error = Der Dateidialog konnte nicht geöffnet werden. { $why }
 settings-network-vpn-add-error = VPN-Konfiguration konnte nicht hinzugefügt werden. { $why }
+settings-network-vpn-err-read = Die Datei konnte nicht gelesen werden: { $detail }
+settings-network-vpn-err-start = nmcli konnte nicht gestartet werden: { $detail }
+settings-network-vpn-err-missing-id = nmcli hat keine Kennung für die hinzugefügte Verbindung zurückgegeben.
 settings-network-disconnecting = Wird getrennt …
 settings-network-wired-adapter-n = Kabeladapter { $number }
 settings-network-wired-connections = Kabelverbindungen

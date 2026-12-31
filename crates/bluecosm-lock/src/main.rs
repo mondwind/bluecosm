@@ -788,8 +788,9 @@ impl Program {
             return;
         }
         // Only the password can have been typed before. Anything else is a new question.
+        let password_word = fl!("lock-pam-password-word");
         let early = match &says {
-            Says::Asks(prompt) if prompt.is_password() => self.early.take(),
+            Says::Asks(prompt) if prompt.is_password_with(&password_word) => self.early.take(),
             _ => None,
         };
         let Some(talk) = self.talk(number) else {
@@ -818,7 +819,7 @@ impl Program {
     /// What PAM wants to know now, if it isn't the password
     fn question(&self) -> Option<&Prompt> {
         let prompt = self.talk.as_ref()?.asks.as_ref()?;
-        (!prompt.is_password()).then_some(prompt)
+        (!prompt.is_password_with(&fl!("lock-pam-password-word"))).then_some(prompt)
     }
 
     fn take_key(
@@ -1425,16 +1426,17 @@ mod tests {
             asks: None,
             was_needed: false,
         });
-        let ask = |words: &str, is_hidden| {
+        let ask = |words: &str, is_hidden, is_password| {
             Says::Asks(Prompt {
                 words: words.to_owned(),
                 is_hidden,
+                is_password,
             })
         };
         // Typed before the question, but it is for the password alone
         lock.typed.push("open");
         let _ = lock.submit();
-        lock.hear(1, ask("Verification code:", true));
+        lock.hear(1, ask("Verification code:", true, false));
         assert!(get.try_recv().is_err());
         assert_eq!(
             (lock.look, lock.hint()),
@@ -1444,18 +1446,56 @@ mod tests {
         let _ = lock.submit();
         assert_eq!(get.try_recv().unwrap().letters(), "123");
         assert!(matches!(lock.look, Look::Checking(_)));
-        lock.hear(1, ask("Password:", true));
+        lock.hear(1, ask("Password:", true, true));
         assert_eq!(get.try_recv().unwrap().letters(), "open");
         // Enter alone is an answer too, but not as a password
         lock.hear(1, Says::Tells("Plug your key in".to_owned()));
-        lock.hear(1, ask("Press Enter", false));
+        lock.hear(1, ask("Press Enter", false, false));
         assert_eq!(lock.hint(), "Plug your key in  ·  Press Enter");
         let _ = lock.submit();
         assert!(get.try_recv().unwrap().is_empty());
-        lock.hear(1, ask("Password:", true));
+        lock.hear(1, ask("Password:", true, true));
         assert_eq!(lock.look, Look::Typing);
         let _ = lock.submit();
         assert!(get.try_recv().is_err());
+    }
+
+    #[test]
+    fn recognizes_localized_password_prompt_from_worker() {
+        let (_, receiver) = shell::channel();
+        let (mut lock, _) = Program::new(receiver, None);
+        let (worker, mut get) = pam::WorkerHandle::disconnected();
+        lock.talk = Some(Talk {
+            number: 1,
+            worker,
+            asks: None,
+            was_needed: false,
+        });
+        lock.typed.push("geheim");
+        let _ = lock.submit();
+        lock.hear(
+            1,
+            Says::Asks(Prompt {
+                words: "Passwort:".to_owned(),
+                is_hidden: true,
+                is_password: true,
+            }),
+        );
+        assert_eq!(get.try_recv().unwrap().letters(), "geheim");
+        assert!(lock.question().is_none());
+
+        lock.hear(
+            1,
+            Says::Asks(Prompt {
+                words: "Bestätigungscode:".to_owned(),
+                is_hidden: true,
+                is_password: false,
+            }),
+        );
+        assert_eq!(
+            lock.question().map(|p| p.words.as_str()),
+            Some("Bestätigungscode:")
+        );
     }
 
     #[test]

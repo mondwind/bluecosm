@@ -13,13 +13,18 @@ const SECTION: &str = "initial_session";
 /// How long a username can be.
 const LONGEST_USERNAME: usize = 31;
 
-/// Whether a username matches Bluecosm's allowed account name syntax.
+/// Whether a username matches Bluecosm's allowed account name syntax: starts with a lowercase
+/// ASCII letter or `_`, followed by lowercase ASCII letters, digits, `-`, `_`, or `.`, up to 31
+/// bytes.
 pub fn is_username(name: &str) -> bool {
-    let is_letter = |sign: char| sign.is_ascii_lowercase();
     let mut signs = name.chars();
     name.len() <= LONGEST_USERNAME
-        && signs.next().is_some_and(is_letter)
-        && signs.all(|sign| is_letter(sign) || sign.is_ascii_digit() || sign == '-')
+        && signs
+            .next()
+            .is_some_and(|sign| sign.is_ascii_lowercase() || sign == '_')
+        && signs.all(|sign| {
+            sign.is_ascii_lowercase() || sign.is_ascii_digit() || matches!(sign, '-' | '_' | '.')
+        })
 }
 
 /// Whether this computer can configure automatic login.
@@ -99,5 +104,18 @@ mod tests {
         assert_eq!(with_user(&inline, None).unwrap(), USUAL);
         // Half a file isn't made worse
         assert!(with_user("[terminal\n", Some("jo")).is_err());
+    }
+
+    #[test]
+    fn validates_usernames_with_underscores_and_dots() {
+        for valid in ["john.doe", "alice_b", "_admin", "sam-2", "j.smith_2-a"] {
+            assert!(is_username(valid), "{valid:?} should be valid");
+        }
+        for invalid in [
+            "", ".", "..", ".sam", "-sam", "2sam", "Sam", "sam lind", "sam\n",
+        ] {
+            assert!(!is_username(invalid), "{invalid:?} should be invalid");
+        }
+        assert!(!is_username(&"a".repeat(32)));
     }
 }

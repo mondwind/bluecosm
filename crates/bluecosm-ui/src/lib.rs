@@ -16,3 +16,4 @@ mod weights;
 pub mod widgets;
 
 pub use bluecosm_core::icon::Icon;
+pub use i18n::format_system_error;

@@ -4,11 +4,8 @@ common-units-imperial = Meilen, °F
 common-units-uk = Meilen, °C
 common-paper-a4 = A4
 common-paper-letter = Letter
-common-today = Heute
 common-settings = Einstellungen
 common-cancel = Abbrechen
-common-close = Schließen
-common-restart = Neu starten
 common-done = Fertig
 common-add = Hinzufügen
 common-added = Hinzugefügt
@@ -125,6 +122,15 @@ common-error-theme-missing = Das Design „{ $name }“ ist nicht mehr vorhanden
 common-error-theme-invalid = Diese Datei ist kein COSMIC-Design.
 common-error-hash-password = Passwort konnte auf diesem System nicht verschlüsselt werden
 common-error-draw-avatar = Kontobild konnte nicht erstellt werden
+common-error-status-busy = Systemupdates sind gerade beschäftigt. Gleich erneut versuchen.
+common-error-status-parse = Systemstatus konnte nicht gelesen werden: { $detail }
+common-error-update-failed = Update wurde nicht abgeschlossen. Details: journalctl -eu { $unit }
+common-error-unit-watch-lost = Verbindung beim Überwachen von { $unit } unterbrochen.
+common-error-start-failed = { $program } konnte nicht gestartet werden: { $detail }
+common-error-empty-failure = Der Befehl ist ohne Fehlermeldung fehlgeschlagen.
+common-error-vms-running = Laufende virtuelle Maschinen zuerst herunterfahren, dann ausschalten.
+common-error-installed-apps = Installierte Apps konnten nicht gelesen werden: { $detail }
+common-error-unused-flatpaks = Nicht verwendete Flatpak-Bestandteile konnten nicht ermittelt werden: { $detail }
 
 # Bildschirme
 common-display-standard = Standard

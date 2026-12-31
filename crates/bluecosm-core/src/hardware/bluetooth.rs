@@ -372,7 +372,7 @@ pub async fn start(trouble: Trouble) {
     }
     match updates::helper(bluecosm_helpers::action::HelperAction::BluetoothOn).await {
         Ok(_) | Err(updates::Error::Cancelled) => {}
-        Err(updates::Error::Failed(why)) => eprintln!("Bluetooth didn't start: {why}"),
+        Err(why) => eprintln!("Bluetooth didn't start: {why}"),
     }
 }
 

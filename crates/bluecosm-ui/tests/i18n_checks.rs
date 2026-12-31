@@ -347,3 +347,44 @@ fn no_raw_english_month_or_weekday_strftime() {
         }
     }
 }
+
+/// 7. Fail if any Fluent message key in `en/*.ftl` is not referenced in Rust source.
+#[test]
+fn no_unused_fluent_keys() {
+    let mut rs_files = Vec::new();
+    walk_files(&repo_root().join("crates"), &mut rs_files);
+    let mut sources = String::new();
+    for path in rs_files {
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        if path.components().any(|c| c.as_os_str() == "tests") {
+            continue;
+        }
+        sources.push_str(&fs::read_to_string(&path).expect("read rs"));
+        sources.push('\n');
+    }
+
+    let mut unused = Vec::new();
+    for domain_dir in domain_dirs() {
+        let mut en_files = Vec::new();
+        ftl_files_under(&domain_dir.join("en"), &mut en_files);
+        for en_file in en_files {
+            let content = fs::read_to_string(&en_file).expect("read ftl");
+            let resource = parser::parse(content).expect("valid ftl");
+            for entry in resource.body {
+                if let Entry::Message(msg) = entry {
+                    let needle = format!("\"{}\"", msg.id.name);
+                    if !sources.contains(&needle) {
+                        unused.push(format!("{} ({})", msg.id.name, en_file.display()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        unused.is_empty(),
+        "unused Fluent keys found:\n{}",
+        unused.join("\n")
+    );
+}

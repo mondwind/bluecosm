@@ -347,3 +347,4 @@ panel-hub-weather-searching = Looking it up…
 panel-hub-weather-search-failed = That didn’t work. Is the computer online?
 panel-hub-weather-search-hint = Press Enter to look. Only the town goes to Open-Meteo.com.
 panel-hub-weather-no-results = There is no place with that name.
+lock-pam-password-word = password
