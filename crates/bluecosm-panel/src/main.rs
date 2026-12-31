@@ -337,6 +337,7 @@ fn text_of(result: Result<(), impl std::fmt::Display>) -> Message {
 
 impl Bar {
     fn new(receiver: ShellReceiver) -> (Self, Task<Message>) {
+        bluecosm_shell::i18n::init();
         let (quick, read) = Menu::new();
         let panel = Panel::read();
         let languages = Languages::default();

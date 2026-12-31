@@ -10,6 +10,7 @@ use std::{
 use crate::widgets::flow;
 use crate::widgets::spotlight::Spotlight;
 use bluecosm_core::locale::calendars::{self, Calendar, Happening};
+use bluecosm_shell::fl;
 use bluecosm_ui::kit::{Colors, Icon};
 use bluecosm_ui::widgets::hub::{HubSize, Tab};
 use bluecosm_ui::widgets::press::Press;
@@ -158,7 +159,7 @@ impl Bar {
         } else {
             self.formats.month_year(first)
         };
-        let back_label = bluecosm_shell::i18n::panel_today();
+        let back_label = fl!("panel-today");
         let back = || word_button(kit, back_label, false, (24.0, 8.0), Message::Day(None));
         let turn = |icon, by| round_button(kit, icon, (TITLE, 15.0), Some(Message::Month(by)));
         let top = row![
@@ -338,9 +339,10 @@ impl Bar {
                     .background(kit.accent_color())
                     .border(border::rounded(BAR / 2.0))
             });
-            let when = plan
-                .happening
-                .map_or_else(|| "To-do".to_owned(), |it| self.when(it, chosen, today));
+            let when = plan.happening.map_or_else(
+                || fl!("panel-hub-calendar-todo"),
+                |it| self.when(it, chosen, today),
+            );
             let words = column![
                 kit.words(
                     kit.fit_in(plan.words, BODY, room - MARK, kit.font()),
@@ -355,7 +357,7 @@ impl Bar {
             rows = rows.push(container(plan).center_y(38));
         }
         if on_day.is_empty() {
-            let words = kit.words("Nothing planned", BODY, kit.quiet_color());
+            let words = kit.words(fl!("panel-hub-calendar-nothing"), BODY, kit.quiet_color());
             rows = rows.push(container(words).center_y(32));
         }
         let later = plans.iter().filter(|plan| {
@@ -366,7 +368,11 @@ impl Bar {
         let count = 4_usize.saturating_sub(on_day.len()).clamp(1, 3);
         let later: Vec<_> = later.take(count).collect();
         if !later.is_empty() {
-            let words = kit.words("Coming up", SMALL, kit.quiet_color());
+            let words = kit.words(
+                fl!("panel-hub-calendar-coming-up"),
+                SMALL,
+                kit.quiet_color(),
+            );
             rows = rows.push(container(words).center_y(28));
         }
         for plan in later {
@@ -390,18 +396,26 @@ impl Bar {
         let time = |time| self.formats.time(time, false);
         let (start, end) = (time(happening.start), time(happening.end));
         let last_name = if today.tomorrow().is_ok_and(|day| day == last) {
-            "tomorrow".to_owned()
+            fl!("panel-hub-tomorrow-inline")
         } else {
             self.day(last, today)
         };
         match (happening.is_all_day, last > day) {
-            (true, true) => format!("Until {last_name}"),
-            (true, false) => "All day".to_owned(),
-            (false, true) if first == day => format!("{start} to {last_name}"),
-            (false, true) => format!("Until {last_name}"),
-            (false, false) if first < day => format!("Until {end}"),
+            (true, true) => fl!("panel-hub-calendar-until", when = last_name.as_str()),
+            (true, false) => fl!("panel-hub-calendar-all-day"),
+            (false, true) if first == day => fl!(
+                "panel-hub-calendar-range",
+                start = start.as_str(),
+                end = last_name.as_str()
+            ),
+            (false, true) => fl!("panel-hub-calendar-until", when = last_name.as_str()),
+            (false, false) if first < day => fl!("panel-hub-calendar-until", when = end.as_str()),
             (false, false) if happening.start == happening.end => start,
-            (false, false) => format!("{start} to {end}"),
+            (false, false) => fl!(
+                "panel-hub-calendar-range",
+                start = start.as_str(),
+                end = end.as_str()
+            ),
         }
     }
 }

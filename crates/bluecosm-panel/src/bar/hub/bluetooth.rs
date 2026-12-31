@@ -6,6 +6,7 @@ use crate::widgets::sign::Sign;
 use bluecosm_core::hardware::bluetooth::Device;
 use bluecosm_core::hardware::power;
 use bluecosm_core::hardware::system::Change;
+use bluecosm_shell::fl;
 use bluecosm_ui::kit::{Colors, Icon};
 use bluecosm_ui::services::quick_menu;
 use bluecosm_ui::widgets::dots::Level;
@@ -45,8 +46,8 @@ impl Bar {
         let Some(bluetooth) = bluetooth.filter(|it| !it.adapters.is_empty()) else {
             return nothing(
                 kit,
-                "No Bluetooth",
-                "This computer has none, or it can’t be reached.",
+                fl!("panel-hub-bt-none-title"),
+                fl!("panel-hub-bt-none-body"),
             );
         };
         let is_on = bluetooth.is_on();
@@ -57,9 +58,9 @@ impl Bar {
             .collect();
         let connected: Element<'_, Message> = if connected.is_empty() {
             let say = if is_on {
-                "Nothing yet"
+                fl!("panel-hub-bt-nothing")
             } else {
-                "Bluetooth is off"
+                fl!("panel-hub-bt-off")
             };
             let words = kit.words(say, BODY, kit.quiet_color());
             container(words).center_y(KNOWN).into()
@@ -71,7 +72,7 @@ impl Bar {
         let others = others.map(|device| (flow::key(&device.path), self.known(kit, device)));
         let add = row![
             kit.sized(Icon::Plus, kit.quiet_color(), 16.0),
-            kit.words("Add a device", BODY, kit.text())
+            kit.words(fl!("panel-hub-bt-add"), BODY, kit.text())
         ];
         let add = known_row(kit, add.spacing(10), Message::Settings("bluetooth"));
         let others = is_on.then(|| {
@@ -82,12 +83,20 @@ impl Bar {
             .on_press(Message::Change(Change::Bluetooth(!is_on)))
             .padding(0)
             .style(|_: &Theme, _| button::Style::default());
-        let title = head(kit, "Not connected", None, Some(turn.into()));
+        let title = head(
+            kit,
+            fl!("panel-hub-bt-not-connected"),
+            None,
+            Some(turn.into()),
+        );
         let room = self.panel.hub.room().width - APART;
         row![
-            column![head(kit, "Connected", None, None), connected]
-                .spacing(4)
-                .width(room * LEFT),
+            column![
+                head(kit, fl!("panel-hub-bt-connected"), None, None),
+                connected
+            ]
+            .spacing(4)
+            .width(room * LEFT),
             column![container(title).padding(iced::padding::left(REACH))]
                 .push(others)
                 .spacing(4)
@@ -107,9 +116,9 @@ impl Bar {
         };
         let is_low = |percent| f64::from(percent) <= power::LOW;
         let (say, ink) = match device.battery {
-            _ if self.is_busy(device) => ("Disconnecting…".to_owned(), kit.quiet_color()),
+            _ if self.is_busy(device) => (fl!("panel-hub-bt-disconnecting"), kit.quiet_color()),
             _ if self.hub.device.as_ref() == Some(&device.path) => {
-                ("Disconnect".to_owned(), kit.quiet_color())
+                (fl!("panel-hub-bt-disconnect"), kit.quiet_color())
             }
             Some(percent) if is_low(percent) => (format!("{percent}%"), kit.amber()),
             Some(percent) => (format!("{percent}%"), kit.text()),
@@ -136,7 +145,7 @@ impl Bar {
                 };
                 container(Element::from(line)).center_y(12).into()
             }
-            None => kit.words("No battery level", SMALL, kit.quiet_color()),
+            None => kit.words(fl!("panel-hub-bt-no-battery"), SMALL, kit.quiet_color()),
         };
         let content = row![Element::from(sign), column![top, below].width(Length::Fill)]
             .spacing(12)
@@ -150,14 +159,14 @@ impl Bar {
 
     fn known(&self, kit: Colors, device: &Device) -> Element<'_, Message> {
         let say = if self.is_busy(device) {
-            "Connecting…"
+            fl!("panel-hub-bt-connecting")
         } else if self.hub.device.as_ref() == Some(&device.path) {
-            "Connect"
+            fl!("panel-hub-bt-connect")
         } else {
-            ""
+            String::new()
         };
         let room = (self.panel.hub.room().width - APART) * (1.0 - LEFT) - REACH - 26.0;
-        let room = room - kit.width(say, SMALL) - 10.0;
+        let room = room - kit.width(&say, SMALL) - 10.0;
         let name = kit.fit_in(&device.name, BODY, room, kit.font());
         let content = row![
             kit.sized(device.icon, kit.quiet_color(), 16.0),

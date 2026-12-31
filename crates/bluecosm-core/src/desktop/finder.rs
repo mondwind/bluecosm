@@ -25,22 +25,24 @@ const DULL: [&str; 6] = [
     "build",
 ];
 
-/// The words in small letters, without accents, so that `cafe` finds `Café`
+/// The words in small letters, without accents, so that `cafe` finds `Café` and `ss` finds `ß`
 pub fn plain(words: &str) -> String {
-    let letters = words.chars().flat_map(char::to_lowercase);
-    letters
-        .map(|letter| match letter {
-            'à'..='å' => 'a',
-            'ç' => 'c',
-            'è'..='ë' => 'e',
-            'ì'..='ï' => 'i',
-            'ñ' => 'n',
-            'ò'..='ö' | 'ø' => 'o',
-            'ù'..='ü' => 'u',
-            'ý' | 'ÿ' => 'y',
-            letter => letter,
-        })
-        .collect()
+    let mut out = String::with_capacity(words.len());
+    for letter in words.chars().flat_map(char::to_lowercase) {
+        match letter {
+            'à'..='å' => out.push('a'),
+            'ç' => out.push('c'),
+            'è'..='ë' => out.push('e'),
+            'ì'..='ï' => out.push('i'),
+            'ñ' => out.push('n'),
+            'ò'..='ö' | 'ø' => out.push('o'),
+            'ù'..='ü' => out.push('u'),
+            'ý' | 'ÿ' => out.push('y'),
+            'ß' => out.push_str("ss"),
+            letter => out.push(letter),
+        }
+    }
+    out
 }
 
 /// How well a name fits what was typed. Less is better, and None doesn't fit at all. Both have to
@@ -195,6 +197,8 @@ mod tests {
         assert_eq!(fits("Thunderbird", "bird"), Some(4));
         assert_eq!(fits("Thunderbird", "ir"), None, "too little to go by");
         assert_eq!(fits("Café Müller", "cafe mu"), Some(1));
+        assert_eq!(plain("Große Straße"), "grosse strasse");
+        assert_eq!(fit(&plain("Schließen"), &plain("schliessen")), Some(0));
         assert_eq!(fits("Files", "mail"), None);
     }
 

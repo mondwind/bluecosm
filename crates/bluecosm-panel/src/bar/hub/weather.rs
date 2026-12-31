@@ -2,6 +2,7 @@
 
 use crate::widgets::hour_line::HourLine;
 use bluecosm_core::locale::weather::{self, Forecast, Moment, Outlook, Place};
+use bluecosm_shell::{fl, i18n::sky_label};
 use bluecosm_ui::kit::{Colors, Icon};
 use bluecosm_ui::widgets::hub::HubSize;
 use iced::{
@@ -122,10 +123,13 @@ impl Bar {
         let forecast = weather.forecast.as_ref();
         let Some(forecast) = forecast.filter(|forecast| forecast.place == *place) else {
             if weather.failed {
-                let words = "It can’t be reached. Open the hub again to try once more.";
-                return nothing(kit, "No weather", words);
+                return nothing(
+                    kit,
+                    fl!("panel-hub-weather-none-title"),
+                    fl!("panel-hub-weather-none-body"),
+                );
             }
-            return container(kit.words("Looking outside…", BODY, kit.quiet_color()))
+            return container(kit.words(fl!("panel-hub-weather-loading"), BODY, kit.quiet_color()))
                 .center(Length::Fill)
                 .into();
         };
@@ -147,11 +151,16 @@ impl Bar {
             HubSize::Medium => (18.0, 220.0),
             HubSize::Large => (24.0, 300.0),
         };
-        let feels = format!("Feels like {}", self.degrees(hour.feels));
+        let feels_temp = self.degrees(hour.feels);
         let more = if size == HubSize::Large {
-            format!("{feels}, wind {}", self.wind(hour.wind))
+            let wind = self.wind(hour.wind);
+            fl!(
+                "panel-hub-weather-feels-wind",
+                temp = feels_temp.as_str(),
+                wind = wind.as_str()
+            )
         } else {
-            feels
+            fl!("panel-hub-weather-feels", temp = feels_temp.as_str())
         };
         let room = room - kit.width(&more, BODY) - 2.0 * BUTTON.1;
         let more = kit.words(more, BODY, kit.quiet_color());
@@ -184,7 +193,7 @@ impl Bar {
 
         let names = forecast.hours.iter().enumerate();
         let names = names.map(|(index, hour)| match index {
-            0 => "Now".to_owned(),
+            0 => fl!("panel-hub-weather-now"),
             _ if self.formats.has_24_hours() => hour.time.hour().to_string(),
             _ => match hour.time.hour() {
                 // The hours around it say which half of the day it is
@@ -209,12 +218,34 @@ impl Bar {
     fn outlook(&self, forecast: &Forecast, hour: &Moment) -> String {
         let time = |time| self.formats.time(time, false);
         if self.hub.weather.hour > 0 {
-            return format!("{} at {}", hour.sky.name(), time(hour.time));
+            let sky = sky_label(hour.sky);
+            let time = time(hour.time);
+            return fl!(
+                "panel-hub-weather-at",
+                sky = sky.as_str(),
+                time = time.as_str()
+            );
         }
         match forecast.outlook() {
-            Some(Outlook::Until(sky, end)) => format!("{} until {}", sky.name(), time(end)),
-            Some(Outlook::From(sky, start)) => format!("{} from {}", sky.name(), time(start)),
-            Some(Outlook::Stays(sky)) => sky.name().to_owned(),
+            Some(Outlook::Until(sky, end)) => {
+                let sky = sky_label(sky);
+                let time = time(end);
+                fl!(
+                    "panel-hub-weather-until",
+                    sky = sky.as_str(),
+                    time = time.as_str()
+                )
+            }
+            Some(Outlook::From(sky, start)) => {
+                let sky = sky_label(sky);
+                let time = time(start);
+                fl!(
+                    "panel-hub-weather-from",
+                    sky = sky.as_str(),
+                    time = time.as_str()
+                )
+            }
+            Some(Outlook::Stays(sky)) => sky_label(sky),
             None => String::new(),
         }
     }
@@ -242,14 +273,23 @@ impl Bar {
     /// Where the weather is wanted from
     fn places(&self, kit: Colors) -> Element<'_, Message> {
         let weather = &self.hub.weather;
+        let placeholder = fl!("panel-hub-weather-place-placeholder");
         let field = kit
-            .input("Which town?", &weather.words)
+            .input(&placeholder, &weather.words)
             .id(FIELD)
             .on_input(Message::TypePlace)
             .on_submit(Message::FindPlace)
             .padding([9, 0]);
         let icon = kit.sized(Icon::Search, kit.accent_color(), 16.0);
-        let back = || word_button(kit, "Cancel", false, BUTTON, Message::KeepPlace);
+        let back = || {
+            word_button(
+                kit,
+                fl!("panel-hub-cancel"),
+                false,
+                BUTTON,
+                Message::KeepPlace,
+            )
+        };
         let top = row![icon, field]
             .push(self.panel.hub.place.is_some().then(back))
             .spacing(12)
@@ -259,15 +299,15 @@ impl Bar {
             .style(move |_: &Theme| container::Style::default().background(kit.line_color()));
         let line = container(line).padding(iced::padding::left(28).bottom(5));
 
-        let say = |words| {
+        let say = |words: String| {
             let words = container(kit.words(words, BODY, kit.quiet_color()));
             words.padding(iced::padding::left(28)).center_y(ROW).into()
         };
         let found: Element<'_, Message> = match &weather.places {
-            _ if weather.asks => say("Looking it up…"),
-            _ if weather.failed => say("That didn’t work. Is the computer online?"),
-            None => say("Press Enter to look. Only the town goes to Open-Meteo.com."),
-            Some(places) if places.is_empty() => say("There is no place with that name."),
+            _ if weather.asks => say(fl!("panel-hub-weather-searching")),
+            _ if weather.failed => say(fl!("panel-hub-weather-search-failed")),
+            None => say(fl!("panel-hub-weather-search-hint")),
+            Some(places) if places.is_empty() => say(fl!("panel-hub-weather-no-results")),
             Some(places) => {
                 let rows = places.iter().enumerate().map(|(index, place)| {
                     let name = kit.words(&*place.name, BODY, kit.text());

@@ -166,7 +166,7 @@ pub struct Island<'a, M> {
     /// The menu, which one it is, and how wide it wants to be
     pub menu: Option<(Element<'a, M>, MenuId, f32)>,
     /// What the menu is called. It shows beside the row if both are one box.
-    pub name: &'static str,
+    pub name: String,
     /// How wide the row gets if the menu has something in it as well, beside the applets. The menu then
     /// starts with the row.
     pub shared: Option<f32>,
@@ -1457,7 +1457,7 @@ impl<M: Clone> Islands<'_, M> {
             area.x + area.width - row.x - row.width
         };
         let font = self.colors.strong();
-        let width = self.colors.width_in(island.name, NAME, font).ceil() + 1.0;
+        let width = self.colors.width_in(&island.name, NAME, font).ceil() + 1.0;
         if width + NAME_INSET + INSET > free {
             return;
         }
@@ -1467,7 +1467,7 @@ impl<M: Clone> Islands<'_, M> {
             area.x + area.width - NAME_INSET - width
         };
         let name = Text {
-            content: island.name.to_owned(),
+            content: island.name.clone(),
             bounds: Size::new(width, HEIGHT),
             size: NAME.into(),
             line_height: LineHeight::default(),

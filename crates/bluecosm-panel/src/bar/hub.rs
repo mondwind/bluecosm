@@ -23,6 +23,7 @@ use bluecosm_core::locale::calendars::Happening;
 use bluecosm_core::locale::timer::{Stopwatch, Timer};
 use bluecosm_core::locale::todo::Todo;
 use bluecosm_core::locale::weather::{Forecast, Place as Somewhere};
+use bluecosm_shell::fl;
 use bluecosm_ui::kit::{Colors, Icon};
 use bluecosm_ui::motion::{Motion, Pull, Slide, Spring, part};
 use bluecosm_ui::services::players::{self, Song, Wish};
@@ -264,7 +265,7 @@ impl Hub {
         use bluecosm_core::locale::timer::clock;
         let now = Timestamp::now();
         if self.timer.is_done() {
-            Some("Done".to_owned())
+            Some(fl!("panel-hub-timer-done-glance"))
         } else if self.timer.is_on() {
             Some(clock(self.timer.left(now), true))
         } else {
@@ -642,11 +643,11 @@ fn wide_button<'a>(
 /// The title of a part of a tab, with something right after it and something at its end
 fn head<'a>(
     kit: Colors,
-    name: &'static str,
+    name: impl Into<String>,
     sign: Option<Element<'a, Message>>,
     end: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    let name = strong(kit, name.to_owned(), 12.5);
+    let name = strong(kit, name.into(), 12.5);
     row![name]
         .push(sign)
         .push(space().width(Length::Fill))
@@ -668,10 +669,14 @@ fn strong<'a>(kit: Colors, words: String, size: f32) -> Element<'a, Message> {
 }
 
 /// What a tab says when there is nothing in it
-fn nothing<'a>(kit: Colors, title: &'static str, words: &'static str) -> Element<'a, Message> {
+fn nothing<'a>(
+    kit: Colors,
+    title: impl Into<String>,
+    words: impl Into<String>,
+) -> Element<'a, Message> {
     let words = column![
-        strong(kit, title.to_owned(), 15.0),
-        kit.words(words, BODY, kit.quiet_color())
+        strong(kit, title.into(), 15.0),
+        kit.words(words.into(), BODY, kit.quiet_color())
     ];
     container(words.spacing(4).align_x(Alignment::Center))
         .center(Length::Fill)

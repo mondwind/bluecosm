@@ -739,7 +739,7 @@ impl Colors {
     pub fn list<'a, M: Clone + 'a>(
         self,
         rows: Vec<Element<'a, M>>,
-        settings: &'a str,
+        settings: impl text::IntoFragment<'a>,
         open_settings: M,
         progress: Option<f32>,
     ) -> Element<'a, M> {
@@ -866,7 +866,7 @@ impl Colors {
     /// One of a few choices on a line: its own piece of the line, with its name under it
     pub fn step<'a, M: Clone + 'a>(
         self,
-        name: &'a str,
+        name: impl text::IntoFragment<'a>,
         chosen: bool,
         message: M,
     ) -> Element<'a, M> {
@@ -894,13 +894,13 @@ impl Colors {
     }
 
     /// The same under another title
-    pub fn spare<'a, M: Clone + 'a>(
+    pub fn spare<'a, M: Clone + 'a, S: AsRef<str>>(
         self,
-        title: &'a str,
-        spare: impl Iterator<Item = (Icon, &'a str, M)>,
+        title: impl text::IntoFragment<'a>,
+        spare: impl Iterator<Item = (Icon, S, M)>,
     ) -> Element<'a, M> {
         let chips = spare.map(|(icon, name, add)| {
-            let words = format!("+ {name}");
+            let words = format!("+ {}", name.as_ref());
             let width = (10.0 + 15.0 + 7.0 + self.width(&words, SMALL) + 12.0).ceil();
             let content = row![
                 self.sized(icon, self.quiet, 15.0),

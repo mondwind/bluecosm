@@ -1,6 +1,7 @@
 //! The menu with what was copied lately.
 
 use bluecosm_core::desktop::panel::Applet;
+use bluecosm_shell::fl;
 use bluecosm_ui::kit::Icon;
 use bluecosm_ui::services::clips::{self, Board, Clips};
 use bluecosm_ui::widgets::hub::Tab;
@@ -90,7 +91,7 @@ impl Bar {
         let clips = &self.copied.clips;
         let mut rows = Vec::new();
         if clips.is_empty() {
-            rows.push(kit.menu_remark("What you copy shows up here."));
+            rows.push(kit.menu_remark(fl!("panel-clipboard-empty")));
         } else {
             let list = clips.all().enumerate().map(|(index, (clip, is_current))| {
                 let copy = send(Message::Copy(index));
@@ -105,12 +106,17 @@ impl Bar {
             rows.push(kit.separator());
         }
         if cleared > 0 {
-            let end = Some(kit.menu_end(format!("{cleared} cleared")));
-            rows.push(kit.menu_row(Icon::Undo, "Undo", end, send(Message::Undo)));
+            let shown = self.formats.number(cleared as i64, 0);
+            let end = Some(kit.menu_end(fl!(
+                "panel-cleared-count",
+                count = cleared,
+                shown = shown.as_str()
+            )));
+            rows.push(kit.menu_row(Icon::Undo, fl!("panel-undo"), end, send(Message::Undo)));
         }
         if !clips.is_empty() {
             let clear = send(Message::Clear(None));
-            rows.push(kit.menu_row(Icon::Bin, "Clear clipboard", None, clear));
+            rows.push(kit.menu_row(Icon::Bin, fl!("panel-clipboard-clear"), None, clear));
         }
         self.framed(kit, rows)
     }

@@ -224,13 +224,20 @@ struct Localizations;
 pub static LANGUAGE_LOADER: LazyLock<FluentLanguageLoader> = LazyLock::new(|| {
     let fallback: LanguageIdentifier = "en".parse().expect("valid langid");
     let loader = FluentLanguageLoader::new("common", fallback);
-    loader.set_use_isolating(false);
     let requested = requested_languages(|k| std::env::var(k).ok());
     if let Err(err) = i18n_embed::select(&loader, &Localizations, &requested) {
         eprintln!("i18n(common): failed to select language: {err}");
     }
+    // Must be called after `select` loads the bundles; otherwise it is a no-op.
+    loader.set_use_isolating(false);
     loader
 });
+
+/// Eagerly initializes the `common` loader before any `view()` call so debug builds never read
+/// Fluent files from disk during rendering.
+pub fn init() {
+    let _ = LazyLock::force(&LANGUAGE_LOADER);
+}
 
 /// Look up a localized string from the `common` Fluent domain.
 #[macro_export]

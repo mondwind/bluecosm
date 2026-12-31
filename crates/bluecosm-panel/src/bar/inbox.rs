@@ -3,6 +3,7 @@
 use std::{collections::HashMap, time::Instant};
 
 use bluecosm_core::desktop::panel::Applet;
+use bluecosm_shell::fl;
 use bluecosm_ui::apps;
 use bluecosm_ui::kit::Icon;
 use bluecosm_ui::motion::{Slide, Spring};
@@ -111,7 +112,7 @@ impl Bar {
         let inbox = &self.notes.inbox;
         let mut rows = Vec::new();
         if inbox.is_empty() {
-            rows.push(kit.menu_remark("No notifications"));
+            rows.push(kit.menu_remark(fl!("panel-notifications-empty")));
         } else {
             let mut list = Vec::new();
             for (app, notes) in inbox.by_app() {
@@ -124,12 +125,19 @@ impl Bar {
                 }
                 let open = self.notes.more.get(app);
                 let open = open.map_or(0.0, |(_, motion)| motion.at(self.now));
-                let words = format!("{} more from {app}", older.len());
+                let count = older.len();
+                let shown = self.formats.number(count as i64, 0);
+                let words = fl!(
+                    "panel-notifications-more-from",
+                    count = count,
+                    shown = shown.as_str(),
+                    app = app
+                );
                 let more = send(Message::More(app.to_owned()));
                 list.push(kit.program_row(&words, None, Some(open), 26.0, Some(more)));
                 if open > 0.0 {
                     let clear = send(Message::ClearApp(app.to_owned()));
-                    let words = format!("Clear all from {app}");
+                    let words = fl!("panel-notifications-clear-app", app = app);
                     let clear = kit.program_row(&words, None, None, 26.0, Some(clear));
                     let older = column(older.iter().map(|note| self.note(note))).push(clear);
                     list.push(Slide::new(older, open, kit.surface_color()).into());
@@ -141,12 +149,17 @@ impl Bar {
         rows.push(kit.separator());
         let cleared = inbox.cleared();
         if cleared > 0 {
-            let end = Some(kit.menu_end(format!("{cleared} cleared")));
-            rows.push(kit.menu_row(Icon::Undo, "Undo", end, send(Message::Undo)));
+            let shown = self.formats.number(cleared as i64, 0);
+            let end = Some(kit.menu_end(fl!(
+                "panel-cleared-count",
+                count = cleared,
+                shown = shown.as_str()
+            )));
+            rows.push(kit.menu_row(Icon::Undo, fl!("panel-undo"), end, send(Message::Undo)));
         }
         if !inbox.is_empty() {
             let clear = send(Message::ClearAll);
-            rows.push(kit.menu_row(Icon::Bin, "Clear all notifications", None, clear));
+            rows.push(kit.menu_row(Icon::Bin, fl!("panel-notifications-clear-all"), None, clear));
         }
         rows
     }

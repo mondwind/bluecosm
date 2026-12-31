@@ -1,6 +1,10 @@
 //! Arranging the panel: applets can be dragged, and what is below them adds, moves and removes them.
 
 use bluecosm_core::desktop::panel::{Applet, Panel, Place, Shape};
+use bluecosm_shell::{
+    fl,
+    i18n::{applet_label, place_label},
+};
 use bluecosm_ui::kit::Icon;
 use bluecosm_ui::widgets::islands::Unfold;
 use iced::{Element, Task};
@@ -92,7 +96,7 @@ impl Bar {
                 let steps = places
                     .map(|place| {
                         let put = Message::Put(applet, place);
-                        kit.step(place.label(), there == Some(place), put)
+                        kit.step(place_label(place), there == Some(place), put)
                     })
                     .collect();
                 parts.push(kit.arranging_steps(steps));
@@ -101,37 +105,45 @@ impl Bar {
                     let shows = self.panel.shows_text(applet);
                     let switch = Some(kit.switch(shows));
                     let icon = applet.icon();
-                    rows.push(kit.menu_row(icon, "Show words", switch, Message::Text(applet)));
+                    rows.push(kit.menu_row(
+                        icon,
+                        fl!("panel-arrange-show-words"),
+                        switch,
+                        Message::Text(applet),
+                    ));
                 }
                 let remove = Message::Drop(applet, None);
-                rows.push(kit.menu_row(Icon::Minus, "Remove from the panel", None, remove));
+                rows.push(kit.menu_row(Icon::Minus, fl!("panel-arrange-remove"), None, remove));
                 parts.push(iced::widget::column(rows).into());
-                kit.arranging_title(applet.label(), "")
+                kit.arranging_title(applet_label(applet), "")
             }
-            None => kit.arranging_title(
-                "Arrange the panel",
-                "Drag applets to move them, or away from the panel to remove them.",
-            ),
+            None => kit.arranging_title(fl!("panel-arrange-title"), fl!("panel-arrange-hint")),
         };
         let mut spare = self.panel.spare().peekable();
         if spare.peek().is_some() {
-            let spare = spare.map(|applet| (applet.icon(), applet.label(), Message::Add(applet)));
-            parts.push(kit.spare("Not in the panel", spare));
+            let spare =
+                spare.map(|applet| (applet.icon(), applet_label(applet), Message::Add(applet)));
+            parts.push(kit.spare(fl!("panel-arrange-spare"), spare));
         }
         let shapes = [
-            ("Islands", Shape::Islands),
-            ("Notches", Shape::Notches),
-            ("One line", Shape::OneLine),
+            (fl!("panel-shape-islands"), Shape::Islands),
+            (fl!("panel-shape-notches"), Shape::Notches),
+            (fl!("panel-shape-one-line"), Shape::OneLine),
         ];
         let shapes = shapes
             .map(|(name, shape)| kit.step(name, self.panel.shape == shape, Message::Shape(shape)));
         parts.push(kit.arranging_steps(shapes.into()));
         let settings = Message::Settings("panel");
         let rows = [
-            kit.menu_row(Icon::Settings, "All panel settings", None, settings),
+            kit.menu_row(
+                Icon::Settings,
+                fl!("panel-arrange-all-settings"),
+                None,
+                settings,
+            ),
             kit.menu_row(
                 Icon::Restart,
-                "Back to how it was at first",
+                fl!("panel-arrange-reset"),
                 None,
                 Message::Reset,
             ),
