@@ -1,5 +1,5 @@
 settings-title = Einstellungen
-settings-search-placeholder = Einstellungen durchsuchen
+settings-search-placeholder = Suchen …
 settings-search-results = Ergebnisse
 settings-search-empty = Keine passende Einstellung gefunden.
 settings-time-measurement = Maßeinheiten

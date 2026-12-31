@@ -236,12 +236,7 @@ impl Colors {
         let line = self
             .balance_line(balance.value, balance.set)
             .ringing(balance.playing);
-        let line = row![
-            container(left).width(30),
-            line,
-            container(right).align_right(30),
-            container(test).align_right(NUMBER)
-        ];
+        let line = row![left, line, right, container(test).align_right(NUMBER)];
         self.line_row(None, (crate::fl!("common-balance"), NAME), line, self.row)
     }
 

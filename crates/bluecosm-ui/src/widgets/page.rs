@@ -829,7 +829,11 @@ impl Colors {
         line: Row<'a, M>,
         height: f32,
     ) -> Element<'a, M> {
-        let name = self.words(name, TEXT, self.text);
+        let name = text(name)
+            .size(TEXT)
+            .font(self.font)
+            .color(self.text)
+            .wrapping(text::Wrapping::Word);
         let line = line.spacing(10).align_y(Alignment::Center);
         let (start, before) = start.map_or((None, 0.0), |(start, width)| (Some(start), width));
         let left = START - before;
@@ -843,9 +847,16 @@ impl Colors {
             let content = row![top, line].spacing(10).align_y(Alignment::Center);
             (content.into(), height)
         };
+        let vertical = ((height - 24.0) / 2.0).max(6.0);
         container(content)
-            .center_y(height)
-            .padding(iced::padding::left(left).right(EDGE))
+            .align_y(Alignment::Center)
+            .width(Length::Fill)
+            .padding(
+                iced::padding::top(vertical)
+                    .bottom(vertical)
+                    .left(left)
+                    .right(EDGE),
+            )
             .into()
     }
 

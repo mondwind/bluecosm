@@ -394,11 +394,11 @@ impl Colors {
             .on_page()
             .marked(step(range.usual), self.accent);
         let line = row![
-            container(self.words(low, 11.5, self.quiet)).width(30),
+            self.words(low, 11.5, self.quiet),
             line,
-            container(self.words(high, 11.5, self.quiet)).align_right(30)
+            self.words(high, 11.5, self.quiet)
         ];
-        self.line_row(None, (name, 112.0), line, 40.0)
+        self.line_row(None, (name, 160.0), line, 40.0)
     }
 
     /// A key to hold with the pointer. `held` is for how many milliseconds it has been.
