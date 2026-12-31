@@ -99,8 +99,26 @@ build $target_image=image_name $tag=default_tag:
 
     set -euox pipefail
 
-    BUILD_ARGS=("--build-arg" "BASE_IMAGE={{ base_image }}")
-    BUILD_ARGS+=("--build-arg" "ALLOW_COSMIC_COMPOSITOR=${ALLOW_COSMIC_COMPOSITOR:-}")
+    resolved_base="{{ base_image }}"
+    if [[ "${resolved_base}" != *@sha256:* && "${SKIP_BASE_VERIFY:-0}" != "1" ]]; then
+        for tool in skopeo cosign; do
+            if ! command -v "${tool}" &> /dev/null; then
+                echo "Error: '${tool}' is required to verify BASE_IMAGE. Run inside the bluecosm toolbox, or set SKIP_BASE_VERIFY=1." >&2
+                exit 1
+            fi
+        done
+        base_digest=$(skopeo inspect --format '{{ '{{.Digest}}' }}' "docker://${resolved_base}")
+        base_no_tag="${resolved_base}"
+        if [[ "${resolved_base##*/}" == *:* ]]; then
+            base_no_tag="${resolved_base%:*}"
+        fi
+        resolved_base="${base_no_tag}@${base_digest}"
+        cosign verify --new-bundle-format=false \
+            --key system_files/usr/lib/pki/containers/quay.io-fedora-remix-atomic-desktops-preview.pub \
+            "${resolved_base}" > /dev/null
+    fi
+
+    GIT_SHA=""
     LABELS=()
     if [[ -z "$(git status -s)" ]]; then
         GIT_SHA=$(git rev-parse --short HEAD)
@@ -110,6 +128,17 @@ build $target_image=image_name $tag=default_tag:
         LABELS+=("--label" "org.opencontainers.image.url=https://github.com/{{ repo_organization }}/{{ image_name }}/tree/${GIT_SHA}")
         LABELS+=("--label" "org.opencontainers.image.version={{ default_tag }}.$(date +%Y%m%d)-${GIT_SHA}")
     fi
+
+    VERSION_STR="${tag}.$(date +%Y%m%d)${GIT_SHA:+-${GIT_SHA}}"
+    BUILD_ARGS=(
+        "--build-arg" "BASE_IMAGE=${resolved_base}"
+        "--build-arg" "ALLOW_COSMIC_COMPOSITOR=${ALLOW_COSMIC_COMPOSITOR:-}"
+        "--build-arg" "IMAGE_NAME=${target_image##*/}"
+        "--build-arg" "IMAGE_VENDOR={{ repo_organization }}"
+        "--build-arg" "IMAGE_TAG=${tag}"
+        "--build-arg" "SHA_HEAD_SHORT=${GIT_SHA}"
+        "--build-arg" "VERSION=${VERSION_STR}"
+    )
 
     # Image metadata for https://artifacthub.io/ - This is optional but is highly recommended so we all can get a index of all the custom images
     # The metadata by itself is not going to do anything, you choose if you want your image to be on ArtifactHub or not.
@@ -128,8 +157,15 @@ build $target_image=image_name $tag=default_tag:
     read -ra EXTRA_ARGS <<< "${EXTRA_BUILD_ARGS:-}"
     BUILD_ARGS+=("${EXTRA_ARGS[@]}")
 
+    # Optional persistent DNF cache directory (used by CI via actions/cache)
+    VOLUME_ARGS=()
+    if [[ -n "${DNF_CACHE_DIR:-}" ]]; then
+        mkdir -p "${DNF_CACHE_DIR}"
+        VOLUME_ARGS+=("--volume" "${DNF_CACHE_DIR}:/dnf-cache:Z")
+    fi
+
     # This actually builds the image!
-    PODMAN_BUILD_ARGS=("${BUILD_ARGS[@]}" "${LABELS[@]}" --pull=newer --tag "${target_image}:${tag}" --file Containerfile)
+    PODMAN_BUILD_ARGS=("${BUILD_ARGS[@]}" "${VOLUME_ARGS[@]}" "${LABELS[@]}" --pull=newer --tag "${target_image}:${tag}" --file Containerfile)
 
     podman build "${PODMAN_BUILD_ARGS[@]}" .
 
@@ -453,10 +489,45 @@ spawn-vm rebuild="0" type="qcow2" ram="6G":
       --vsock=false --pass-ssh-key=false \
       -i ./output/**/*.{{ type }}
 
+# Launch the ratatui developer workbench (worktrees, PRs, VMs, UI preview)
+[group('Test VM')]
+dev:
+    tools/dev.sh
+
 # Build the worktree into a fresh test VM and start it, without sudo
 [group('Test VM')]
 vm-new:
     tools/vm.sh new
+
+# Bootstrap a fresh base VM directly from ghcr.io/mondwind/bluecosm:testing
+[group('Test VM')]
+vm-bootstrap:
+    tools/vm.sh bootstrap
+
+# Incremental Rust build + live bootc usr-overlay deploy into the VM (~5-20s)
+[group('Test VM')]
+vm-sync *args:
+    tools/vm.sh sync {{ args }}
+
+# Fetch a GitHub PR into a managed worktree and auto sync or build a VM
+[group('Test VM')]
+vm-pr number *args:
+    tools/vm.sh pr {{ number }} {{ args }}
+
+# Launch bluecosm-settings directly on the host desktop (~2s, no VM)
+[group('Test VM')]
+preview page="" *args:
+    tools/vm.sh preview {{ page }} {{ args }}
+
+# List all Bluecosm VMs, overlays, ports, and disk usage
+[group('Test VM')]
+vm-list *args:
+    tools/vm.sh list {{ args }}
+
+# Remove shut-off non-default VMs, orphaned disks, and PR worktrees
+[group('Test VM')]
+vm-prune *args:
+    tools/vm.sh prune {{ args }}
 
 # Run the checks in tests/vm.sh inside the test VM
 [group('Test VM')]

@@ -57,5 +57,53 @@ zed_homebrew_cask() {
 }
 
 check "SELinux is enforcing" bash -c '[[ $(getenforce) == Enforcing ]]'
+check "image metadata and os-release are stamped" bash -c \
+    'jq -e ".[\"image-name\"] == \"bluecosm\"" /usr/share/bluecosm/image-info.json && grep -qE "^PRETTY_NAME=\"Bluecosm " /etc/os-release'
+
+uutils_selinux_live() {
+    # shellcheck disable=SC2010
+    ls -Z /usr/bin/sudo | grep -q sudo_exec_t || return 1
+    stat -c '%C' /usr/bin/sudo | grep -q . || return 1
+    local d
+    d=$(mktemp -d) || return 1
+    trap 'rm -rf "${d}"' RETURN
+    mkdir -Z "${d}/sub" || return 1
+    test -d "${d}/sub" || return 1
+}
+
+sudo_rs_live() {
+    [[ "$(sudo -u test id -un)" == "test" ]] || return 1
+    [[ "$(BLUECOSM_ENV_CHECK=ok sudo -E printenv BLUECOSM_ENV_CHECK)" == "ok" ]] || return 1
+    sudo -l -U test >/dev/null || return 1
+    [[ "$(su - test -c 'whoami')" == "test" ]] || return 1
+}
+
+vfat_cp_rp_live() {
+    local src img mnt
+    src=$(mktemp) || return 1
+    img=$(mktemp --suffix=.img) || return 1
+    mnt=$(mktemp -d) || return 1
+    trap 'umount "${mnt}" >/dev/null 2>&1 || true; rm -rf "${src}" "${img}" "${mnt}"' RETURN
+    echo "efi-test" > "${src}" || return 1
+    if command -v mkfs.vfat >/dev/null; then
+        truncate -s 2M "${img}" || return 1
+        mkfs.vfat "${img}" >/dev/null || return 1
+        mount -o loop "${img}" "${mnt}" || return 1
+        cp -rp "${src}" "${mnt}/test.txt" || return 1
+        cmp -s "${src}" "${mnt}/test.txt" || return 1
+    elif [[ -d /boot/efi ]]; then
+        local dst="/boot/efi/.bluecosm-cp-test-$$"
+        trap 'rm -f "${dst}"; rm -rf "${src}" "${img}" "${mnt}"' RETURN
+        cp -rp "${src}" "${dst}" || return 1
+        cmp -s "${src}" "${dst}" || return 1
+    else
+        echo "no mkfs.vfat or /boot/efi available"
+        return 1
+    fi
+}
+
+check "uutils SELinux flags work live" uutils_selinux_live
+check "sudo-rs and su-rs work under enforcing SELinux" sudo_rs_live
+check "GNU cp -rp works on VFAT without ACL error" vfat_cp_rp_live
 check "Zed installs via Homebrew cask on Linux" zed_homebrew_cask
 exit "${failed}"

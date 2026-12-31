@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -ouex pipefail
 
+# Optional CI-persisted DNF cache mounted outside /var/cache so it is not shadowed.
+# Written as a temporary drop-in and removed by cleanup.sh so it never persists in the image.
+if [[ -d /dnf-cache ]]; then
+    install -d /etc/dnf/libdnf5.conf.d
+    printf '[main]\ncachedir=/dnf-cache\nkeepcache=1\ncountme=false\n' > /etc/dnf/libdnf5.conf.d/99-ci-cache.conf
+fi
+
 cp -av /ctx/system_files/. /
 cp -av /ctx/shell/. /
 cp -av /ctx/brew/. /
@@ -96,5 +103,3 @@ systemctl enable uupd.timer
 # As Bluefin does. After the last packages, because they can bring a newer SELinux policy, which undoes this.
 sed -i 's|^/var/home[[:space:]]\+/home$|/home /var/home|' \
     /etc/selinux/targeted/contexts/files/file_contexts.subs_dist
-
-/ctx/tests.sh

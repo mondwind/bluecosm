@@ -182,31 +182,22 @@ systemd-tmpfiles --create --dry-run "${folders}"
 systemd-sysusers --dry-run
 grep '192.168.150.1' /etc/libvirt/qemu/networks/autostart/default.xml
 
-### Rust tools
-# GNU coreutils' commands all lead to uutils, except cp, mv and rm; rust.sh says why
-rpm -qa 'coreutils*' | xargs rpm -ql | grep -E '^/usr/s?bin/' | grep -vE '/(coreutils|cp|mv|rm)$' | while read -r file; do
-    [[ "$(readlink "${file}")" == "uu_${file##*/}" && -x "${file}" ]] || { echo "${file} is not uutils"; exit 1; }
-done
-[[ ! -e /usr/bin/coreutils ]]
-version=$(ls --version)
-grep uutils <<< "${version}"
-for name in cp mv rm; do
-    "${name}" --version | grep 'GNU coreutils'
-done
-[[ "$(printf 'b\na\n' | sort | head -n1)" == a ]]
-[[ "$(stdbuf -oL echo works)" == works ]]
-[[ "$(date -u -d @0 +%Y-%m-%d)" == 1970-01-01 ]]
+### Image metadata & os-release
+expected_name="${IMAGE_NAME:-bluecosm}"
+jq -e --arg name "${expected_name}" \
+    '."image-name" == $name and (."image-tag" | type == "string" and length > 0) and (."fedora-version" | type == "string" and length > 0)' \
+    /usr/share/bluecosm/image-info.json
+grep -qx 'NAME="Bluecosm"' /usr/lib/os-release
+grep -qE '^PRETTY_NAME="Bluecosm ' /usr/lib/os-release
+grep -qx "IMAGE_ID=\"${expected_name}\"" /usr/lib/os-release
+# Keep ID and VERSION_ID intact for bootc-image-builder (osbuild/image-builder#2866)
+grep -qx 'ID="fedora-remix"' /usr/lib/os-release
+grep -qx 'VERSION_ID=45' /usr/lib/os-release
+# Temporary CI DNF cache config must never persist in the final image
+test ! -e /etc/dnf/libdnf5.conf.d/99-ci-cache.conf
 
-# sudo-rs says "sudo-rs" in its version and must be setuid root
-sudo --version | grep sudo-rs
-[[ "$(stat -c '%a %U' /usr/bin/sudo)" == "4755 root" ]]
-[[ "$(stat -c '%a %U' /usr/bin/su)" == "4755 root" ]]
-su --version 2>&1 | grep su-rs
-sudoedit --version | grep sudo-rs
-visudo -c
-test -x /usr/bin/run0
-# Only a warning, because PAM can behave differently in a build container
-[[ "$(sudo -n id -u)" == 0 ]] || echo "WARNING: sudo didn't run in the build container"
+### Rust tools (uutils-coreutils & sudo-rs compatibility suite)
+/ctx/test-uutils.sh
 
 command -v eza bat rg fd zoxide
 # As a new user's terminal starts: ~/.bashrc loads /etc/bashrc, which loads profile.d
