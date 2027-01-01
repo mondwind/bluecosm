@@ -186,14 +186,16 @@ impl Colors {
         } else {
             (1.0, self.window_radius)
         };
+        let background = self.glass_surface();
+        let border_color = self.border_over(background);
         container(content)
             .padding(width)
             .width(Length::Fill)
             .height(Length::Fill)
             .style(move |_: &Theme| container::Style {
-                background: Some(self.surface.scale_alpha(self.glass).into()),
+                background: Some(background.into()),
                 border: Border {
-                    color: self.line,
+                    color: border_color,
                     width,
                     radius: radius.into(),
                 },
@@ -1188,7 +1190,7 @@ impl Colors {
         progress: f32,
         opens: bool,
     ) -> Element<'a, M> {
-        let slide = container(Slide::new(content, progress, self.surface));
+        let slide = container(Slide::new(content, progress, self.glass_surface()));
         if opens {
             slide.id(OPENING).into()
         } else {

@@ -22,7 +22,7 @@ const PAD: f32 = 6.0;
 impl Bar {
     /// The menu of an applet and how wide it is. None if it has none.
     pub fn menu(&self, applet: Applet) -> Option<(Element<'_, Message>, f32)> {
-        let kit = self.kit;
+        let kit = self.menu_kit;
         let of_quick = |list| {
             let list = self.quick.only(kit, list)?.map(Message::Quick);
             Some((self.framed(kit, vec![list]), 300.0))
@@ -146,7 +146,7 @@ impl Bar {
     }
 
     fn tiling(&self) -> Element<'_, Message> {
-        let kit = self.kit;
+        let kit = self.menu_kit;
         let mut rows = vec![kit.menu_title(fl!("panel-tiling-title"))];
         for space in &self.desk.workspaces {
             let tile = Message::Wish(Wish::Tile(space.id.clone(), !space.is_tiled));
@@ -162,7 +162,7 @@ impl Bar {
     }
 
     fn notifications(&self) -> Element<'_, Message> {
-        let kit = self.kit;
+        let kit = self.menu_kit;
         let is_on = self.quiet.is_on;
         let turn = Message::Quiet((!is_on).then_some(quiet::Length::Open));
         let switch = Some(kit.switch(is_on));
@@ -198,7 +198,7 @@ impl Bar {
     }
 
     fn battery(&self, battery: &Battery) -> Element<'_, Message> {
-        let kit = self.kit;
+        let kit = self.menu_kit;
         let words = match (battery.flow, battery.left) {
             (Flow::Discharging, Some(left)) => {
                 let duration = length(left, &self.formats);
@@ -245,7 +245,7 @@ impl Bar {
     }
 
     fn power(&self) -> Element<'_, Message> {
-        let kit = self.kit;
+        let kit = self.menu_kit;
         let row = |icon, name, command| kit.menu_row(icon, name, None, Message::Start(command));
         self.framed(
             kit,

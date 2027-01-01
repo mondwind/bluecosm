@@ -95,7 +95,7 @@ impl Turn {
     ) -> Element<'a, Message> {
         let from = if self.from_right { NEAR } else { -NEAR };
         let way = self.way.at(now).clamp(0.0, 1.0);
-        let slide = Slide::new(content, way, kit.surface_color());
+        let slide = Slide::new(content, way, kit.glass_surface());
         slide.aside(from, 0.0).into()
     }
 }
@@ -534,10 +534,15 @@ impl Bar {
 
     /// Everything that opens: the tabs beside the clock, and the one that is open
     pub fn hub(&self, open: f32) -> (Element<'_, super::Message>, f32) {
-        let kit = self.kit;
+        let kit = self.menu_kit;
+        let tabs_kit = if self.panel.menus == Menus::Pieces {
+            self.kit
+        } else {
+            kit
+        };
         let setup = &self.panel.hub;
         let tabs = Tabs {
-            kit,
+            kit: tabs_kit,
             setup,
             tab: self.hub.tab,
             is_whole: self.panel.menus == Menus::Whole,
@@ -577,7 +582,7 @@ impl Bar {
             )
             .width(Length::Fill)
             .height(setup.height() - islands::HEIGHT);
-        let content = Slide::new(content, progress, kit.surface_color()).aside(aside, CORNERS);
+        let content = Slide::new(content, progress, kit.glass_surface()).aside(aside, CORNERS);
         let all = match self.panel.edge {
             Edge::Top => column![Element::from(tabs), Element::from(content)],
             Edge::Bottom => column![Element::from(content), Element::from(tabs)],

@@ -4,6 +4,7 @@
 pub mod almanac;
 pub mod applets;
 pub mod arrangement;
+pub mod blur;
 pub mod charge;
 mod columns;
 pub mod dots;

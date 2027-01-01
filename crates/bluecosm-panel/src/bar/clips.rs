@@ -86,7 +86,7 @@ impl Bar {
     }
 
     pub fn clipboard(&self) -> Element<'_, super::Message> {
-        let kit = self.kit;
+        let kit = self.menu_kit;
         let send = super::Message::Clips;
         let clips = &self.copied.clips;
         let mut rows = Vec::new();

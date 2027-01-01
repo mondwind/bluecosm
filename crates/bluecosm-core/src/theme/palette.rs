@@ -112,6 +112,29 @@ impl Rgba {
     }
 }
 
+/// Which desktop surfaces have frosted glass enabled, and the background opacity (`0.0..=1.0`)
+/// when frosted glass is active.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Frosted {
+    pub alpha: f32,
+    pub panel: bool,
+    pub applets: bool,
+    pub system: bool,
+    pub windows: bool,
+}
+
+impl Default for Frosted {
+    fn default() -> Self {
+        Self {
+            alpha: 1.0,
+            panel: false,
+            applets: false,
+            system: false,
+            windows: false,
+        }
+    }
+}
+
 /// Complete Bluecosm palette without `iced` types.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Palette {
@@ -130,6 +153,7 @@ pub struct Palette {
     pub shadow: Rgba,
     pub sidebar: Option<Rgba>,
     pub glass: f32,
+    pub frosted: Frosted,
     pub font_name: String,
     pub window_radius: f32,
     pub radius: f32,
@@ -157,6 +181,7 @@ impl Palette {
             shadow: Rgba::hex(0x000000, 0.16),
             sidebar: None,
             glass: 1.0,
+            frosted: Frosted::default(),
             font_name: DEFAULT_FONT.to_owned(),
             window_radius: 14.0,
             radius: 8.0,
@@ -335,8 +360,16 @@ pub fn palette_of(theme: &Theme, sidebar: Option<Rgba>) -> Palette {
     if theme.font.family != stock.font.family {
         palette.font_name = theme.font.family.clone();
     }
+    let alpha = theme.alpha_map.blurred_alpha(theme.frosted).clamp(0.0, 1.0);
+    palette.frosted = Frosted {
+        alpha,
+        panel: theme.frosted_panel,
+        applets: theme.frosted_applets,
+        system: theme.frosted_system_interface,
+        windows: theme.frosted_windows,
+    };
     if theme.frosted_windows {
-        palette.glass = theme.alpha_map.blurred_alpha(theme.frosted);
+        palette.glass = alpha;
     }
     palette
 }
@@ -662,5 +695,30 @@ impl Looks {
             CORNERS.write(self.corners)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palette_propagates_all_frosted_surface_flags() {
+        let mut builder = ThemeBuilder::dark();
+        builder.frosted_panel = true;
+        builder.frosted_applets = true;
+        builder.frosted_system_interface = false;
+        builder.frosted_windows = false;
+        Glass::GLASSY.put_in(&mut builder);
+
+        let theme = builder.build();
+        let palette = palette_of(&theme, None);
+
+        assert_eq!(palette.glass, 1.0, "windows glass is off");
+        assert!(palette.frosted.panel);
+        assert!(palette.frosted.applets);
+        assert!(!palette.frosted.system);
+        assert!(!palette.frosted.windows);
+        assert!(palette.frosted.alpha > 0.3 && palette.frosted.alpha < 0.6);
     }
 }

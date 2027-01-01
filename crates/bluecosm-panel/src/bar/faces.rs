@@ -58,7 +58,7 @@ impl Bar {
             };
             let cover = self.panel.opacity as f32 / 100.0;
             let radius = if place == Place::Middle { 22.0 } else { 20.0 };
-            let paint = self.kit.paint(cover, radius);
+            let paint = self.kit.paint(self.menu_kit, cover, radius);
             Island {
                 place,
                 name,

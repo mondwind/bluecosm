@@ -69,7 +69,7 @@ impl Bar {
             let key = flow::key((&entry.words, *count));
             (key, self.entry(kit, index, entry, today))
         });
-        let entries = Flow::column(kit.surface_color(), entries);
+        let entries = Flow::column(kit.glass_surface(), entries);
         column![top, line, kit.scroll_all(entries)].into()
     }
 

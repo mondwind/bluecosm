@@ -713,7 +713,7 @@ fn line_of<'a>(
     tiles: impl Iterator<Item = (u64, Element<'a, Do>)>,
     (side, height): (f32, f32),
 ) -> Element<'a, Do> {
-    let tiles = Flow::row(kit.surface_color(), SPACING, tiles);
+    let tiles = Flow::row(kit.glass_surface(), SPACING, tiles);
     let tiles = container(tiles).padding([0.0, side]);
     let line = scrollable(tiles)
         .id(name)

@@ -7,8 +7,9 @@ use std::env;
 
 use bluecosm_core::single;
 use bluecosm_core::watch;
-use bluecosm_ui::kit;
+use bluecosm_ui::kit::{self, GlassTarget};
 use bluecosm_ui::services::quick_menu::{self, Menu, WIDTH};
+use bluecosm_ui::widgets::blur::BlurFrame;
 use iced::{
     Color, Element, Length, Subscription, Task, Theme, keyboard,
     widget::{container, mouse_area, opaque},
@@ -87,9 +88,14 @@ fn update(menu: &mut Menu, message: Message) -> Task<Message> {
 }
 
 fn view(menu: &Menu) -> Element<'_, Message> {
-    let kit = menu.look();
+    let kit = menu.look().for_glass(GlassTarget::Applets);
     let content = menu.view(kit).map(Message::Menu);
-    let content = kit.surface(content, kit.window_radius()).width(WIDTH);
+    let radius = kit.window_radius();
+    let content = BlurFrame::new(
+        kit.surface(content, radius).width(WIDTH),
+        radius,
+        kit.is_glass(),
+    );
     mouse_area(
         container(opaque(content))
             .padding(8)

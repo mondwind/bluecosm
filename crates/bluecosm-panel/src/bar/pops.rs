@@ -831,7 +831,7 @@ impl Bar {
             Edge::Top => (near, far),
             Edge::Bottom => (far, near),
         };
-        let menu = self.kit.banner_menu(&note.words, actions, room);
+        let menu = self.menu_kit.banner_menu(&note.words, actions, room);
         (menu, NOTE + 8.0)
     }
 }

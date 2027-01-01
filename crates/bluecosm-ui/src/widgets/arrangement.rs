@@ -593,16 +593,17 @@ impl Colors {
             .size(if number.contains('·') { 72 } else { 128 })
             .font(self.strong())
             .color(self.text.scale_alpha(shown));
-        container(number)
+        let radius = self.window_radius + 14.0;
+        let background = self.glass_surface().scale_alpha(shown);
+        let border_color = self.border_over(self.glass_surface()).scale_alpha(shown);
+        let card = container(number)
             .center(Length::Fill)
             .style(move |_: &Theme| container::Style {
-                background: Some(self.surface.scale_alpha(shown).into()),
-                border: border::rounded(self.window_radius + 14.0)
-                    .color(self.line.scale_alpha(shown))
-                    .width(1),
+                background: Some(background.into()),
+                border: border::rounded(radius).color(border_color).width(1),
                 ..container::Style::default()
-            })
-            .into()
+            });
+        crate::widgets::blur::BlurFrame::new(card, radius, self.is_glass() && shown > 0.05).into()
     }
 }
 
