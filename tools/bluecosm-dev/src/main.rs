@@ -5,19 +5,24 @@ mod ui;
 
 use std::io::{self, Write};
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
-use app::{App, ConfirmAction, InteractiveCmd, Modal, Tab, TaskState, filtered_pages_for};
+use app::{App, ConfirmAction, InteractiveCmd, Modal, Tab, TaskState, filtered_targets_for};
 use crossterm::event::{self, Event as TermEvent, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
-use data::{SourceItem, repo_root};
+use data::{PreviewKind, PreviewTarget, SourceItem, repo_root};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
-use runner::{ActiveProcess, Event, spawn_command, spawn_refresh};
+use runner::{
+    ActiveProcess, Event, spawn_command, spawn_preview_action, spawn_refresh, spawn_vm_poll,
+    spawn_vm_refresh,
+};
 
 fn main() -> io::Result<()> {
     let repo = repo_root();
@@ -51,10 +56,12 @@ fn run_app(
 ) -> io::Result<()> {
     let (tx, rx) = mpsc::channel::<Event>();
     let proc_handle = ActiveProcess::default();
+    let vm_poll_in_flight = Arc::new(AtomicBool::new(false));
     let mut app = App::new(repo.clone());
 
     spawn_refresh(&repo, tx.clone());
     let mut last_tick = Instant::now();
+    let mut last_vm_poll = Instant::now();
 
     loop {
         while let Ok(ev) = rx.try_recv() {
@@ -75,7 +82,7 @@ fn run_app(
                         }
                     };
                     app.push_log(!success, format!("── {summary} ──"));
-                    app.status_banner = Some((success, summary));
+                    app.set_banner(success, summary);
                     spawn_refresh(&app.repo, tx.clone());
                 }
                 Event::WorktreesLoaded(wts) => {
@@ -102,6 +109,15 @@ fn run_app(
                         app.vm_error = Some(err);
                     }
                 },
+                Event::VmStatesPolled(states) => {
+                    let (needs_full, transitions) = app.apply_polled_vm_states(&states);
+                    for msg in transitions {
+                        app.push_log(false, msg);
+                    }
+                    if needs_full {
+                        spawn_vm_refresh(&app.repo, tx.clone());
+                    }
+                }
                 Event::ArtifactsLoaded(arts) => {
                     app.artifacts = arts;
                 }
@@ -128,7 +144,7 @@ fn run_app(
                 }
             };
             app.push_log(!success, format!("── {summary} ──"));
-            app.status_banner = Some((success, summary));
+            app.set_banner(success, summary);
             spawn_refresh(&app.repo, tx.clone());
         }
 
@@ -143,7 +159,13 @@ fn run_app(
 
         if last_tick.elapsed() >= Duration::from_millis(120) {
             app.spinner_tick = app.spinner_tick.wrapping_add(1);
+            app.expire_banner();
             last_tick = Instant::now();
+        }
+
+        if last_vm_poll.elapsed() >= Duration::from_secs(2) {
+            spawn_vm_poll(tx.clone(), &vm_poll_in_flight);
+            last_vm_poll = Instant::now();
         }
 
         if app.should_quit {
@@ -202,6 +224,39 @@ fn run_interactive(
     Ok(result)
 }
 
+struct LaunchSpec {
+    label: String,
+    program: String,
+    args: Vec<String>,
+    envs: Vec<(String, String)>,
+    is_nested_preview: bool,
+}
+
+fn launch_spec(app: &mut App, spec: LaunchSpec, handle: &ActiveProcess, tx: &Sender<Event>) {
+    if app.active_task.is_some() {
+        app.push_log(
+            true,
+            "A task is already running (press Ctrl+C to cancel it).".into(),
+        );
+        return;
+    }
+    app.status_banner = None;
+    app.active_task = Some(TaskState {
+        label: spec.label.clone(),
+        started: Instant::now(),
+        is_nested_preview: spec.is_nested_preview,
+    });
+    spawn_command(
+        spec.label,
+        spec.program,
+        spec.args,
+        spec.envs,
+        app.repo.clone(),
+        handle.clone(),
+        tx.clone(),
+    );
+}
+
 fn launch_program(
     app: &mut App,
     label: impl Into<String>,
@@ -211,28 +266,17 @@ fn launch_program(
     handle: &ActiveProcess,
     tx: &Sender<Event>,
 ) {
-    if app.active_task.is_some() {
-        app.push_log(
-            true,
-            "A task is already running (press Ctrl+C to cancel it).".into(),
-        );
-        return;
-    }
-    let label = label.into();
-    let program = program.into();
-    app.status_banner = None;
-    app.active_task = Some(TaskState {
-        label: label.clone(),
-        started: Instant::now(),
-    });
-    spawn_command(
-        label,
-        program,
-        args,
-        envs,
-        app.repo.clone(),
-        handle.clone(),
-        tx.clone(),
+    launch_spec(
+        app,
+        LaunchSpec {
+            label: label.into(),
+            program: program.into(),
+            args,
+            envs,
+            is_nested_preview: false,
+        },
+        handle,
+        tx,
     );
 }
 
@@ -245,7 +289,79 @@ fn launch_task(
     tx: &Sender<Event>,
 ) {
     let script = app.repo.join("tools/vm.sh").to_string_lossy().to_string();
-    launch_program(app, label, script, args, envs, handle, tx);
+    launch_spec(
+        app,
+        LaunchSpec {
+            label: label.into(),
+            program: script,
+            args,
+            envs,
+            is_nested_preview: false,
+        },
+        handle,
+        tx,
+    );
+}
+
+fn launch_preview_target(
+    app: &mut App,
+    wt: String,
+    target: PreviewTarget,
+    locale: &str,
+    nested_settings: bool,
+    handle: &ActiveProcess,
+    tx: &Sender<Event>,
+) {
+    let mut args = vec!["--worktree".into(), wt, "preview".into()];
+    let is_nested = match target.kind {
+        PreviewKind::Shell => {
+            args.push("--shell".into());
+            args.push(target.id.to_owned());
+            true
+        }
+        PreviewKind::Settings => {
+            args.push("--settings".into());
+            args.push(target.id.to_owned());
+            if nested_settings {
+                args.push("--nested".into());
+            }
+            nested_settings
+        }
+    };
+    if !locale.is_empty() {
+        args.push("--locale".into());
+        args.push(locale.to_owned());
+    }
+    let script = app.repo.join("tools/vm.sh").to_string_lossy().to_string();
+    launch_spec(
+        app,
+        LaunchSpec {
+            label: format!("preview {}", target.label),
+            program: script,
+            args,
+            envs: Vec::new(),
+            is_nested_preview: is_nested,
+        },
+        handle,
+        tx,
+    );
+}
+
+fn send_preview_trigger(app: &mut App, action: &str, arg: Option<&str>, tx: &Sender<Event>) {
+    if !app.is_nested_preview_running() {
+        app.push_log(
+            true,
+            "No nested preview is running — launch a shell preview (e.g. desktop, panel, dock) first."
+                .into(),
+        );
+        return;
+    }
+    let script = app.repo.join("tools/vm.sh").to_string_lossy().to_string();
+    let mut args = vec!["preview-send".into(), action.to_owned()];
+    if let Some(a) = arg {
+        args.push(a.to_owned());
+    }
+    spawn_preview_action(script, args, app.repo.clone(), tx.clone());
 }
 
 fn queue_interactive(
@@ -463,7 +579,7 @@ fn handle_key(
                     app.modal = Modal::PagePicker { filter, selected };
                 }
                 KeyCode::Down => {
-                    let len = filtered_pages_for(&filter).len();
+                    let len = filtered_targets_for(&filter).len();
                     if selected + 1 < len {
                         selected += 1;
                     }
@@ -475,19 +591,19 @@ fn handle_key(
                     app.modal = Modal::PagePicker { filter, selected };
                 }
                 KeyCode::Enter => {
-                    let pages = filtered_pages_for(&filter);
-                    if let Some((page, _)) = pages.get(selected) {
-                        let page = (*page).to_owned();
+                    let targets = filtered_targets_for(&filter);
+                    if let Some(&target) = targets.get(selected) {
                         app.modal = Modal::None;
                         let wt = match app.selected_source() {
                             Some(SourceItem::Local(w)) => w.path,
                             _ => app.repo.to_string_lossy().to_string(),
                         };
-                        launch_task(
+                        launch_preview_target(
                             app,
-                            format!("preview {page}"),
-                            vec!["--worktree".into(), wt, "preview".into(), page],
-                            Vec::new(),
+                            wt,
+                            target,
+                            "",
+                            app.preview_nested_settings,
                             handle,
                             tx,
                         );
@@ -826,19 +942,41 @@ fn handle_key(
                 app.preview_col = app::PreviewColumn::Page;
                 app.preview_filtering = true;
             }
+            KeyCode::Char('n') => {
+                app.preview_nested_settings = !app.preview_nested_settings;
+                let mode = if app.preview_nested_settings {
+                    "nested cosmic-comp (frosted glass + Bluecosm title bars)"
+                } else {
+                    "direct host window (~2s)"
+                };
+                app.push_log(false, format!("Settings preview mode: {mode}"));
+            }
+            KeyCode::Char('H') => send_preview_trigger(app, "hub", None, tx),
+            KeyCode::Char('A') => send_preview_trigger(app, "launcher", None, tx),
+            KeyCode::Char('M') => send_preview_trigger(app, "quick-menu", None, tx),
+            KeyCode::Char('S') => {
+                let target = app.selected_preview_target();
+                let page = (target.kind == PreviewKind::Settings).then_some(target.id);
+                send_preview_trigger(app, "settings", page, tx);
+            }
+            KeyCode::Char('K') => send_preview_trigger(app, "lock", None, tx),
+            KeyCode::Char('D') => send_preview_trigger(app, "display-numbers", None, tx),
             KeyCode::Enter => {
                 let wt = app
                     .selected_preview_worktree()
                     .map(|w| w.path.clone())
                     .unwrap_or_else(|| app.repo.to_string_lossy().to_string());
-                let (page, _) = app.selected_preview_page();
+                let target = app.selected_preview_target();
                 let (locale, _) = app.selected_preview_locale();
-                let mut args = vec!["--worktree".into(), wt, "preview".into(), page.to_owned()];
-                if !locale.is_empty() {
-                    args.push("--locale".into());
-                    args.push(locale.to_owned());
-                }
-                launch_task(app, format!("preview {page}"), args, Vec::new(), handle, tx);
+                launch_preview_target(
+                    app,
+                    wt,
+                    target,
+                    locale,
+                    app.preview_nested_settings,
+                    handle,
+                    tx,
+                );
             }
             _ => {}
         },

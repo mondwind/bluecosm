@@ -514,10 +514,10 @@ vm-sync *args:
 vm-pr number *args:
     tools/vm.sh pr {{ number }} {{ args }}
 
-# Launch bluecosm-settings directly on the host desktop (~2s, no VM)
+# Preview Bluecosm shell components (nested cosmic-comp) or settings pages (~2s, no VM)
 [group('Test VM')]
-preview page="" *args:
-    tools/vm.sh preview {{ page }} {{ args }}
+preview target="" *args:
+    tools/vm.sh preview {{ target }} {{ args }}
 
 # List all Bluecosm VMs, overlays, ports, and disk usage
 [group('Test VM')]
