@@ -7,8 +7,8 @@ use ratatui::widgets::{
     Table, TableState, Wrap,
 };
 
-use crate::app::{App, ConfirmAction, Modal, PreviewColumn, Tab, filtered_pages_for};
-use crate::data::{BUILD_ACTIONS, LOCALE_PRESETS, PrMode, SourceItem, format_bytes};
+use crate::app::{App, ConfirmAction, Modal, PreviewColumn, Tab, filtered_targets_for};
+use crate::data::{BUILD_ACTIONS, LOCALE_PRESETS, PrMode, PreviewKind, SourceItem, format_bytes};
 
 const ACCENT: Color = Color::Rgb(56, 189, 248); // Sky cyan
 const INDIGO: Color = Color::Rgb(129, 140, 248); // Cosmic indigo
@@ -52,7 +52,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Modal::Help => draw_help_modal(frame, area),
         Modal::Confirm(action) => draw_confirm_modal(frame, action, area),
         Modal::PagePicker { filter, selected } => {
-            draw_page_picker_modal(frame, filter, *selected, area);
+            draw_page_picker_modal(frame, filter, *selected, app.preview_nested_settings, area);
         }
     }
 }
@@ -101,7 +101,7 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
                 Style::default().fg(Color::White),
             ),
         ]
-    } else if let Some((ok, msg)) = &app.status_banner {
+    } else if let Some((ok, msg, _)) = &app.status_banner {
         let color = if *ok { GREEN } else { RED };
         let sym = if *ok { "✓" } else { "✗" };
         vec![Span::styled(
@@ -284,7 +284,7 @@ fn draw_sources(frame: &mut Frame, app: &App, area: Rect) {
             action_line(
                 "p",
                 "Local UI Preview",
-                "open bluecosm-settings on host (~2s)",
+                "launch shell component or settings page (~2s)",
                 ACCENT,
             ),
             action_line(
@@ -767,14 +767,19 @@ fn draw_build(frame: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_preview(frame: &mut Frame, app: &App, area: Rect) {
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(8), Constraint::Length(4)])
+        .split(area);
+
     let cols = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([
-            Constraint::Percentage(30),
-            Constraint::Percentage(44),
-            Constraint::Percentage(26),
+            Constraint::Percentage(23),
+            Constraint::Percentage(54),
+            Constraint::Percentage(23),
         ])
-        .split(area);
+        .split(rows[0]);
 
     // Worktree column
     let wt_active = app.preview_col == PreviewColumn::Worktree;
@@ -813,52 +818,61 @@ fn draw_preview(frame: &mut Frame, app: &App, area: Rect) {
         &mut wt_state,
     );
 
-    // Page column
-    let page_active = app.preview_col == PreviewColumn::Page;
-    let pages = app.filtered_pages();
-    let page_items: Vec<ListItem> = pages
+    // Component & Settings target column
+    let target_active = app.preview_col == PreviewColumn::Page;
+    let targets = app.filtered_targets();
+    let target_items: Vec<ListItem> = targets
         .iter()
-        .map(|(id, desc)| {
+        .map(|t| {
+            let (badge, badge_col) = match t.kind {
+                PreviewKind::Shell => ("[nested] ", GREEN),
+                PreviewKind::Settings if app.preview_nested_settings => ("[nested] ", INDIGO),
+                PreviewKind::Settings => ("[window] ", ACCENT),
+            };
             ListItem::new(Line::from(vec![
+                Span::styled(badge, Style::default().fg(badge_col)),
                 Span::styled(
-                    format!("{id:<17} "),
+                    format!("{:<17} ", t.label),
                     Style::default()
                         .fg(Color::White)
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(*desc, Style::default().fg(MUTED)),
+                Span::styled(t.desc, Style::default().fg(MUTED)),
             ]))
         })
         .collect();
-    let mut page_state = ListState::default();
-    if !page_items.is_empty() {
-        page_state.select(Some(app.preview_page_idx));
+    let mut target_state = ListState::default();
+    if !target_items.is_empty() {
+        target_state.select(Some(app.preview_page_idx));
     }
-    let page_title = if app.preview_filtering {
-        format!(" Settings Page (/{}█) ", app.preview_filter)
+    let target_title = if app.preview_filtering {
+        format!(" Shell & Settings Targets (/{}█) ", app.preview_filter)
     } else if !app.preview_filter.is_empty() {
-        format!(" Settings Page (filter: {}) ", app.preview_filter)
+        format!(
+            " Shell & Settings Targets (filter: {}) ",
+            app.preview_filter
+        )
     } else {
-        " Settings Page (/ to filter) ".to_owned()
+        " Shell & Settings Targets (/ to filter) ".to_owned()
     };
     frame.render_stateful_widget(
-        List::new(page_items)
+        List::new(target_items)
             .block(
                 Block::default()
-                    .title(page_title)
+                    .title(target_title)
                     .title_style(
                         Style::default()
-                            .fg(if page_active { ACCENT } else { MUTED })
+                            .fg(if target_active { ACCENT } else { MUTED })
                             .add_modifier(Modifier::BOLD),
                     )
                     .borders(Borders::ALL)
                     .border_type(BorderType::Rounded)
-                    .border_style(Style::default().fg(if page_active { ACCENT } else { BORDER })),
+                    .border_style(Style::default().fg(if target_active { ACCENT } else { BORDER })),
             )
             .highlight_style(Style::default().bg(SURFACE).add_modifier(Modifier::BOLD))
             .highlight_symbol("▸ "),
         cols[1],
-        &mut page_state,
+        &mut target_state,
     );
 
     // Locale column
@@ -893,6 +907,121 @@ fn draw_preview(frame: &mut Frame, app: &App, area: Rect) {
             .highlight_symbol("▸ "),
         cols[2],
         &mut loc_state,
+    );
+
+    // Bottom bar: Live nested controls while running, or target details when idle.
+    let (info_title, info_border, info_lines) = if app.is_nested_preview_running() {
+        (
+            " Live Nested Preview Controls (active cosmic-comp window) ",
+            GREEN,
+            vec![
+                Line::from(vec![
+                    Span::styled(
+                        " [H] ",
+                        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::raw("Toggle Hub   "),
+                    Span::styled(
+                        "[A] ",
+                        Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::raw("Toggle Launcher   "),
+                    Span::styled(
+                        "[M] ",
+                        Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::raw("Quick Menu   "),
+                    Span::styled(
+                        "[S] ",
+                        Style::default().fg(INDIGO).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::raw("Open Settings   "),
+                    Span::styled(
+                        "[K] ",
+                        Style::default().fg(RED).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::raw("Lock   "),
+                    Span::styled(
+                        "[D] ",
+                        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::raw("Display #"),
+                ]),
+                Line::styled(
+                    " Close the nested cosmic-comp window (or press Ctrl+C) to stop the preview cleanly.",
+                    Style::default().fg(MUTED),
+                ),
+            ],
+        )
+    } else {
+        let target = app.selected_preview_target();
+        let mode_line = match target.kind {
+            PreviewKind::Shell => Line::from(vec![
+                Span::styled(
+                    format!(" {} ", target.label),
+                    Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled("· ", Style::default().fg(BORDER)),
+                Span::styled(target.desc, Style::default().fg(Color::White)),
+                Span::styled(
+                    "  (nested cosmic-comp + wallpaper)",
+                    Style::default().fg(MUTED),
+                ),
+            ]),
+            PreviewKind::Settings => {
+                let nested_tag = if app.preview_nested_settings {
+                    ("ON — nested cosmic-comp (blur + title bars)", INDIGO)
+                } else {
+                    ("OFF — direct host window (~2s)", ACCENT)
+                };
+                Line::from(vec![
+                    Span::styled(
+                        format!(" settings:{} ", target.id),
+                        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled("· ", Style::default().fg(BORDER)),
+                    Span::styled(target.desc, Style::default().fg(Color::White)),
+                    Span::styled("  · [n] Nested: ", Style::default().fg(MUTED)),
+                    Span::styled(nested_tag.0, Style::default().fg(nested_tag.1)),
+                ])
+            }
+        };
+        let hint_line = Line::from(vec![
+            Span::styled(
+                " [Enter] ",
+                Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled("Launch Preview   ", Style::default().fg(Color::White)),
+            Span::styled(
+                "[n] ",
+                Style::default().fg(INDIGO).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                "Toggle nested mode for Settings   ",
+                Style::default().fg(MUTED),
+            ),
+            Span::styled(
+                "Live controls ([H] Hub [A] Launcher [M] Quick Menu [S] Settings) unlock while nested preview runs.",
+                Style::default().fg(MUTED),
+            ),
+        ]);
+        (" Preview Details ", BORDER, vec![mode_line, hint_line])
+    };
+
+    frame.render_widget(
+        Paragraph::new(info_lines).block(
+            Block::default()
+                .title(info_title)
+                .title_style(
+                    Style::default()
+                        .fg(info_border)
+                        .add_modifier(Modifier::BOLD),
+                )
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(info_border)),
+        ),
+        rows[1],
     );
 }
 
@@ -953,7 +1082,11 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
             " [1-4/Tab] Switch  [↑/↓ j/k] Select  [v] Show  [S] SSH  [u] Start  [x] Stop  [t] Test  [d] Del  [P] Prune  [?] Help  [q] Quit "
         }
         Tab::Preview => {
-            " [←/→ h/l] Column  [↑/↓ j/k] Select  [/] Filter  [Enter] Launch Settings (~2s)  [1-4/Tab] Switch  [?] Help  [q] Quit "
+            if app.is_nested_preview_running() {
+                " [H] Hub  [A] Launcher  [M] Quick Menu  [S] Settings  [K] Lock  [D] Display #  [Ctrl+C] Stop Preview  [?] Help "
+            } else {
+                " [←/→ h/l] Column  [↑/↓ j/k] Select  [/] Filter  [n] Nested Settings  [Enter] Launch Preview  [1-4/Tab] Switch  [?] Help "
+            }
         }
     };
     frame.render_widget(
@@ -1070,20 +1203,34 @@ fn draw_confirm_modal(frame: &mut Frame, action: &ConfirmAction, area: Rect) {
     );
 }
 
-fn draw_page_picker_modal(frame: &mut Frame, filter: &str, selected: usize, area: Rect) {
-    let popup = centered_rect(60, 16, area);
+fn draw_page_picker_modal(
+    frame: &mut Frame,
+    filter: &str,
+    selected: usize,
+    nested_settings: bool,
+    area: Rect,
+) {
+    let popup = centered_rect(66, 18, area);
     frame.render_widget(Clear, popup);
 
-    let pages = filtered_pages_for(filter);
-    let items: Vec<ListItem> = pages
+    let targets = filtered_targets_for(filter);
+    let items: Vec<ListItem> = targets
         .iter()
-        .map(|(id, desc)| {
+        .map(|t| {
+            let (badge, badge_col) = match t.kind {
+                PreviewKind::Shell => ("[nested] ", GREEN),
+                PreviewKind::Settings if nested_settings => ("[nested] ", INDIGO),
+                PreviewKind::Settings => ("[window] ", ACCENT),
+            };
             ListItem::new(Line::from(vec![
+                Span::styled(badge, Style::default().fg(badge_col)),
                 Span::styled(
-                    format!("{id:<18}"),
-                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                    format!("{:<18}", t.label),
+                    Style::default()
+                        .fg(Color::White)
+                        .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(*desc, Style::default().fg(MUTED)),
+                Span::styled(t.desc, Style::default().fg(MUTED)),
             ]))
         })
         .collect();
@@ -1095,7 +1242,7 @@ fn draw_page_picker_modal(frame: &mut Frame, filter: &str, selected: usize, area
         .block(
             Block::default()
                 .title(format!(
-                    " Launch Settings Page Preview (filter: {filter}█) "
+                    " Launch Shell or Settings Preview (filter: {filter}█) "
                 ))
                 .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))
                 .borders(Borders::ALL)
@@ -1108,7 +1255,7 @@ fn draw_page_picker_modal(frame: &mut Frame, filter: &str, selected: usize, area
 }
 
 fn draw_help_modal(frame: &mut Frame, area: Rect) {
-    let popup = centered_rect(68, 20, area);
+    let popup = centered_rect(72, 23, area);
     frame.render_widget(Clear, popup);
 
     let lines = vec![
@@ -1133,10 +1280,23 @@ fn draw_help_modal(frame: &mut Frame, area: Rect) {
             "Sources & VMs",
             Style::default().fg(INDIGO).add_modifier(Modifier::BOLD),
         ),
-        Line::raw("  s / p / b             Fast Sync VM / Quick Settings Preview / Full Build"),
+        Line::raw("  s / p / b             Fast Sync VM / Quick Preview Picker / Full Build"),
         Line::raw("  v / Enter / S         Open VM window (or PR) / Interactive root SSH shell"),
-        Line::raw("  u / x / R / t / c     Start / Stop / Reset / Run VM tests / Screenshot"),
+        Line::raw(
+            "  u / x / R / t / c     Start / Stop (waits until off) / Reset / Test / Screenshot",
+        ),
         Line::raw("  d / P / B             Delete VM / Prune stale VMs / Bootstrap from GHCR"),
+        Line::raw(""),
+        Line::styled(
+            "Preview Studio (Tab 4)",
+            Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
+        ),
+        Line::raw(
+            "  Enter / / / n         Launch target / Filter / Toggle nested mode for Settings",
+        ),
+        Line::raw(
+            "  H / A / M / S / K / D Live triggers in nested preview: Hub/Launcher/Menu/Settings/Lock/Disp#",
+        ),
     ];
     let block = Block::default()
         .title(" Keybindings (Esc or ? to close) ")

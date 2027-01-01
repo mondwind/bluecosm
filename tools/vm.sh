@@ -647,9 +647,541 @@ prune_vms() {
     echo "vm: prune complete."
 }
 
-# Launch bluecosm-settings directly on the host desktop with zero VM overhead.
+# Extract and cache a binary from a container image under output/.preview-bin/.
+extract_preview_bin() {
+    local bin_name=$1 image_ref=$2 container_path=$3 stamp_name=$4
+    local cache_dir="${repo}/output/.preview-bin"
+    local target="${cache_dir}/${bin_name}"
+    local stamp="${cache_dir}/.${bin_name}.id"
+    local img_id=""
+    img_id=$(podman image inspect --format '{{.Id}}' "${image_ref}" 2>/dev/null || true)
+    [[ -n "${img_id}" ]] || return 1
+
+    local expected_stamp="${stamp_name}:${img_id}"
+    mkdir -p "${cache_dir}"
+    if [[ -x "${target}" && -f "${stamp}" && "$(<"${stamp}")" == "${expected_stamp}" ]]; then
+        echo "${target}"
+        return 0
+    fi
+
+    # Subshell scopes the EXIT trap so cid and tmp are always cleaned up on error or signal.
+    (
+        cid=""
+        tmp="${target}.tmp.$$"
+        # shellcheck disable=SC2329 # invoked by trap
+        cleanup_extract() {
+            rm -f "${tmp}"
+            [[ -n "${cid}" ]] && podman rm -f "${cid}" >/dev/null 2>&1 || true
+        }
+        trap cleanup_extract EXIT
+        trap 'cleanup_extract; exit 130' INT
+        trap 'cleanup_extract; exit 143' TERM
+
+        cid=$(podman create "${image_ref}" /bin/true 2>/dev/null) || exit 1
+        podman cp "${cid}:${container_path}" "${tmp}" 2>/dev/null || exit 1
+        chmod 755 "${tmp}"
+        mv -f "${tmp}" "${target}"
+        printf '%s' "${expected_stamp}" >"${stamp}"
+    ) || return 1
+    echo "${target}"
+}
+
+# Locate or extract Bluecosm's patched cosmic-comp for nested Wayland previews.
+ensure_preview_compositor() {
+    local bin=""
+    if bin=$(extract_preview_bin cosmic-comp "localhost/bluecosm-comp:worktree" /usr/libexec/bluecosm/cosmic-comp comp-worktree); then
+        echo "${bin}"
+        return 0
+    fi
+    if bin=$(extract_preview_bin cosmic-comp "localhost/bluecosm:testing" /usr/libexec/bluecosm/cosmic-comp comp-testing); then
+        echo "${bin}"
+        return 0
+    fi
+    for candidate in /usr/libexec/bluecosm/cosmic-comp /usr/bin/cosmic-comp; do
+        if [[ -x "${candidate}" ]]; then
+            echo "${candidate}"
+            return 0
+        fi
+    done
+    local remote_comp="ghcr.io/mondwind/bluecosm-comp:latest"
+    echo "preview: pulling ${remote_comp} for nested Wayland compositor..." >&2
+    if podman pull "${remote_comp}" >/dev/null 2>&1; then
+        if bin=$(extract_preview_bin cosmic-comp "${remote_comp}" /usr/libexec/bluecosm/cosmic-comp comp-remote); then
+            echo "${bin}"
+            return 0
+        fi
+    fi
+    die "could not find cosmic-comp (build localhost/bluecosm-comp:worktree or pull ghcr.io/mondwind/bluecosm-comp:latest)"
+}
+
+# Best-effort lookup/extraction of cosmic-bg for wallpaper rendering in nested previews.
+ensure_preview_bg() {
+    local candidate bin=""
+    for candidate in /usr/bin/cosmic-bg /usr/sbin/cosmic-bg; do
+        if [[ -x "${candidate}" ]]; then
+            echo "${candidate}"
+            return 0
+        fi
+    done
+    if bin=$(extract_preview_bin cosmic-bg "localhost/bluecosm:testing" /usr/sbin/cosmic-bg bg-testing); then
+        echo "${bin}"
+        return 0
+    fi
+    if bin=$(extract_preview_bin cosmic-bg "localhost/bluecosm:testing" /usr/bin/cosmic-bg bg-testing); then
+        echo "${bin}"
+        return 0
+    fi
+    return 1
+}
+
+# Best-effort lookup/extraction of cosmic-randr to discover the nested output name.
+ensure_preview_randr() {
+    local bin=""
+    if [[ -x /usr/bin/cosmic-randr ]]; then
+        echo "/usr/bin/cosmic-randr"
+        return 0
+    fi
+    if bin=$(extract_preview_bin cosmic-randr "localhost/bluecosm:testing" /usr/bin/cosmic-randr randr-testing); then
+        echo "${bin}"
+        return 0
+    fi
+    return 1
+}
+
+# Build a lightweight preview XDG_CONFIG_HOME that shares the user's real Bluecosm/COSMIC
+# settings while seeding fallback wallpaper & dock favorites when missing on non-COSMIC hosts.
+prepare_preview_config() {
+    local wt=$1 cfg_dir=$2
+    local real_cfg="${XDG_CONFIG_HOME:-${HOME}/.config}"
+    mkdir -p "${cfg_dir}/cosmic" "${real_cfg}/bluecosm" "${real_cfg}/cosmic"
+
+    ln -s "${real_cfg}/bluecosm" "${cfg_dir}/bluecosm"
+    local item base_name
+    for item in dconf fontconfig gtk-3.0 gtk-4.0 user-dirs.dirs; do
+        [[ -e "${real_cfg}/${item}" ]] && ln -s "${real_cfg}/${item}" "${cfg_dir}/${item}"
+    done
+
+    local need_bg_fallback=1 need_fav_fallback=1
+    [[ -f "${real_cfg}/cosmic/com.system76.CosmicBackground/v1/all" ]] && need_bg_fallback=0
+    if [[ -s "${real_cfg}/cosmic/com.system76.CosmicAppList/v1/favorites" ]] &&
+        grep -q '"' "${real_cfg}/cosmic/com.system76.CosmicAppList/v1/favorites" 2>/dev/null; then
+        need_fav_fallback=0
+    fi
+
+    for item in "${real_cfg}/cosmic"/*; do
+        [[ -e "${item}" ]] || continue
+        base_name=$(basename "${item}")
+        if ((need_bg_fallback == 1)) && [[ "${base_name}" == "com.system76.CosmicBackground" ]]; then
+            continue
+        fi
+        if ((need_fav_fallback == 1)) && [[ "${base_name}" == "com.system76.CosmicAppList" ]]; then
+            continue
+        fi
+        ln -s "${item}" "${cfg_dir}/cosmic/${base_name}"
+    done
+
+    if ((need_bg_fallback == 1)); then
+        local wall="${wt}/system_files/usr/share/backgrounds/bluecosm/neon-tokyo.jpg"
+        if [[ -f "${wall}" ]]; then
+            local bg_dir="${cfg_dir}/cosmic/com.system76.CosmicBackground/v1"
+            mkdir -p "${bg_dir}"
+            cat >"${bg_dir}/all" <<EOF
+(
+    output: "all",
+    source: Path("${wall}"),
+    filter_by_theme: false,
+    rotation_frequency: 300,
+    filter_method: Lanczos,
+    scaling_mode: Zoom,
+    sampling_method: Alphanumeric,
+)
+EOF
+            printf 'true\n' >"${bg_dir}/same-on-all"
+        fi
+    fi
+
+    if ((need_fav_fallback == 1)); then
+        local fav_dir="${cfg_dir}/cosmic/com.system76.CosmicAppList/v1"
+        mkdir -p "${fav_dir}"
+        local favs=() app_dir desktop_file app_id
+        for app_dir in \
+            "${HOME}/.local/share/flatpak/exports/share/applications" \
+            /var/lib/flatpak/exports/share/applications \
+            /usr/share/applications; do
+            [[ -d "${app_dir}" ]] || continue
+            for desktop_file in "${app_dir}"/*.desktop; do
+                [[ -f "${desktop_file}" ]] || continue
+                grep -qE '^(NoDisplay|Hidden)=true' "${desktop_file}" 2>/dev/null && continue
+                grep -q '^Icon=' "${desktop_file}" 2>/dev/null || continue
+                app_id=$(basename "${desktop_file}" .desktop)
+                favs+=("\"${app_id}\"")
+                ((${#favs[@]} >= 6)) && break 2
+            done
+        done
+        if ((${#favs[@]} > 0)); then
+            local joined
+            joined=$(
+                IFS=,
+                echo "${favs[*]}"
+            )
+            printf '[%s]\n' "${joined}" >"${fav_dir}/favorites"
+        fi
+    fi
+}
+
+# Build locale environment entries for Bluecosm UI binaries.
+preview_locale_env() {
+    local locale=$1
+    if [[ -n "${locale}" ]]; then
+        case "${locale,,}" in
+            qps-ploc | qps_ploc*)
+                echo "BLUECOSM_LANG=qps-ploc"
+                ;;
+            *)
+                echo "LANG=${locale}"
+                echo "LC_ALL=${locale}"
+                ;;
+        esac
+    fi
+}
+
+# Wait for a Bluecosm single-instance unix socket inside a nested preview runtime dir.
+wait_for_socket() {
+    local sock_path=$1
+    local i
+    for ((i = 0; i < 80; i++)); do
+        [[ -S "${sock_path}" ]] && return 0
+        sleep 0.1
+    done
+    return 1
+}
+
+# Discover the first Wayland output name inside the nested compositor.
+nested_output_name() {
+    local priv=$1 nested_wl=$2 randr_bin="" out=""
+    if randr_bin=$(ensure_preview_randr 2>/dev/null); then
+        out=$(XDG_RUNTIME_DIR="${priv}" WAYLAND_DISPLAY="${nested_wl}" "${randr_bin}" list 2>/dev/null |
+            awk '/^[A-Za-z0-9_.-]+ \(enabled\)/ { print $1; exit }' || true)
+    fi
+    echo "${out:-X11-0}"
+}
+
+# Launch a nested Bluecosm cosmic-comp preview window for shell components (or nested settings).
+preview_nested() {
+    local target=$1 wt=$2 locale=$3 settings_page=$4
+    local host_runtime="${XDG_RUNTIME_DIR:-/run/user/${UID}}"
+    local host_wl="${WAYLAND_DISPLAY:-}"
+    local host_wl_path=""
+    if [[ "${host_wl}" == /* ]]; then
+        host_wl_path="${host_wl}"
+    elif [[ -n "${host_wl}" ]]; then
+        host_wl_path="${host_runtime}/${host_wl}"
+    fi
+    [[ -n "${host_wl_path}" && -S "${host_wl_path}" ]] ||
+        die "nested preview requires a Wayland session (WAYLAND_DISPLAY is unset or missing)"
+
+    local comp_bin bg_bin=""
+    comp_bin=$(ensure_preview_compositor)
+    bg_bin=$(ensure_preview_bg 2>/dev/null || true)
+
+    local build_bins=()
+    case "${target}" in
+        desktop) build_bins=(bluecosm-panel bluecosm-dock) ;;
+        desktop-settings) build_bins=(bluecosm-panel bluecosm-dock bluecosm-settings) ;;
+        panel | hub) build_bins=(bluecosm-panel) ;;
+        dock | launcher) build_bins=(bluecosm-dock) ;;
+        quick-menu | quick-menu-edit) build_bins=(bluecosm-quick-settings) ;;
+        lock) build_bins=(bluecosm-lock) ;;
+        display-numbers) build_bins=(bluecosm-display-numbers) ;;
+        settings) build_bins=(bluecosm-settings) ;;
+        *) die "unknown nested preview target: ${target}" ;;
+    esac
+
+    local build_args=(--manifest-path "${wt}/Cargo.toml")
+    local bin
+    for bin in "${build_bins[@]}"; do
+        build_args+=(--bin "${bin}")
+    done
+    echo "preview: building ${build_bins[*]} in ${wt}..."
+    toolbox run -c bluecosm cargo build "${build_args[@]}"
+
+    _preview_priv=$(mktemp -d "${host_runtime}/bluecosm-preview.XXXXXX")
+    _preview_cfg_dir=$(mktemp -d "${host_runtime}/bluecosm-preview-cfg.XXXXXX")
+    _preview_env_file="${host_runtime}/bluecosm-preview.env"
+    _preview_comp_pid=""
+    _preview_bg_pid=""
+    _preview_child_pids=()
+    _preview_cleaned=0
+
+    # shellcheck disable=SC2329 # invoked by trap
+    cleanup_preview() {
+        ((_preview_cleaned == 0)) || return 0
+        _preview_cleaned=1
+        local pid
+        for pid in "${_preview_child_pids[@]:-}"; do
+            [[ -n "${pid}" ]] && kill "${pid}" 2>/dev/null || true
+        done
+        [[ -n "${_preview_bg_pid:-}" ]] && kill "${_preview_bg_pid}" 2>/dev/null || true
+        if [[ -n "${_preview_comp_pid:-}" ]]; then
+            kill "${_preview_comp_pid}" 2>/dev/null || true
+            wait "${_preview_comp_pid}" 2>/dev/null || true
+        fi
+        # Ensure any apps launched via preview-send against this private runtime dir also exit.
+        if [[ -n "${_preview_priv:-}" ]]; then
+            pkill -f "XDG_RUNTIME_DIR=${_preview_priv}" 2>/dev/null || true
+        fi
+        if [[ -n "${_preview_comp_pid:-}" && -n "${_preview_env_file:-}" ]] &&
+            grep -qxF "PREVIEW_COMP_PID=${_preview_comp_pid}" "${_preview_env_file}" 2>/dev/null; then
+            rm -f "${_preview_env_file}"
+        fi
+        [[ -n "${_preview_priv:-}" ]] && rm -rf "${_preview_priv}"
+        [[ -n "${_preview_cfg_dir:-}" ]] && rm -rf "${_preview_cfg_dir}"
+    }
+    trap cleanup_preview EXIT
+    trap 'cleanup_preview; exit 130' INT
+    trap 'cleanup_preview; exit 143' TERM
+
+    local priv="${_preview_priv}" cfg_dir="${_preview_cfg_dir}" env_file="${_preview_env_file}"
+
+    local sock
+    for sock in bus pipewire-0 pulse; do
+        [[ -e "${host_runtime}/${sock}" ]] && ln -s "${host_runtime}/${sock}" "${priv}/${sock}"
+    done
+
+    prepare_preview_config "${wt}" "${cfg_dir}"
+
+    echo "preview: starting nested cosmic-comp..."
+    XDG_RUNTIME_DIR="${priv}" WAYLAND_DISPLAY="${host_wl_path}" XDG_CONFIG_HOME="${cfg_dir}" \
+        "${comp_bin}" --no-xwayland >/dev/null 2>&1 &
+    _preview_comp_pid=$!
+
+    local nested_wl="" s b i
+    for ((i = 0; i < 60; i++)); do
+        if ! kill -0 "${_preview_comp_pid}" 2>/dev/null; then
+            die "nested cosmic-comp exited unexpectedly"
+        fi
+        for s in "${priv}"/wayland-*; do
+            [[ -S "${s}" ]] || continue
+            b=$(basename "${s}")
+            [[ "${b}" == *.lock ]] && continue
+            nested_wl="${b}"
+            break 2
+        done
+        sleep 0.1
+    done
+    [[ -n "${nested_wl}" ]] || die "nested cosmic-comp did not create a Wayland socket"
+
+    local data_dirs="${wt}/system_files/usr/share:${HOME}/.local/share/flatpak/exports/share:/var/lib/flatpak/exports/share:/usr/local/share:/usr/share:/run/host/usr/share"
+
+    {
+        printf 'PREVIEW_RUNTIME_DIR=%q\n' "${priv}"
+        printf 'PREVIEW_WAYLAND_DISPLAY=%q\n' "${nested_wl}"
+        printf 'PREVIEW_WORKTREE=%q\n' "${wt}"
+        printf 'PREVIEW_CONFIG_HOME=%q\n' "${cfg_dir}"
+        printf 'PREVIEW_DATA_DIRS=%q\n' "${data_dirs}"
+        printf 'PREVIEW_LOCALE=%q\n' "${locale}"
+        printf 'PREVIEW_COMP_PID=%q\n' "${_preview_comp_pid}"
+    } >"${env_file}.tmp"
+    mv -f "${env_file}.tmp" "${env_file}"
+
+    if [[ -n "${bg_bin}" ]]; then
+        XDG_RUNTIME_DIR="${priv}" WAYLAND_DISPLAY="${nested_wl}" XDG_CONFIG_HOME="${cfg_dir}" \
+            "${bg_bin}" >/dev/null 2>&1 &
+        _preview_bg_pid=$!
+    fi
+
+    local common_env=(
+        "XDG_RUNTIME_DIR=${priv}"
+        "WAYLAND_DISPLAY=${nested_wl}"
+        "XDG_CONFIG_HOME=${cfg_dir}"
+        "XDG_DATA_DIRS=${data_dirs}"
+    )
+    [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]] && common_env+=("DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS}")
+    local loc_line
+    while IFS= read -r loc_line; do
+        [[ -n "${loc_line}" ]] && common_env+=("${loc_line}")
+    done < <(preview_locale_env "${locale}")
+
+    local target_dir="${wt}/target/debug"
+    case "${target}" in
+        desktop)
+            toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-panel" &
+            _preview_child_pids+=($!)
+            toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-dock" &
+            _preview_child_pids+=($!)
+            ;;
+        desktop-settings)
+            toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-panel" &
+            _preview_child_pids+=($!)
+            toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-dock" &
+            _preview_child_pids+=($!)
+            local st_args=()
+            [[ -n "${settings_page}" ]] && st_args+=("${settings_page}")
+            toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-settings" "${st_args[@]}" &
+            _preview_child_pids+=($!)
+            ;;
+        panel)
+            toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-panel" &
+            _preview_child_pids+=($!)
+            ;;
+        hub)
+            toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-panel" &
+            _preview_child_pids+=($!)
+            if wait_for_socket "${priv}/bluecosm-panel.sock"; then
+                sleep 0.4
+                toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-panel" hub || true
+            fi
+            ;;
+        dock)
+            toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-dock" &
+            _preview_child_pids+=($!)
+            ;;
+        launcher)
+            toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-dock" &
+            _preview_child_pids+=($!)
+            if wait_for_socket "${priv}/bluecosm-dock.sock"; then
+                sleep 0.4
+                toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-dock" launcher || true
+            fi
+            ;;
+        quick-menu)
+            toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-quick-settings" &
+            _preview_child_pids+=($!)
+            ;;
+        quick-menu-edit)
+            toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-quick-settings" edit &
+            _preview_child_pids+=($!)
+            ;;
+        lock)
+            toolbox run -c bluecosm env "${common_env[@]}" "XDG_SESSION_ID=bluecosm-preview" \
+                "${target_dir}/bluecosm-lock" &
+            _preview_child_pids+=($!)
+            if wait_for_socket "${priv}/bluecosm-lock.sock"; then
+                sleep 0.4
+                toolbox run -c bluecosm env "${common_env[@]}" "XDG_SESSION_ID=bluecosm-preview" \
+                    "${target_dir}/bluecosm-lock" now || true
+            fi
+            echo "preview: lock screen active in isolated nested window (close window or Ctrl+C to exit)"
+            ;;
+        display-numbers)
+            local out_name
+            out_name=$(nested_output_name "${priv}" "${nested_wl}")
+            sleep 0.3
+            toolbox run -c bluecosm env "${common_env[@]}" \
+                "${target_dir}/bluecosm-display-numbers" "${out_name}=1" &
+            _preview_child_pids+=($!)
+            ;;
+        settings)
+            local st_args=()
+            [[ -n "${settings_page}" ]] && st_args+=("${settings_page}")
+            toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-settings" "${st_args[@]}" &
+            _preview_child_pids+=($!)
+            ;;
+    esac
+
+    echo "preview: '${target}' running in nested cosmic-comp (${nested_wl}). Close the window or press Ctrl+C to stop."
+    wait "${_preview_comp_pid}" || true
+    cleanup_preview
+    trap - EXIT INT TERM
+}
+
+# Send a live action (hub, launcher, quick-menu, quick-menu-edit, settings [page], lock, display-numbers)
+# into a currently running nested preview session.
+preview_send() {
+    local action=${1:-} arg=${2:-}
+    [[ -n "${action}" ]] || die "usage: tools/vm.sh preview-send <hub|launcher|quick-menu|quick-menu-edit|settings|lock|display-numbers> [arg]"
+
+    local host_runtime="${XDG_RUNTIME_DIR:-/run/user/${UID}}"
+    local env_file="${host_runtime}/bluecosm-preview.env"
+    [[ -f "${env_file}" ]] || die "no nested preview is currently running"
+
+    # shellcheck source=/dev/null
+    source "${env_file}"
+    kill -0 "${PREVIEW_COMP_PID:-0}" 2>/dev/null || die "nested preview is no longer running"
+
+    local target_dir="${PREVIEW_WORKTREE}/target/debug"
+    local common_env=(
+        "XDG_RUNTIME_DIR=${PREVIEW_RUNTIME_DIR}"
+        "WAYLAND_DISPLAY=${PREVIEW_WAYLAND_DISPLAY}"
+        "XDG_CONFIG_HOME=${PREVIEW_CONFIG_HOME}"
+        "XDG_DATA_DIRS=${PREVIEW_DATA_DIRS}"
+    )
+    [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]] && common_env+=("DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS}")
+    local loc_line
+    while IFS= read -r loc_line; do
+        [[ -n "${loc_line}" ]] && common_env+=("${loc_line}")
+    done < <(preview_locale_env "${PREVIEW_LOCALE:-}")
+
+    ensure_debug_bin() {
+        local bin=$1
+        if [[ ! -x "${target_dir}/${bin}" ]]; then
+            echo "preview: building ${bin}..."
+            toolbox run -c bluecosm cargo build --manifest-path "${PREVIEW_WORKTREE}/Cargo.toml" --bin "${bin}"
+        fi
+    }
+
+    case "${action}" in
+        hub)
+            ensure_debug_bin bluecosm-panel
+            if [[ ! -S "${PREVIEW_RUNTIME_DIR}/bluecosm-panel.sock" ]]; then
+                setsid -f toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-panel" </dev/null >/dev/null 2>&1
+                wait_for_socket "${PREVIEW_RUNTIME_DIR}/bluecosm-panel.sock" || die "bluecosm-panel did not start"
+                sleep 0.4
+            fi
+            toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-panel" hub
+            echo "preview: toggled Hub"
+            ;;
+        launcher)
+            ensure_debug_bin bluecosm-dock
+            if [[ ! -S "${PREVIEW_RUNTIME_DIR}/bluecosm-dock.sock" ]]; then
+                setsid -f toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-dock" </dev/null >/dev/null 2>&1
+                wait_for_socket "${PREVIEW_RUNTIME_DIR}/bluecosm-dock.sock" || die "bluecosm-dock did not start"
+                sleep 0.4
+            fi
+            toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-dock" launcher
+            echo "preview: toggled Launcher"
+            ;;
+        quick-menu | quick-menu-edit)
+            ensure_debug_bin bluecosm-quick-settings
+            local q_args=()
+            [[ "${action}" == "quick-menu-edit" ]] && q_args+=(edit)
+            setsid -f toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-quick-settings" "${q_args[@]}" </dev/null >/dev/null 2>&1
+            echo "preview: toggled ${action}"
+            ;;
+        settings)
+            ensure_debug_bin bluecosm-settings
+            local s_args=()
+            [[ -n "${arg}" ]] && s_args+=("${arg}")
+            setsid -f toolbox run -c bluecosm env "${common_env[@]}" "${target_dir}/bluecosm-settings" "${s_args[@]}" </dev/null >/dev/null 2>&1
+            echo "preview: opened bluecosm-settings ${arg}"
+            ;;
+        lock)
+            ensure_debug_bin bluecosm-lock
+            if [[ ! -S "${PREVIEW_RUNTIME_DIR}/bluecosm-lock.sock" ]]; then
+                setsid -f toolbox run -c bluecosm env "${common_env[@]}" "XDG_SESSION_ID=bluecosm-preview" \
+                    "${target_dir}/bluecosm-lock" </dev/null >/dev/null 2>&1
+                wait_for_socket "${PREVIEW_RUNTIME_DIR}/bluecosm-lock.sock" || die "bluecosm-lock did not start"
+                sleep 0.4
+            fi
+            toolbox run -c bluecosm env "${common_env[@]}" "XDG_SESSION_ID=bluecosm-preview" \
+                "${target_dir}/bluecosm-lock" now
+            echo "preview: triggered Lock Screen"
+            ;;
+        display-numbers)
+            ensure_debug_bin bluecosm-display-numbers
+            local out_name
+            out_name=$(nested_output_name "${PREVIEW_RUNTIME_DIR}" "${PREVIEW_WAYLAND_DISPLAY}")
+            setsid -f toolbox run -c bluecosm env "${common_env[@]}" \
+                "${target_dir}/bluecosm-display-numbers" "${out_name}=1" </dev/null >/dev/null 2>&1
+            echo "preview: showed Display Number on ${out_name}"
+            ;;
+        *) die "unknown preview-send action: ${action}" ;;
+    esac
+}
+
+# Launch Bluecosm Settings (host or nested) or Shell components (nested cosmic-comp) without a VM.
 preview_ui() {
-    local page="" wt="${worktree}" locale=""
+    local target="" mode="auto" wt="${worktree}" locale="" nested=0
     while (($# > 0)); do
         case "$1" in
             --worktree)
@@ -660,10 +1192,23 @@ preview_ui() {
                 locale=$2
                 shift
                 ;;
+            --shell)
+                mode="shell"
+                target=$2
+                shift
+                ;;
+            --settings)
+                mode="settings"
+                target=$2
+                shift
+                ;;
+            --nested)
+                nested=1
+                ;;
             --*) die "unknown preview option: $1" ;;
             *)
-                if [[ -z "${page}" ]]; then
-                    page=$1
+                if [[ -z "${target}" ]]; then
+                    target=$1
                 else
                     die "unexpected preview argument: $1"
                 fi
@@ -674,27 +1219,100 @@ preview_ui() {
     wt=$(realpath "${wt}")
     [[ -d "${wt}" ]] || die "worktree does not exist: ${wt}"
 
+    if [[ "${mode}" == "auto" ]]; then
+        case "${target}" in
+            shell:*)
+                mode="shell"
+                target="${target#shell:}"
+                ;;
+            settings:*)
+                mode="settings"
+                target="${target#settings:}"
+                ;;
+            desktop | desktop-settings | panel | hub | dock | launcher | quick-menu | quick-menu-edit | lock | display-numbers)
+                mode="shell"
+                ;;
+            *)
+                mode="settings"
+                ;;
+        esac
+    fi
+
+    if [[ "${mode}" == "shell" ]]; then
+        preview_nested "${target}" "${wt}" "${locale}" ""
+        return
+    fi
+
+    if ((nested == 1)); then
+        preview_nested "settings" "${wt}" "${locale}" "${target}"
+        return
+    fi
+
     local env_args=()
     [[ -n "${WAYLAND_DISPLAY:-}" ]] && env_args+=("WAYLAND_DISPLAY=${WAYLAND_DISPLAY}")
     [[ -n "${DISPLAY:-}" ]] && env_args+=("DISPLAY=${DISPLAY}")
     [[ -n "${XDG_RUNTIME_DIR:-}" ]] && env_args+=("XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR}")
     [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]] && env_args+=("DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS}")
-    if [[ -n "${locale}" ]]; then
-        case "${locale,,}" in
-            qps-ploc | qps_ploc*)
-                env_args+=("BLUECOSM_LANG=qps-ploc")
-                ;;
-            *)
-                env_args+=("LANG=${locale}" "LC_ALL=${locale}")
-                ;;
-        esac
-    fi
+    local loc_line
+    while IFS= read -r loc_line; do
+        [[ -n "${loc_line}" ]] && env_args+=("${loc_line}")
+    done < <(preview_locale_env "${locale}")
 
     local run_args=(--manifest-path "${wt}/Cargo.toml" --bin bluecosm-settings)
-    if [[ -n "${page}" ]]; then
-        run_args+=(-- "${page}")
+    if [[ -n "${target}" ]]; then
+        run_args+=(-- "${target}")
     fi
     exec toolbox run -c bluecosm env "${env_args[@]}" cargo run "${run_args[@]}"
+}
+
+# Gracefully shut down the VM and wait until libvirt confirms it is shut off.
+stop_vm() {
+    local force=0
+    while (($# > 0)); do
+        case "$1" in
+            --force | -f) force=1 ;;
+            *) die "unknown stop option: $1" ;;
+        esac
+        shift
+    done
+    if ! exists; then
+        rm -f "${dir}/overlay"
+        echo "VM '${name}' is already shut off."
+        return 0
+    fi
+    local state=""
+    state=$(virsh domstate "${name}") || die "failed to query state for VM '${name}'"
+    if [[ "${state}" == "shut off" ]]; then
+        rm -f "${dir}/overlay"
+        echo "VM '${name}' is already shut off."
+        return 0
+    fi
+    if ((force == 1)); then
+        virsh destroy "${name}"
+        rm -f "${dir}/overlay"
+        echo "VM '${name}' forced off."
+        return 0
+    fi
+    if [[ "${state}" == "paused" ]]; then
+        die "VM '${name}' is paused (pass --force to power it off)"
+    fi
+    if [[ "${state}" != "in shutdown" ]]; then
+        virsh shutdown "${name}"
+    fi
+    local deadline=$((SECONDS + 60))
+    while true; do
+        state=$(virsh domstate "${name}") || die "failed to query state for VM '${name}'"
+        if [[ "${state}" == "shut off" ]]; then
+            break
+        fi
+        if ((SECONDS >= deadline)); then
+            echo "vm: '${name}' is still '${state}' after 60s (pass --force to power off)." >&2
+            return 1
+        fi
+        sleep 1
+    done
+    rm -f "${dir}/overlay"
+    echo "VM '${name}' is shut off."
 }
 
 screenshot() {
@@ -746,13 +1364,19 @@ tools/vm.sh [--worktree PATH] COMMAND
   sync [--release]   incremental Rust build + live bootc usr-overlay deploy into the VM (~5-20s)
   pr NUM [--full|--sync]
                      fetch a GitHub PR into a managed worktree & auto sync or build a VM
-  preview [PAGE] [--locale LOCALE]
-                     launch bluecosm-settings directly on the host desktop (~2s, no VM)
+  preview [TARGET] [--shell TARGET | --settings PAGE] [--nested] [--locale LOCALE]
+                     preview shell components (desktop, panel, hub, dock, launcher,
+                     quick-menu, lock, display-numbers) in nested cosmic-comp, or
+                     bluecosm-settings pages directly on host (~2s, no VM)
+  preview-send ACTION [ARG]
+                     trigger hub, launcher, quick-menu, settings, lock, or display-numbers
+                     inside a running nested preview window
   list [--json]      list all Bluecosm VMs, overlays, ports, and disk usage
   prune [--all] [--yes] [--force]
                      remove shut-off non-default VMs, orphans, and clean PR worktrees
   reset              undo everything done in the VM and start it as first built
-  start | stop       start the VM and wait for it, or shut it down
+  start | stop [--force]
+                     start the VM and wait for it, or shut it down and wait until off
   test               run tests/vm.sh inside the VM
   screenshot [FILE]  save the screen as a PNG (default: output/vm/screenshot.png)
   type TEXT          type on the VM's keyboard
@@ -800,6 +1424,9 @@ case "${command}" in
     preview)
         preview_ui "$@"
         ;;
+    preview-send)
+        preview_send "$@"
+        ;;
     list)
         list_vms "$@"
         ;;
@@ -814,8 +1441,7 @@ case "${command}" in
         ;;
     start) start ;;
     stop)
-        virsh shutdown "${name}"
-        rm -f "${dir}/overlay"
+        stop_vm "$@"
         ;;
     test) in_vm bash -s <tests/vm.sh ;;
     screenshot) screenshot "$@" ;;

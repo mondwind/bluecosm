@@ -2,6 +2,7 @@ use std::io::{BufRead, BufReader};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -9,7 +10,7 @@ use std::time::Duration;
 
 use crate::data::{
     CiRun, DiskArtifact, PullRequest, VmEntry, Worktree, load_ci_runs, load_disk_artifacts,
-    load_prs, load_vms, load_worktrees,
+    load_prs, load_vms, load_worktrees, poll_vm_states,
 };
 
 /// Events sent from background workers back to the main TUI loop.
@@ -25,7 +26,11 @@ pub enum Event {
     },
     WorktreesLoaded(Vec<Worktree>),
     PrsLoaded(Result<Vec<PullRequest>, String>),
-    VmsLoaded(Result<Vec<VmEntry>, String>),
+    VmsLoaded {
+        generation: u64,
+        res: Result<Vec<VmEntry>, String>,
+    },
+    VmStatesPolled(Vec<(String, String)>),
     ArtifactsLoaded(Vec<DiskArtifact>),
     CiRunsLoaded(Result<Vec<CiRun>, String>),
 }
@@ -86,7 +91,7 @@ impl ActiveProcess {
 }
 
 /// Spawn non-blocking refresh threads for worktrees, remote PRs, VMs, artifacts, and CI runs.
-pub fn spawn_refresh(repo: &Path, tx: Sender<Event>) {
+pub fn spawn_refresh(repo: &Path, tx: Sender<Event>, vm_generation: u64) {
     let r1 = repo.to_path_buf();
     let t1 = tx.clone();
     thread::spawn(move || {
@@ -99,11 +104,7 @@ pub fn spawn_refresh(repo: &Path, tx: Sender<Event>) {
         let _ = t2.send(Event::PrsLoaded(load_prs(&r2)));
     });
 
-    let r3 = repo.to_path_buf();
-    let t3 = tx.clone();
-    thread::spawn(move || {
-        let _ = t3.send(Event::VmsLoaded(load_vms(&r3)));
-    });
+    spawn_vm_refresh(repo, tx.clone(), vm_generation);
 
     let r4 = repo.to_path_buf();
     let t4 = tx.clone();
@@ -115,6 +116,76 @@ pub fn spawn_refresh(repo: &Path, tx: Sender<Event>) {
     let t5 = tx.clone();
     thread::spawn(move || {
         let _ = t5.send(Event::CiRunsLoaded(load_ci_runs(&r5)));
+    });
+}
+
+/// Spawn a targeted full VM metadata refresh (`tools/vm.sh list --json`) without touching GitHub.
+pub fn spawn_vm_refresh(repo: &Path, tx: Sender<Event>, generation: u64) {
+    let r = repo.to_path_buf();
+    thread::spawn(move || {
+        let _ = tx.send(Event::VmsLoaded {
+            generation,
+            res: load_vms(&r),
+        });
+    });
+}
+
+/// Spawn a lightweight (~60ms) `virsh list --all` poll, skipping if one is already in flight.
+pub fn spawn_vm_poll(tx: Sender<Event>, in_flight: &Arc<AtomicBool>) {
+    if in_flight
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    let guard = Arc::clone(in_flight);
+    thread::spawn(move || {
+        if let Ok(states) = poll_vm_states() {
+            let _ = tx.send(Event::VmStatesPolled(states));
+        }
+        guard.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Fire-and-forget helper for live preview actions (`tools/vm.sh preview-send ...`) that must run
+/// alongside an active nested compositor preview without replacing `ActiveProcess`.
+pub fn spawn_preview_action(
+    program: String,
+    args: Vec<String>,
+    cwd: std::path::PathBuf,
+    tx: Sender<Event>,
+) {
+    thread::spawn(move || {
+        let output = Command::new(&program)
+            .args(&args)
+            .current_dir(&cwd)
+            .output();
+        match output {
+            Ok(out) => {
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    if !line.trim().is_empty() {
+                        let _ = tx.send(Event::LogLine {
+                            is_err: false,
+                            line: line.to_owned(),
+                        });
+                    }
+                }
+                for line in String::from_utf8_lossy(&out.stderr).lines() {
+                    if !line.trim().is_empty() {
+                        let _ = tx.send(Event::LogLine {
+                            is_err: !out.status.success(),
+                            line: line.to_owned(),
+                        });
+                    }
+                }
+            }
+            Err(err) => {
+                let _ = tx.send(Event::LogLine {
+                    is_err: true,
+                    line: format!("preview action failed: {err}"),
+                });
+            }
+        }
     });
 }
 

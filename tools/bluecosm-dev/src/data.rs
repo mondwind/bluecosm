@@ -55,14 +55,96 @@ pub struct VmEntry {
     pub updated_at: String,
 }
 
+/// Whether a preview target runs inside nested `cosmic-comp` or as a `bluecosm-settings` page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewKind {
+    Shell,
+    Settings,
+}
+
+/// A selectable target in the Preview Studio (shell component or settings page).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PreviewTarget {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub desc: &'static str,
+    pub kind: PreviewKind,
+}
+
+/// Interactive shell & compositor previews that run inside a nested `cosmic-comp` window.
+pub const SHELL_TARGETS: &[PreviewTarget] = &[
+    PreviewTarget {
+        id: "desktop",
+        label: "desktop",
+        desc: "Full shell sandbox (Panel + Dock + wallpaper)",
+        kind: PreviewKind::Shell,
+    },
+    PreviewTarget {
+        id: "desktop-settings",
+        label: "desktop+settings",
+        desc: "Panel + Dock + Settings (live tweak & frosted glass)",
+        kind: PreviewKind::Shell,
+    },
+    PreviewTarget {
+        id: "panel",
+        label: "panel",
+        desc: "Top bar islands, workspaces & applets",
+        kind: PreviewKind::Shell,
+    },
+    PreviewTarget {
+        id: "hub",
+        label: "hub",
+        desc: "Panel with Hub unfolded (clock, calendar, music, shelf)",
+        kind: PreviewKind::Shell,
+    },
+    PreviewTarget {
+        id: "dock",
+        label: "dock",
+        desc: "Bottom dock with pinned & running apps",
+        kind: PreviewKind::Shell,
+    },
+    PreviewTarget {
+        id: "launcher",
+        label: "launcher",
+        desc: "App, window, file, switch & math launcher",
+        kind: PreviewKind::Shell,
+    },
+    PreviewTarget {
+        id: "quick-menu",
+        label: "quick-menu",
+        desc: "Standalone top-right quick settings overlay",
+        kind: PreviewKind::Shell,
+    },
+    PreviewTarget {
+        id: "quick-menu-edit",
+        label: "quick-menu-edit",
+        desc: "Quick settings in tile customization mode",
+        kind: PreviewKind::Shell,
+    },
+    PreviewTarget {
+        id: "lock",
+        label: "lock",
+        desc: "Isolated lock screen (close window to exit safely)",
+        kind: PreviewKind::Shell,
+    },
+    PreviewTarget {
+        id: "display-numbers",
+        label: "display-numbers",
+        desc: "Multi-monitor display number overlay",
+        kind: PreviewKind::Shell,
+    },
+];
+
 /// All pages supported by `bluecosm-settings`.
 pub const PREVIEW_PAGES: &[(&str, &str)] = &[
     ("appearance", "Theme, colors, and style"),
     ("wallpaper", "Built-in & custom wallpapers"),
     ("panel", "Top bar layout, shape & opacity"),
+    ("hub", "Hub tabs, weather & calendars"),
     ("dock", "Dock position, size & behavior"),
     ("workspaces", "Workspace layout & overview"),
     ("windows", "Title bars & window behavior"),
+    ("title-bars", "Window title bar buttons & style"),
     ("displays", "Resolution, scale & arrangement"),
     ("notifications", "Notification banners & DND"),
     ("wifi", "Wi-Fi networks & passwords"),
@@ -70,7 +152,8 @@ pub const PREVIEW_PAGES: &[(&str, &str)] = &[
     ("network", "Wired & VPN networking"),
     ("sound", "Output, input & alert volume"),
     ("power", "Battery, sleep & profiles"),
-    ("keyboard", "Layouts & shortcuts"),
+    ("keyboard", "Layouts & typing settings"),
+    ("shortcuts", "Keyboard shortcuts & bindings"),
     ("mouse", "Pointer speed & scrolling"),
     ("touchpad", "Gestures & tap-to-click"),
     ("tablet", "Stylus & drawing tablet"),
@@ -85,6 +168,20 @@ pub const PREVIEW_PAGES: &[(&str, &str)] = &[
     ("storage", "Disk usage & drives"),
     ("about", "Device info & OS metadata"),
 ];
+
+pub fn all_preview_targets() -> Vec<PreviewTarget> {
+    let mut targets = Vec::with_capacity(SHELL_TARGETS.len() + PREVIEW_PAGES.len());
+    targets.extend_from_slice(SHELL_TARGETS);
+    for &(id, desc) in PREVIEW_PAGES {
+        targets.push(PreviewTarget {
+            id,
+            label: id,
+            desc,
+            kind: PreviewKind::Settings,
+        });
+    }
+    targets
+}
 
 /// Locale presets for rapid i18n verification in Preview Studio.
 pub const LOCALE_PRESETS: &[(&str, &str)] = &[
@@ -452,6 +549,46 @@ pub fn parse_vms_json(json: &str) -> Result<Vec<VmEntry>, serde_json::Error> {
     serde_json::from_str(json)
 }
 
+/// Parse `virsh list --all` tabular output into `(name, state)` pairs for `bluecosm*` domains.
+pub fn parse_virsh_list(output: &str) -> Vec<(String, String)> {
+    let mut states = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("Id") || trimmed.starts_with("---") {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let Some(_id) = parts.next() else {
+            continue;
+        };
+        let Some(name) = parts.next() else {
+            continue;
+        };
+        if !name.starts_with("bluecosm") {
+            continue;
+        }
+        let state = parts.collect::<Vec<_>>().join(" ");
+        if !state.is_empty() {
+            states.push((name.to_owned(), state));
+        }
+    }
+    states
+}
+
+/// Fast (~60ms) libvirt state check for automatic VM shut-off / start detection.
+pub fn poll_vm_states() -> Result<Vec<(String, String)>, String> {
+    let out = Command::new("virsh")
+        .env("LIBVIRT_DEFAULT_URI", "qemu:///session")
+        .args(["list", "--all"])
+        .output()
+        .map_err(|e| format!("failed to run virsh: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(stderr.trim().to_owned());
+    }
+    Ok(parse_virsh_list(&String::from_utf8_lossy(&out.stdout)))
+}
+
 pub fn load_vms(repo: &Path) -> Result<Vec<VmEntry>, String> {
     let script = repo.join("tools/vm.sh");
     let out = Command::new(&script)
@@ -674,5 +811,47 @@ detached
         assert_eq!(runs[0].conclusion, "success");
         assert_eq!(runs[0].created_at, "2026-12-31");
         assert!(!BUILD_ACTIONS.is_empty());
+    }
+
+    #[test]
+    fn parses_virsh_list_states() {
+        let sample = "\
+ Id   Name            State
+--------------------------------
+ 4    bluecosm        running
+ -    bluecosm-test   shut off
+ 9    bluecosm-pr-64  in shutdown
+ 2    other-vm        running
+";
+        let parsed = parse_virsh_list(sample);
+        assert_eq!(
+            parsed,
+            vec![
+                ("bluecosm".into(), "running".into()),
+                ("bluecosm-test".into(), "shut off".into()),
+                ("bluecosm-pr-64".into(), "in shutdown".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn includes_shell_and_settings_preview_targets() {
+        let targets = all_preview_targets();
+        assert_eq!(targets.len(), SHELL_TARGETS.len() + PREVIEW_PAGES.len());
+        assert!(
+            targets
+                .iter()
+                .any(|t| t.kind == PreviewKind::Shell && t.id == "desktop")
+        );
+        assert!(
+            targets
+                .iter()
+                .any(|t| t.kind == PreviewKind::Shell && t.id == "hub")
+        );
+        assert!(
+            targets
+                .iter()
+                .any(|t| t.kind == PreviewKind::Settings && t.id == "appearance")
+        );
     }
 }
