@@ -21,47 +21,29 @@ use iced::{
 use crate::{Page, SearchItem};
 
 pub const SETTINGS: &[SearchItem] = &[
-    SearchItem {
-        page: Page::Users,
-        en_name: "Add user",
-        localized: || crate::fl!("settings-users-add"),
-    },
-    SearchItem {
-        page: Page::Users,
-        en_name: "Full name",
-        localized: || crate::fl!("settings-users-full-name"),
-    },
-    SearchItem {
-        page: Page::Users,
-        en_name: "Username",
-        localized: || crate::fl!("settings-users-username"),
-    },
-    SearchItem {
-        page: Page::Users,
-        en_name: "Change password",
-        localized: || crate::fl!("settings-users-change-password"),
-    },
-    SearchItem {
-        page: Page::Users,
-        en_name: "Administrator",
-        localized: || crate::fl!("settings-users-admin"),
-    },
-    SearchItem {
-        page: Page::Users,
-        en_name: "Remove user",
-        localized: || crate::fl!("settings-users-remove"),
-    },
-    SearchItem {
-        page: Page::Users,
-        en_name: "Choose profile image",
-        localized: || crate::fl!("settings-users-choose-image"),
-    },
+    SearchItem::new(Page::Users, "Add user", || crate::fl!("settings-users-add")),
+    SearchItem::new(Page::Users, "Full name", || {
+        crate::fl!("settings-users-full-name")
+    }),
+    SearchItem::new(Page::Users, "Username", || {
+        crate::fl!("settings-users-username")
+    }),
+    SearchItem::new(Page::Users, "Change password", || {
+        crate::fl!("settings-users-change-password")
+    }),
+    SearchItem::new(Page::Users, "Administrator", || {
+        crate::fl!("settings-users-admin")
+    }),
+    SearchItem::new(Page::Users, "Remove user", || {
+        crate::fl!("settings-users-remove")
+    }),
+    SearchItem::new(Page::Users, "Choose profile image", || {
+        crate::fl!("settings-users-choose-image")
+    }),
 ];
-const AUTO: SearchItem = SearchItem {
-    page: Page::Users,
-    en_name: "Log in automatically",
-    localized: || crate::fl!("settings-users-auto-login"),
-};
+const AUTO: SearchItem = SearchItem::new(Page::Users, "Log in automatically", || {
+    crate::fl!("settings-users-auto-login")
+});
 const PILL: Duration = Duration::from_secs(6);
 /// The login screen in miniature has room for this many
 const FACES: usize = 4;

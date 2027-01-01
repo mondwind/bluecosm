@@ -27,51 +27,33 @@ const PILL: Duration = Duration::from_secs(6);
 
 const HERE: Page = Page::Panel(Tab::Dock);
 pub const SETTINGS: &[SearchItem] = &[
-    SearchItem {
-        page: HERE,
-        en_name: "Dock",
-        localized: || crate::fl!("settings-panel-tab-dock"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Automatically hide dock",
-        localized: || crate::fl!("settings-dock-auto-hide"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Position of the dock on screen",
-        localized: || crate::fl!("settings-dock-search-pos"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Show dock on display",
-        localized: || crate::fl!("settings-dock-search-display"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Same look as the panel for the dock",
-        localized: || crate::fl!("settings-dock-search-follow"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Gap between dock and screen edges",
-        localized: || crate::fl!("settings-dock-gap"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Extend dock to screen edges",
-        localized: || crate::fl!("settings-dock-extend"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Size of the dock",
-        localized: || crate::fl!("settings-dock-search-size"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Pinned apps",
-        localized: || crate::fl!("settings-dock-pinned"),
-    },
+    SearchItem::new(HERE, "Dock", || crate::fl!("settings-panel-tab-dock")),
+    SearchItem::new(HERE, "Automatically hide dock", || {
+        crate::fl!("settings-dock-auto-hide")
+    }),
+    SearchItem::new(HERE, "Position of the dock on screen", || {
+        crate::fl!("settings-dock-search-pos")
+    })
+    .with_highlight(|| crate::fl!("settings-position-on-screen")),
+    SearchItem::new(HERE, "Show dock on display", || {
+        crate::fl!("settings-dock-search-display")
+    })
+    .with_highlight(|| crate::fl!("settings-show-on-display")),
+    SearchItem::new(HERE, "Same look as the panel for the dock", || {
+        crate::fl!("settings-dock-search-follow")
+    })
+    .with_highlight(|| crate::fl!("settings-dock-follow")),
+    SearchItem::new(HERE, "Gap between dock and screen edges", || {
+        crate::fl!("settings-dock-gap")
+    }),
+    SearchItem::new(HERE, "Extend dock to screen edges", || {
+        crate::fl!("settings-dock-extend")
+    }),
+    SearchItem::new(HERE, "Size of the dock", || {
+        crate::fl!("settings-dock-search-size")
+    })
+    .with_highlight(|| crate::fl!("settings-size")),
+    SearchItem::new(HERE, "Pinned apps", || crate::fl!("settings-dock-pinned")),
 ];
 
 fn edge_label(edge: Edge) -> String {

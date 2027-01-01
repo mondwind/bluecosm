@@ -365,12 +365,8 @@ impl State {
         };
         let length = self.secret.password.chars().count();
         match network.security {
-            // WPA/WPA2/WPA3 passwords have at least 8 characters
-            Security::Wpa
-            | Security::Wpa2
-            | Security::Wpa2Wpa3
-            | Security::Wpa3
-            | Security::Password => length >= 8,
+            // WPA/WPA2-PSK passwords have at least 8 characters; WPA3 (SAE) has no 8-char minimum
+            Security::Wpa | Security::Wpa2 | Security::Wpa2Wpa3 | Security::Password => length >= 8,
             Security::Enterprise => length > 0 && !self.secret.identity.is_empty(),
             _ => length > 0,
         }

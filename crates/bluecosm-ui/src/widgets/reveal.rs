@@ -24,9 +24,21 @@ pub fn reveal<M: Send + 'static>() -> Task<M> {
     operate(Reveal::default())
 }
 
-/// Scrolls the page so the first highlighted search match is comfortably in view.
-pub fn reveal_highlight<M: Send + 'static>() -> Task<M> {
-    operate(RevealHighlight::default())
+/// Scrolls the page so the first highlighted search match is comfortably in view, and reports
+/// whether a highlighted widget existed in the tree.
+pub fn reveal_highlight() -> Task<bool> {
+    operate(FindHighlight::default()).then(|action| match action {
+        HighlightAction::FoundVisible => Task::done(true),
+        HighlightAction::ScrollTo(y) => operate(scroll_to(
+            PAGE,
+            AbsoluteOffset {
+                x: None,
+                y: Some(y),
+            },
+        ))
+        .chain(Task::done(true)),
+        HighlightAction::Missing => Task::done(false),
+    })
 }
 
 /// Goes back to the start of the page, for another page.
@@ -119,14 +131,20 @@ impl<T: 'static> Operation<T> for Reveal {
     }
 }
 
+enum HighlightAction {
+    FoundVisible,
+    ScrollTo(f32),
+    Missing,
+}
+
 #[derive(Default)]
-struct RevealHighlight {
+struct FindHighlight {
     page: Option<(Rectangle, Vector)>,
     target: Option<Rectangle>,
 }
 
-impl<T: 'static> Operation<T> for RevealHighlight {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
+impl Operation<HighlightAction> for FindHighlight {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<HighlightAction>)) {
         operate(self);
     }
 
@@ -149,23 +167,17 @@ impl<T: 'static> Operation<T> for RevealHighlight {
         }
     }
 
-    fn finish(&self) -> Outcome<T> {
+    fn finish(&self) -> Outcome<HighlightAction> {
         let (Some((page, scrolled)), Some(target)) = (self.page, self.target) else {
-            return Outcome::None;
+            return Outcome::Some(HighlightAction::Missing);
         };
         let top = target.y - scrolled.y - page.y;
         let bottom = top + target.height;
         if top >= 24.0 && bottom <= page.height - 24.0 {
-            return Outcome::None;
+            return Outcome::Some(HighlightAction::FoundVisible);
         }
         let wanted = (target.y - page.y - 72.0).max(0.0);
-        Outcome::Chain(Box::new(scroll_to(
-            PAGE,
-            AbsoluteOffset {
-                x: None,
-                y: Some(wanted),
-            },
-        )))
+        Outcome::Some(HighlightAction::ScrollTo(wanted))
     }
 }
 

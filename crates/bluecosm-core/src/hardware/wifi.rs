@@ -469,9 +469,7 @@ fn security(flags: u32, wpa: u32, rsn: u32) -> Security {
     /// Encrypted, but with no password
     const OPEN: u32 = 0x800 | 0x1000;
     let keys = wpa | rsn;
-    if keys & ENTERPRISE != 0 {
-        Security::Enterprise
-    } else if rsn & PASSWORD != 0 && rsn & WPA3 != 0 {
+    if rsn & PASSWORD != 0 && rsn & WPA3 != 0 {
         Security::Wpa2Wpa3
     } else if rsn & WPA3 != 0 {
         Security::Wpa3
@@ -479,6 +477,8 @@ fn security(flags: u32, wpa: u32, rsn: u32) -> Security {
         Security::Wpa2
     } else if wpa & PASSWORD != 0 {
         Security::Wpa
+    } else if keys & ENTERPRISE != 0 {
+        Security::Enterprise
     } else if keys & OPEN != 0 {
         Security::EnhancedOpen
     } else if keys != 0 {
@@ -624,6 +624,16 @@ mod tests {
         assert_eq!(security(1, 0, 0x588), Security::Wpa2Wpa3, "WPA2 and WPA3");
         assert_eq!(security(1, 0, 0x488), Security::Wpa3);
         assert_eq!(security(1, 0, 0x288), Security::Enterprise);
+        assert_eq!(
+            security(1, 0, 0x388),
+            Security::Wpa2,
+            "mixed PSK and EAP keeps password login"
+        );
+        assert_eq!(
+            security(1, 0, 0x688),
+            Security::Wpa3,
+            "mixed SAE and EAP keeps password login"
+        );
         assert_eq!(security(0, 0, 0x888), Security::EnhancedOpen);
     }
 

@@ -26,69 +26,51 @@ use crate::{Page, SearchItem};
 
 /// What the search finds
 const SETTINGS: &[SearchItem] = &[
-    SearchItem {
-        page: Page::Mouse(Tab::Mouse),
-        en_name: "Primary button",
-        localized: || crate::fl!("settings-mouse-primary"),
-    },
-    SearchItem {
-        page: Page::Mouse(Tab::Mouse),
-        en_name: "Mouse speed",
-        localized: || crate::fl!("settings-mouse-speed"),
-    },
-    SearchItem {
-        page: Page::Mouse(Tab::Mouse),
-        en_name: "Mouse acceleration",
-        localized: || crate::fl!("settings-mouse-accel"),
-    },
-    SearchItem {
-        page: Page::Mouse(Tab::Mouse),
-        en_name: "Scrolling speed",
-        localized: || crate::fl!("settings-mouse-scroll-speed"),
-    },
-    SearchItem {
-        page: Page::Mouse(Tab::Mouse),
-        en_name: "Natural scrolling",
-        localized: || crate::fl!("settings-mouse-natural"),
-    },
-    SearchItem {
-        page: Page::Mouse(Tab::Tablet),
-        en_name: "Drawing tablet",
-        localized: || crate::fl!("settings-mouse-tablet"),
-    },
+    SearchItem::new(Page::Mouse(Tab::Mouse), "Primary button", || {
+        crate::fl!("settings-mouse-primary")
+    }),
+    SearchItem::new(Page::Mouse(Tab::Mouse), "Mouse speed", || {
+        crate::fl!("settings-mouse-speed")
+    }),
+    SearchItem::new(Page::Mouse(Tab::Mouse), "Mouse acceleration", || {
+        crate::fl!("settings-mouse-accel")
+    })
+    .with_highlight(|| crate::fl!("settings-mouse-enable-accel")),
+    SearchItem::new(Page::Mouse(Tab::Mouse), "Scrolling speed", || {
+        crate::fl!("settings-mouse-scroll-speed")
+    }),
+    SearchItem::new(Page::Mouse(Tab::Mouse), "Natural scrolling", || {
+        crate::fl!("settings-mouse-natural")
+    }),
+    SearchItem::new(Page::Mouse(Tab::Tablet), "Drawing tablet", || {
+        crate::fl!("settings-mouse-tablet")
+    })
+    .no_highlight(),
 ];
 /// Those are only there with a touchpad
 const TOUCHPAD_SETTINGS: &[SearchItem] = &[
-    SearchItem {
-        page: Page::Mouse(Tab::Touchpad),
-        en_name: "Touchpad on or off",
-        localized: || crate::fl!("settings-mouse-tp-toggle"),
-    },
-    SearchItem {
-        page: Page::Mouse(Tab::Touchpad),
-        en_name: "Touchpad speed",
-        localized: || crate::fl!("settings-mouse-tp-speed"),
-    },
-    SearchItem {
-        page: Page::Mouse(Tab::Touchpad),
-        en_name: "Tap to click",
-        localized: || crate::fl!("settings-mouse-tp-tap"),
-    },
-    SearchItem {
-        page: Page::Mouse(Tab::Touchpad),
-        en_name: "Tap and drag",
-        localized: || crate::fl!("settings-mouse-tp-tap-drag"),
-    },
-    SearchItem {
-        page: Page::Mouse(Tab::Touchpad),
-        en_name: "Disable touchpad while typing",
-        localized: || crate::fl!("settings-mouse-tp-disable-typing"),
-    },
-    SearchItem {
-        page: Page::Mouse(Tab::Touchpad),
-        en_name: "Gestures",
-        localized: || crate::fl!("settings-mouse-tp-gestures"),
-    },
+    SearchItem::new(Page::Mouse(Tab::Touchpad), "Touchpad on or off", || {
+        crate::fl!("settings-mouse-tp-toggle")
+    })
+    .with_highlight(|| crate::fl!("settings-mouse-tab-touchpad")),
+    SearchItem::new(Page::Mouse(Tab::Touchpad), "Touchpad speed", || {
+        crate::fl!("settings-mouse-tp-speed")
+    }),
+    SearchItem::new(Page::Mouse(Tab::Touchpad), "Tap to click", || {
+        crate::fl!("settings-mouse-tp-tap")
+    }),
+    SearchItem::new(Page::Mouse(Tab::Touchpad), "Tap and drag", || {
+        crate::fl!("settings-mouse-tp-tap-drag")
+    }),
+    SearchItem::new(
+        Page::Mouse(Tab::Touchpad),
+        "Disable touchpad while typing",
+        || crate::fl!("settings-mouse-tp-disable-typing"),
+    )
+    .with_highlight(|| crate::fl!("settings-mouse-tp-disable-typing-short")),
+    SearchItem::new(Page::Mouse(Tab::Touchpad), "Gestures", || {
+        crate::fl!("settings-mouse-tp-gestures")
+    }),
 ];
 const PILL: Duration = Duration::from_secs(5);
 

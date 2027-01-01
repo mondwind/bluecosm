@@ -23,81 +23,43 @@ const PILL: Duration = Duration::from_secs(6);
 
 const HERE: Page = Page::Panel(Tab::Panel);
 pub const SETTINGS: &[SearchItem] = &[
-    SearchItem {
-        page: HERE,
-        en_name: "One line while a window is maximized",
-        localized: || crate::fl!("settings-panel-maximized"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Applets",
-        localized: || crate::fl!("settings-panel-applets"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Add applet",
-        localized: || crate::fl!("settings-panel-add-applet"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Position on screen",
-        localized: || crate::fl!("settings-position-on-screen"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Show on display",
-        localized: || crate::fl!("settings-show-on-display"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Automatically hide",
-        localized: || crate::fl!("settings-panel-auto-hide"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Open menus",
-        localized: || crate::fl!("settings-panel-open-menus"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Hover delay",
-        localized: || crate::fl!("settings-hover-delay"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Menus",
-        localized: || crate::fl!("settings-panel-menus"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Appearance",
-        localized: || crate::fl!("settings-appearance-label"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Size",
-        localized: || crate::fl!("settings-size"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Background opacity",
-        localized: || crate::fl!("settings-opacity"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Gap to the screen edge",
-        localized: || crate::fl!("settings-panel-gap"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Show volume and other news in the clock",
-        localized: || crate::fl!("settings-panel-volume-clock"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Show keys while Super is held",
-        localized: || crate::fl!("settings-panel-keys-super"),
-    },
+    SearchItem::new(HERE, "One line while a window is maximized", || {
+        crate::fl!("settings-panel-maximized")
+    }),
+    SearchItem::new(HERE, "Applets", || crate::fl!("settings-panel-applets")),
+    SearchItem::new(HERE, "Add applet", || {
+        crate::fl!("settings-panel-add-applet")
+    }),
+    SearchItem::new(HERE, "Position on screen", || {
+        crate::fl!("settings-position-on-screen")
+    }),
+    SearchItem::new(HERE, "Show on display", || {
+        crate::fl!("settings-show-on-display")
+    }),
+    SearchItem::new(HERE, "Automatically hide", || {
+        crate::fl!("settings-panel-auto-hide")
+    }),
+    SearchItem::new(HERE, "Open menus", || {
+        crate::fl!("settings-panel-open-menus")
+    }),
+    SearchItem::new(HERE, "Hover delay", || crate::fl!("settings-hover-delay")),
+    SearchItem::new(HERE, "Menus", || crate::fl!("settings-panel-menus")),
+    SearchItem::new(HERE, "Appearance", || {
+        crate::fl!("settings-appearance-label")
+    }),
+    SearchItem::new(HERE, "Size", || crate::fl!("settings-size")),
+    SearchItem::new(HERE, "Background opacity", || {
+        crate::fl!("settings-opacity")
+    }),
+    SearchItem::new(HERE, "Gap to the screen edge", || {
+        crate::fl!("settings-panel-gap")
+    }),
+    SearchItem::new(HERE, "Show volume and other news in the clock", || {
+        crate::fl!("settings-panel-volume-clock")
+    }),
+    SearchItem::new(HERE, "Show keys while Super is held", || {
+        crate::fl!("settings-panel-keys-super")
+    }),
 ];
 
 /// Between two choices for the delay, in milliseconds

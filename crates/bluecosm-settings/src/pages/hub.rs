@@ -27,61 +27,46 @@ const PILL: Duration = Duration::from_secs(6);
 
 const HERE: Page = Page::Hub;
 pub const SETTINGS: &[SearchItem] = &[
-    SearchItem {
-        page: HERE,
-        en_name: "Size of the hub",
-        localized: || crate::fl!("settings-hub-search-size"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Tabs of the hub",
-        localized: || crate::fl!("settings-hub-search-tabs"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Place for the weather",
-        localized: || crate::fl!("settings-hub-search-place"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Celsius or Fahrenheit",
-        localized: || crate::fl!("settings-hub-search-unit"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Sound of the timer",
-        localized: || crate::fl!("settings-hub-search-bell"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Keep things on the shelf",
-        localized: || crate::fl!("settings-hub-search-keep"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Weeks start on",
-        localized: || crate::fl!("settings-hub-weeks-start"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Add a calendar",
-        localized: || crate::fl!("settings-hub-add-calendar"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Date, time, song and timer in the panel",
-        localized: || crate::fl!("settings-hub-search-shows"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Change tabs by pointing at them",
-        localized: || crate::fl!("settings-hub-pointing"),
-    },
-    SearchItem {
-        page: HERE,
-        en_name: "Open the hub with",
-        localized: || crate::fl!("settings-hub-opens"),
-    },
+    SearchItem::new(HERE, "Size of the hub", || {
+        crate::fl!("settings-hub-search-size")
+    })
+    .with_highlight(|| crate::fl!("settings-size")),
+    SearchItem::new(HERE, "Tabs of the hub", || {
+        crate::fl!("settings-hub-search-tabs")
+    })
+    .with_highlight(|| crate::fl!("settings-hub-tabs")),
+    SearchItem::new(HERE, "Place for the weather", || {
+        crate::fl!("settings-hub-search-place")
+    })
+    .with_highlight(|| crate::fl!("settings-hub-place")),
+    SearchItem::new(HERE, "Celsius or Fahrenheit", || {
+        crate::fl!("settings-hub-search-unit")
+    })
+    .with_highlight(|| crate::fl!("settings-hub-unit")),
+    SearchItem::new(HERE, "Sound of the timer", || {
+        crate::fl!("settings-hub-search-bell")
+    })
+    .with_highlight(|| crate::fl!("settings-hub-bell")),
+    SearchItem::new(HERE, "Keep things on the shelf", || {
+        crate::fl!("settings-hub-search-keep")
+    })
+    .with_highlight(|| crate::fl!("settings-hub-keep")),
+    SearchItem::new(HERE, "Weeks start on", || {
+        crate::fl!("settings-hub-weeks-start")
+    }),
+    SearchItem::new(HERE, "Add a calendar", || {
+        crate::fl!("settings-hub-add-calendar")
+    }),
+    SearchItem::new(HERE, "Date, time, song and timer in the panel", || {
+        crate::fl!("settings-hub-search-shows")
+    })
+    .with_highlight(|| crate::fl!("settings-hub-group-closed")),
+    SearchItem::new(HERE, "Change tabs by pointing at them", || {
+        crate::fl!("settings-hub-pointing")
+    }),
+    SearchItem::new(HERE, "Open the hub with", || {
+        crate::fl!("settings-hub-opens")
+    }),
 ];
 
 fn side_label(side: Side) -> String {

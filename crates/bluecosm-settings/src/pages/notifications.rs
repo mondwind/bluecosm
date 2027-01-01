@@ -21,31 +21,24 @@ use crate::{Page, SearchItem};
 
 /// What the search finds
 pub const SETTINGS: &[SearchItem] = &[
-    SearchItem {
-        page: Page::Notifications,
-        en_name: "Do Not Disturb",
-        localized: || crate::fl!("settings-notifications-dnd"),
-    },
-    SearchItem {
-        page: Page::Notifications,
-        en_name: "Quiet hours",
-        localized: || crate::fl!("settings-notifications-hours"),
-    },
-    SearchItem {
-        page: Page::Notifications,
-        en_name: "Quiet while the screen is shared",
-        localized: || crate::fl!("settings-notifications-shared"),
-    },
-    SearchItem {
-        page: Page::Notifications,
-        en_name: "Longest a banner stays",
-        localized: || crate::fl!("settings-notifications-longest"),
-    },
-    SearchItem {
-        page: Page::Notifications,
-        en_name: "Banners on screen at once",
-        localized: || crate::fl!("settings-notifications-at-once"),
-    },
+    SearchItem::new(Page::Notifications, "Do Not Disturb", || {
+        crate::fl!("settings-notifications-dnd")
+    }),
+    SearchItem::new(Page::Notifications, "Quiet hours", || {
+        crate::fl!("settings-notifications-hours")
+    }),
+    SearchItem::new(
+        Page::Notifications,
+        "Quiet while the screen is shared",
+        || crate::fl!("settings-notifications-shared"),
+    ),
+    SearchItem::new(Page::Notifications, "Longest a banner stays", || {
+        crate::fl!("settings-notifications-longest")
+    }),
+    SearchItem::new(Page::Notifications, "Banners on screen at once", || {
+        crate::fl!("settings-notifications-at-once")
+    })
+    .with_highlight(|| crate::fl!("settings-notifications-at-most")),
 ];
 const LENGTHS: [Length; 3] = [Length::Hour, Length::Morning, Length::Open];
 

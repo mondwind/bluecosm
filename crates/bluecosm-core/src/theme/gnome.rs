@@ -143,6 +143,19 @@ fn should_reset_button_layout(current: Option<&str>, applied: &Applied, fallback
     current == Some(expected)
 }
 
+fn should_reset_text_scaling(current: Option<&str>, applied: &Applied) -> bool {
+    let (Some(current), Some(expected)) = (current, applied.text_scaling_factor.as_deref()) else {
+        return false;
+    };
+    match (
+        current.trim().parse::<f32>(),
+        expected.trim().parse::<f32>(),
+    ) {
+        (Ok(cur), Ok(exp)) => (cur - exp).abs() < 0.005,
+        _ => current.trim() == expected.trim(),
+    }
+}
+
 /// Takes the look away from GNOME's apps, as if Bluecosm had never been there. Whether it was on stays
 /// known, for when Bluecosm's desktop comes back. Collects every error instead of stopping at the first.
 pub fn take_away() -> io::Result<()> {
@@ -175,7 +188,10 @@ pub fn take_away() -> io::Result<()> {
     ) {
         run_step(&mut errors, gsettings(&["reset", WINDOWS, BUTTONS]));
     }
-    if applied.text_scaling_factor.is_some() {
+    if should_reset_text_scaling(
+        setting(INTERFACE, "text-scaling-factor").as_deref(),
+        &applied,
+    ) {
         run_step(
             &mut errors,
             gsettings(&["reset", INTERFACE, "text-scaling-factor"]),
@@ -625,6 +641,13 @@ mod tests {
         assert!(!should_reset_color_scheme(Some("default"), &read));
         assert!(should_reset_color_scheme(
             Some("prefer-light"),
+            &Applied::default()
+        ));
+        assert!(should_reset_text_scaling(Some("1.15"), &read));
+        assert!(should_reset_text_scaling(Some("1.150000"), &read));
+        assert!(!should_reset_text_scaling(Some("1.5"), &read));
+        assert!(!should_reset_text_scaling(
+            Some("1.15"),
             &Applied::default()
         ));
 

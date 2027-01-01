@@ -25,36 +25,29 @@ use crate::{Page, SearchItem};
 
 /// What the search finds, besides the default apps
 const SETTINGS: &[SearchItem] = &[
-    SearchItem {
-        page: Page::Apps,
-        en_name: "Applications launched when you log in",
-        localized: || crate::fl!("settings-apps-startup"),
-    },
-    SearchItem {
-        page: Page::AllApps,
-        en_name: "All apps",
-        localized: || crate::fl!("settings-apps-all"),
-    },
-    SearchItem {
-        page: Page::X11,
-        en_name: "X11 window system application scaling",
-        localized: || crate::fl!("settings-apps-x11-scaling"),
-    },
-    SearchItem {
-        page: Page::X11,
-        en_name: "Preferred display for games and full screen X11 applications",
-        localized: || crate::fl!("settings-apps-x11-screen"),
-    },
-    SearchItem {
-        page: Page::X11,
-        en_name: "Global shortcuts in X11 applications",
-        localized: || crate::fl!("settings-apps-x11-shortcuts"),
-    },
-    SearchItem {
-        page: Page::X11,
-        en_name: "Mouse button events in X11 applications",
-        localized: || crate::fl!("settings-apps-x11-mouse"),
-    },
+    SearchItem::new(Page::Apps, "Applications launched when you log in", || {
+        crate::fl!("settings-apps-startup")
+    }),
+    SearchItem::new(Page::AllApps, "All apps", || {
+        crate::fl!("settings-apps-all")
+    })
+    .no_highlight(),
+    SearchItem::new(Page::X11, "X11 window system application scaling", || {
+        crate::fl!("settings-apps-x11-scaling")
+    }),
+    SearchItem::new(
+        Page::X11,
+        "Preferred display for games and full screen X11 applications",
+        || crate::fl!("settings-apps-x11-screen"),
+    )
+    .with_highlight(|| crate::fl!("settings-apps-x11-screen-short")),
+    SearchItem::new(Page::X11, "Global shortcuts in X11 applications", || {
+        crate::fl!("settings-apps-x11-shortcuts")
+    }),
+    SearchItem::new(Page::X11, "Mouse button events in X11 applications", || {
+        crate::fl!("settings-apps-x11-mouse")
+    })
+    .with_highlight(|| crate::fl!("settings-apps-x11-mouse-short")),
 ];
 
 fn right_name(right: Right) -> String {
@@ -325,17 +318,21 @@ impl State {
             || (self.asked.current().is_some() && self.asked.is_moving(now))
     }
 
-    pub fn settings() -> impl Iterator<Item = (String, String, Page)> {
+    pub fn settings() -> impl Iterator<Item = (String, String, Page, Option<String>)> {
         let roles = Role::ALL.map(|role| {
+            let role_name = role.name();
             (
-                crate::fl!("settings-apps-default-entry", role = role.name()),
+                crate::fl!("settings-apps-default-entry", role = role_name.as_str()),
                 format!("Default app: {}", role_en_name(role)),
                 Page::Apps,
+                Some(role_name),
             )
         });
-        let others = SETTINGS
-            .iter()
-            .map(|item| ((item.localized)(), item.en_name.to_owned(), item.page));
+        let others = SETTINGS.iter().map(|item| {
+            let title = (item.localized)();
+            let highlight = item.resolved_highlight(&title);
+            (title, item.en_name.to_owned(), item.page, highlight)
+        });
         roles.into_iter().chain(others)
     }
 

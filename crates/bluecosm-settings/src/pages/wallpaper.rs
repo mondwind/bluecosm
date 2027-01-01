@@ -55,31 +55,22 @@ const HUE: f32 = 215.0;
 
 /// The settings here, for the search
 pub const SETTINGS: [SearchItem; 5] = [
-    SearchItem {
-        page: Page::Wallpaper,
-        en_name: "Same wallpaper on all displays",
-        localized: || crate::fl!("settings-wallpaper-search-same"),
-    },
-    SearchItem {
-        page: Page::Wallpaper,
-        en_name: "Wallpaper fit",
-        localized: || crate::fl!("settings-wallpaper-search-fit"),
-    },
-    SearchItem {
-        page: Page::Wallpaper,
-        en_name: "Slideshow",
-        localized: || crate::fl!("settings-wallpaper-search-slideshow"),
-    },
-    SearchItem {
-        page: Page::Wallpaper,
-        en_name: "A second picture for dark mode",
-        localized: || crate::fl!("settings-wallpaper-search-pair"),
-    },
-    SearchItem {
-        page: Page::Wallpaper,
-        en_name: "Add wallpaper",
-        localized: || crate::fl!("settings-wallpaper-search-add"),
-    },
+    SearchItem::new(Page::Wallpaper, "Same wallpaper on all displays", || {
+        crate::fl!("settings-wallpaper-search-same")
+    }),
+    SearchItem::new(Page::Wallpaper, "Wallpaper fit", || {
+        crate::fl!("settings-wallpaper-search-fit")
+    }),
+    SearchItem::new(Page::Wallpaper, "Slideshow", || {
+        crate::fl!("settings-wallpaper-search-slideshow")
+    }),
+    SearchItem::new(Page::Wallpaper, "A second picture for dark mode", || {
+        crate::fl!("settings-wallpaper-search-pair")
+    }),
+    SearchItem::new(Page::Wallpaper, "Add wallpaper", || {
+        crate::fl!("settings-wallpaper-search-add")
+    })
+    .no_highlight(),
 ];
 
 #[derive(Debug, Clone)]

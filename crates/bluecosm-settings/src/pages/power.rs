@@ -18,36 +18,24 @@ use crate::{Page, SearchItem};
 
 /// What the search finds
 pub const SETTINGS: &[SearchItem] = &[
-    SearchItem {
-        page: Page::Power,
-        en_name: "Battery",
-        localized: || crate::fl!("settings-power-battery"),
-    },
-    SearchItem {
-        page: Page::Power,
-        en_name: "Battery health",
-        localized: || crate::fl!("settings-power-health"),
-    },
-    SearchItem {
-        page: Page::Power,
-        en_name: "Power mode",
-        localized: || crate::fl!("settings-power-mode"),
-    },
-    SearchItem {
-        page: Page::Power,
-        en_name: "Save power when the battery is low",
-        localized: || crate::fl!("settings-power-save-low"),
-    },
-    SearchItem {
-        page: Page::Power,
-        en_name: "Turn off the screen after",
-        localized: || crate::fl!("settings-power-screen-off"),
-    },
-    SearchItem {
-        page: Page::Power,
-        en_name: "Automatic suspend",
-        localized: || crate::fl!("settings-power-suspend"),
-    },
+    SearchItem::new(Page::Power, "Battery", || {
+        crate::fl!("settings-power-battery")
+    }),
+    SearchItem::new(Page::Power, "Battery health", || {
+        crate::fl!("settings-power-health")
+    }),
+    SearchItem::new(Page::Power, "Power mode", || {
+        crate::fl!("settings-power-mode")
+    }),
+    SearchItem::new(Page::Power, "Save power when the battery is low", || {
+        crate::fl!("settings-power-save-low")
+    }),
+    SearchItem::new(Page::Power, "Turn off the screen after", || {
+        crate::fl!("settings-power-screen-off")
+    }),
+    SearchItem::new(Page::Power, "Automatic suspend", || {
+        crate::fl!("settings-power-suspend")
+    }),
 ];
 /// How often the page looks at the battery, and every how many times at its past
 const AGAIN: Duration = Duration::from_secs(2);

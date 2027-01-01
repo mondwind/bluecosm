@@ -321,11 +321,52 @@ impl Page {
     }
 }
 
+/// How a search hit highlights its setting on the destination page.
+#[derive(Clone, Copy)]
+pub enum HighlightTarget {
+    /// The rendered row or group heading matches `localized` directly.
+    Same,
+    /// The rendered row or group heading uses a different localized string than the search title.
+    Label(fn() -> String),
+    /// Header or page-level control with no body row to highlight.
+    None,
+}
+
 /// A localized setting entry for bilingual search (matches both localized and canonical English).
 pub struct SearchItem {
     pub page: Page,
     pub en_name: &'static str,
     pub localized: fn() -> String,
+    pub highlight: HighlightTarget,
+}
+
+impl SearchItem {
+    pub const fn new(page: Page, en_name: &'static str, localized: fn() -> String) -> Self {
+        Self {
+            page,
+            en_name,
+            localized,
+            highlight: HighlightTarget::Same,
+        }
+    }
+
+    pub const fn with_highlight(mut self, label: fn() -> String) -> Self {
+        self.highlight = HighlightTarget::Label(label);
+        self
+    }
+
+    pub const fn no_highlight(mut self) -> Self {
+        self.highlight = HighlightTarget::None;
+        self
+    }
+
+    pub(crate) fn resolved_highlight(&self, title: &str) -> Option<String> {
+        match self.highlight {
+            HighlightTarget::Same => Some(title.to_owned()),
+            HighlightTarget::Label(label) => Some(label()),
+            HighlightTarget::None => None,
+        }
+    }
 }
 
 fn expand_umlauts(text: &str) -> String {
@@ -372,6 +413,14 @@ fn matches_folded(tokens: &[String], haystacks: &[String]) -> bool {
             .all(|tok| haystacks.iter().any(|h| h.contains(tok.as_str())))
 }
 
+fn matches_folded_combined(tokens: &[String], first: &[String], second: &[String]) -> bool {
+    !tokens.is_empty()
+        && tokens.iter().all(|tok| {
+            first.iter().any(|h| h.contains(tok.as_str()))
+                || second.iter().any(|h| h.contains(tok.as_str()))
+        })
+}
+
 /// Checks whether every whitespace-separated query token matches some localized or canonical
 /// English text using Unicode case-folding, diacritic folding (`ä`/`ö`/`ü`), `ae`/`oe`/`ue`
 /// German umlaut expansion, and `ß` → `ss` folding.
@@ -410,6 +459,12 @@ struct SearchHit {
     highlight: Option<String>,
 }
 
+impl SearchHit {
+    fn key(&self) -> (Page, String) {
+        (self.page, plain(&self.title))
+    }
+}
+
 fn push_section(
     index: &mut Vec<IndexedEntry>,
     icon: Icon,
@@ -439,6 +494,7 @@ fn push_setting(
     title: String,
     en_name: &str,
     page: Page,
+    highlight: Option<String>,
 ) {
     let place = page.breadcrumb();
     let mut names: Vec<&str> = vec![&title, en_name];
@@ -450,10 +506,10 @@ fn push_setting(
     let name_haystacks = fold_haystacks(&names);
     index.push(IndexedEntry {
         icon,
-        title: title.clone(),
+        title,
         place,
         page,
-        highlight: Some(title),
+        highlight,
         name_haystacks,
         keyword_haystacks: Vec::new(),
         is_section: false,
@@ -462,7 +518,9 @@ fn push_setting(
 
 fn push_items(index: &mut Vec<IndexedEntry>, icon: Icon, items: &[SearchItem]) {
     for item in items {
-        push_setting(index, icon, (item.localized)(), item.en_name, item.page);
+        let title = (item.localized)();
+        let highlight = item.resolved_highlight(&title);
+        push_setting(index, icon, title, item.en_name, item.page, highlight);
     }
 }
 
@@ -663,13 +721,16 @@ fn build_search_index() -> Vec<IndexedEntry> {
                     crate::fl!("settings-wifi-search-toggle"),
                     "Wi-Fi on or off",
                     Page::Wifi,
+                    None,
                 );
+                let add = crate::fl!("settings-wifi-add-network");
                 push_setting(
                     &mut index,
                     entry.icon,
-                    crate::fl!("settings-wifi-add-network"),
+                    add.clone(),
                     "Add network",
                     Page::Wifi,
+                    Some(add),
                 );
             }
             Page::Bluetooth => {
@@ -679,22 +740,27 @@ fn build_search_index() -> Vec<IndexedEntry> {
                     crate::fl!("settings-bt-toggle"),
                     "Bluetooth on or off",
                     Page::Bluetooth,
+                    None,
                 );
             }
             Page::Network => {
+                let profile = crate::fl!("settings-network-add-profile");
                 push_setting(
                     &mut index,
                     entry.icon,
-                    crate::fl!("settings-network-add-profile"),
+                    profile.clone(),
                     "Add profile",
                     Page::Network,
+                    Some(profile),
                 );
+                let vpn = crate::fl!("settings-network-add-vpn");
                 push_setting(
                     &mut index,
                     entry.icon,
-                    crate::fl!("settings-network-add-vpn"),
+                    vpn.clone(),
                     "Add VPN",
                     Page::Network,
+                    Some(vpn),
                 );
             }
             Page::Appearance => push_items(&mut index, entry.icon, &appearance::SETTINGS),
@@ -715,35 +781,43 @@ fn build_search_index() -> Vec<IndexedEntry> {
                         &[],
                     );
                     for action in category.actions() {
+                        let name = shortcuts::name(&action);
                         push_setting(
                             &mut index,
                             entry.icon,
-                            shortcuts::name(&action),
+                            name.clone(),
                             &shortcuts::en_name(&action),
                             page,
+                            Some(name),
                         );
                     }
                 }
             }
             Page::Mouse(Tab::Mouse) => {
                 for item in mouse::State::all_settings() {
+                    let title = (item.localized)();
+                    let highlight = item.resolved_highlight(&title);
                     push_setting(
                         &mut index,
                         entry.icon,
-                        (item.localized)(),
+                        title,
                         item.en_name,
                         item.page,
+                        highlight,
                     );
                 }
             }
             Page::Time(_) => {
                 for item in time::State::settings() {
+                    let title = (item.localized)();
+                    let highlight = item.resolved_highlight(&title);
                     push_setting(
                         &mut index,
                         entry.icon,
-                        (item.localized)(),
+                        title,
                         item.en_name,
                         item.page,
+                        highlight,
                     );
                 }
             }
@@ -758,8 +832,8 @@ fn build_search_index() -> Vec<IndexedEntry> {
             Page::Updates => push_items(&mut index, entry.icon, updates::SETTINGS),
             Page::About => push_items(&mut index, entry.icon, about::SETTINGS),
             Page::Apps => {
-                for (name, en_name, page) in apps::State::settings() {
-                    push_setting(&mut index, entry.icon, name, &en_name, page);
+                for (name, en_name, page, highlight) in apps::State::settings() {
+                    push_setting(&mut index, entry.icon, name, &en_name, page, highlight);
                 }
                 push_items(&mut index, entry.icon, extras::SETTINGS);
             }
@@ -949,6 +1023,13 @@ pub enum Message {
     HoverResult(usize),
     /// Clicking a search hit selects it and exits search mode
     SelectResult(usize),
+    /// Resolved click target (preserved across theme transition screenshots)
+    OpenResult {
+        page: Page,
+        highlight: Option<String>,
+    },
+    /// Whether `reveal_highlight` located a matching widget in the tree for this generation
+    Revealed(u64, bool),
     /// Shows the full-window sidebar in a narrow window
     ShowSidebar,
     /// Opens a page of COSMIC Settings
@@ -1091,8 +1172,14 @@ struct Window {
     query: String,
     search_index: Vec<IndexedEntry>,
     search_hits: Vec<SearchHit>,
-    selected_hit: Option<usize>,
+    selected_hit: Option<(Page, String)>,
     highlight_target: Option<String>,
+    /// True while the current page is only being hover-previewed from search results
+    previewing: bool,
+    /// Monotonic counter identifying each highlight reveal request
+    reveal_gen: u64,
+    /// Pending highlight reveal waiting for async page content to appear
+    awaiting_reveal: Option<(u64, Page)>,
     /// In a narrow window, whether the full-screen sidebar is shown instead of the active page
     in_sidebar: bool,
     tab_motion: TabMotion,
@@ -1225,6 +1312,9 @@ impl Window {
             search_hits: Vec::new(),
             selected_hit: None,
             highlight_target: None,
+            previewing: false,
+            reveal_gen: 0,
+            awaiting_reveal: None,
             in_sidebar: false,
             tab_motion: TabMotion::new(),
             maximized: false,
@@ -1335,7 +1425,7 @@ impl Window {
         } else {
             Subscription::none()
         };
-        let session = if self.page.is_bluetooth() {
+        let session = if self.page.is_bluetooth() && !self.previewing {
             self.bluetooth.session()
         } else {
             Subscription::none()
@@ -1389,14 +1479,17 @@ impl Window {
             Message::Appearance(appearance::Message::Customize(Mode::Light)) => {
                 Message::Go(Page::LightTheme)
             }
+            Message::SelectResult(index) => match self.search_hits.get(index) {
+                Some(hit) => Message::OpenResult {
+                    page: hit.page,
+                    highlight: hit.highlight.clone(),
+                },
+                None => return Task::none(),
+            },
             message => message,
         };
         let turns = match &message {
-            Message::Go(page) => self.appearance.turns_on(*page),
-            Message::SelectResult(index) => self
-                .search_hits
-                .get(*index)
-                .is_some_and(|hit| self.appearance.turns_on(hit.page)),
+            Message::Go(page) | Message::OpenResult { page, .. } => self.appearance.turns_on(*page),
             Message::Appearance(message) => self.appearance.turns(message),
             _ => false,
         };
@@ -1439,31 +1532,56 @@ impl Window {
         }
         match message {
             Message::Go(page) => {
+                self.clear_search();
                 self.in_sidebar = false;
-                self.highlight_target = None;
                 return self.navigate_to(page, true);
             }
             Message::HoverResult(index) => {
-                if self.selected_hit == Some(index) {
-                    return Task::none();
-                }
                 let Some(hit) = self.search_hits.get(index).cloned() else {
                     return Task::none();
                 };
-                self.selected_hit = Some(index);
+                let key = hit.key();
+                if self.selected_hit.as_ref() == Some(&key) {
+                    return Task::none();
+                }
+                self.selected_hit = Some(key);
+                self.previewing = true;
                 self.highlight_target = hit.highlight;
                 let scroll_top = self.highlight_target.is_none();
                 let nav = self.navigate_to(hit.page, scroll_top);
-                return nav.chain(reveal_highlight());
+                let reveal = self.schedule_reveal(hit.page);
+                return Task::batch([nav, reveal]);
             }
             Message::SelectResult(index) => {
                 let Some(hit) = self.search_hits.get(index).cloned() else {
                     return Task::none();
                 };
-                let already_there = hit.page == self.page;
-                self.clear_search();
+                return self.apply(Message::OpenResult {
+                    page: hit.page,
+                    highlight: hit.highlight,
+                });
+            }
+            Message::OpenResult { page, highlight } => {
+                let already_there = page == self.page;
+                self.query.clear();
+                self.search_hits.clear();
+                self.selected_hit = None;
+                self.previewing = false;
+                self.highlight_target = highlight;
                 self.in_sidebar = false;
-                return self.navigate_to(hit.page, !already_there);
+                let scroll_top = !already_there && self.highlight_target.is_none();
+                let nav = self.navigate_to(page, scroll_top);
+                let reveal = self.schedule_reveal(page);
+                return Task::batch([nav, reveal]);
+            }
+            Message::Revealed(generation, found) => {
+                if found
+                    && self
+                        .awaiting_reveal
+                        .is_some_and(|(pending, _)| pending == generation)
+                {
+                    self.awaiting_reveal = None;
+                }
             }
             Message::ShowSidebar => self.in_sidebar = true,
             Message::Cosmic(page) => {
@@ -1473,11 +1591,12 @@ impl Window {
             Message::Search(query) => {
                 self.query = query;
                 self.selected_hit = None;
+                self.highlight_target = None;
+                self.awaiting_reveal = None;
                 if self.query.trim().is_empty() {
                     self.search_hits.clear();
-                    self.highlight_target = None;
+                    self.previewing = false;
                 } else {
-                    self.highlight_target = None;
                     self.rebuild_search();
                 }
             }
@@ -1527,7 +1646,7 @@ impl Window {
                 if !self.query.trim().is_empty() {
                     self.rebuild_search();
                 }
-                return Task::batch([ask, connect]);
+                return self.with_pending_reveal(Task::batch([ask, connect]));
             }
             Message::Changed => {
                 self.changes += 1;
@@ -1578,61 +1697,85 @@ impl Window {
                 return self.apply(Message::Go(Page::Wallpaper));
             }
             Message::Appearance(message) => {
-                return self.appearance.update(message, self.now).map(Message::from);
+                let task = self.appearance.update(message, self.now).map(Message::from);
+                return self.with_pending_reveal(task);
             }
-            Message::Wallpaper(message) => return self.update_wallpaper(message),
+            Message::Wallpaper(message) => {
+                let task = self.update_wallpaper(message);
+                return self.with_pending_reveal(task);
+            }
             Message::Sound(message) => {
-                return self.sound.update(message, self.now).map(Message::from);
+                let task = self.sound.update(message, self.now).map(Message::from);
+                return self.with_pending_reveal(task);
             }
             Message::Power(message) => {
-                return self.power.update(message, self.now).map(Message::from);
+                let task = self.power.update(message, self.now).map(Message::from);
+                return self.with_pending_reveal(task);
             }
-            Message::Keyboard(message) => return self.update_keyboard(message),
+            Message::Keyboard(message) => {
+                let task = self.update_keyboard(message);
+                return self.with_pending_reveal(task);
+            }
             Message::Mouse(mouse::Message::SetUp) => {
                 return self.apply(Message::Go(Page::Mouse(Tab::Tablet)));
             }
             Message::Apps(message) => {
-                return self.apps.update(message, self.now).map(Message::from);
+                let task = self.apps.update(message, self.now).map(Message::from);
+                return self.with_pending_reveal(task);
             }
             Message::Time(message) => {
-                return self.time.update(message, self.now).map(Message::from);
+                let task = self.time.update(message, self.now).map(Message::from);
+                return self.with_pending_reveal(task);
             }
             Message::Users(message) => {
-                return self.users.update(message, self.now).map(Message::from);
+                let task = self.users.update(message, self.now).map(Message::from);
+                return self.with_pending_reveal(task);
             }
             Message::Panel(message) => {
-                return self.panel.update(message, self.now).map(Message::from);
+                let task = self.panel.update(message, self.now).map(Message::from);
+                return self.with_pending_reveal(task);
             }
             Message::Hub(message) => {
-                return self.hub.update(message, self.now).map(Message::from);
+                let task = self.hub.update(message, self.now).map(Message::from);
+                return self.with_pending_reveal(task);
             }
             Message::Dock(message) => {
-                return self.dock.update(message, self.now).map(Message::from);
+                let task = self.dock.update(message, self.now).map(Message::from);
+                return self.with_pending_reveal(task);
             }
             Message::Windows(message) => {
-                return self.windows.update(message, self.now).map(Message::from);
+                let task = self.windows.update(message, self.now).map(Message::from);
+                return self.with_pending_reveal(task);
             }
             Message::Displays(message) => {
                 let task = self.displays.update(message, self.now);
                 self.sync_tabs();
-                return task;
+                return self.with_pending_reveal(task);
             }
             Message::QuickMenu => return run(QUICK_MENU, vec!["edit".to_owned()]),
             Message::Updates(message) => {
-                return self.updates.update(message, self.now).map(Message::from);
+                let task = self.updates.update(message, self.now).map(Message::from);
+                return self.with_pending_reveal(task);
             }
             Message::Extras(message) => {
-                return self.extras.update(message, self.now).map(Message::from);
+                let task = self.extras.update(message, self.now).map(Message::from);
+                return self.with_pending_reveal(task);
             }
             Message::About(message) => {
-                return self.about.update(message, self.now).map(Message::from);
+                let task = self.about.update(message, self.now).map(Message::from);
+                return self.with_pending_reveal(task);
             }
             Message::Notifications(message) => {
-                let task = self.notifications.update(message, self.now);
-                return task.map(Message::from);
+                let task = self
+                    .notifications
+                    .update(message, self.now)
+                    .map(Message::from);
+                return self.with_pending_reveal(task);
             }
             Message::Mouse(message) => {
-                return self.mouse.update(message, self.now).map(Message::from);
+                let task = self.mouse.update(message, self.now).map(Message::from);
+                self.sync_tabs();
+                return self.with_pending_reveal(task);
             }
             Message::Turn(before, message) => {
                 self.spread.start(before, self.now);
@@ -1643,7 +1786,7 @@ impl Window {
             Message::NextField | Message::Escape if self.keyboard.takes_keys() => {}
             Message::NextField => return operation::focus_next(),
             Message::Escape => {
-                if !self.query.is_empty() {
+                if !self.query.is_empty() || self.highlight_target.is_some() {
                     self.clear_search();
                 } else if self.is_narrow_window() && self.in_sidebar {
                     self.in_sidebar = false;
@@ -1749,6 +1892,34 @@ impl Window {
         self.search_hits.clear();
         self.selected_hit = None;
         self.highlight_target = None;
+        self.previewing = false;
+        self.awaiting_reveal = None;
+    }
+
+    fn schedule_reveal(&mut self, page: Page) -> Task<Message> {
+        if self.highlight_target.is_none() {
+            self.awaiting_reveal = None;
+            return Task::none();
+        }
+        self.reveal_gen = self.reveal_gen.wrapping_add(1);
+        let generation = self.reveal_gen;
+        self.awaiting_reveal = Some((generation, page));
+        self.start_reveal(generation)
+    }
+
+    fn start_reveal(&self, generation: u64) -> Task<Message> {
+        reveal_highlight().map(move |found| Message::Revealed(generation, found))
+    }
+
+    fn with_pending_reveal(&self, task: Task<Message>) -> Task<Message> {
+        if let Some((generation, page)) = self.awaiting_reveal
+            && page == self.page
+            && self.highlight_target.is_some()
+            && !self.in_sidebar
+        {
+            return Task::batch([task, self.start_reveal(generation)]);
+        }
+        task
     }
 
     fn navigate_to(&mut self, page: Page, scroll_top: bool) -> Task<Message> {
@@ -1840,7 +2011,9 @@ impl Window {
                         highlight: entry.highlight.clone(),
                     },
                 );
-            } else if entry.is_section && matches_folded(&tokens, &entry.keyword_haystacks) {
+            } else if entry.is_section
+                && matches_folded_combined(&tokens, &entry.name_haystacks, &entry.keyword_haystacks)
+            {
                 push_unique(
                     2,
                     SearchHit {
@@ -1859,14 +2032,15 @@ impl Window {
             let title = (item.localized)();
             let haystacks = fold_haystacks(&[&title, item.en_name]);
             if matches_folded(&tokens, &haystacks) {
+                let highlight = item.resolved_highlight(&title);
                 push_unique(
                     1,
                     SearchHit {
                         icon: Icon::User,
-                        title: title.clone(),
+                        title,
                         place: item.page.breadcrumb(),
                         page: item.page,
-                        highlight: Some(title),
+                        highlight,
                     },
                 );
             }
@@ -1911,11 +2085,12 @@ impl Window {
 
         ranked.sort_by_key(|(tier, _)| *tier);
         self.search_hits = ranked.into_iter().map(|(_, hit)| hit).collect();
-        if self
-            .selected_hit
-            .is_some_and(|index| index >= self.search_hits.len())
+        if let Some(selected) = &self.selected_hit
+            && !self.search_hits.iter().any(|hit| &hit.key() == selected)
         {
             self.selected_hit = None;
+            self.highlight_target = None;
+            self.awaiting_reveal = None;
         }
     }
 
@@ -1996,7 +2171,7 @@ impl Window {
                         hit.icon,
                         hit.title.as_str(),
                         hit.place.as_str(),
-                        self.selected_hit == Some(index),
+                        self.selected_hit.as_ref() == Some(&hit.key()),
                         (!full_window).then_some(Message::HoverResult(index)),
                         Message::SelectResult(index),
                     )
@@ -2129,7 +2304,7 @@ impl Window {
         let top = mouse_area(top)
             .on_press(Message::Move)
             .on_double_click(Message::Maximize);
-        let page_kit = kit.highlighting(searching);
+        let page_kit = kit.highlighting(searching || self.highlight_target.is_some());
         let page = kit::with_search_highlight(
             self.highlight_target.as_deref(),
             searching.then_some(self.query.as_str()),
@@ -2304,34 +2479,66 @@ mod tests {
     fn search_index_finds_submenus_and_settings() {
         crate::i18n::init();
         let index = super::build_search_index();
-        let find = |q: &str| -> Vec<(&str, super::Page)> {
+        let find = |q: &str| -> Vec<(&str, super::Page, Option<&str>)> {
             let tokens = super::query_tokens(q);
             index
                 .iter()
                 .filter(|e| {
                     super::matches_folded(&tokens, &e.name_haystacks)
-                        || (e.is_section && super::matches_folded(&tokens, &e.keyword_haystacks))
+                        || (e.is_section
+                            && super::matches_folded_combined(
+                                &tokens,
+                                &e.name_haystacks,
+                                &e.keyword_haystacks,
+                            ))
                 })
-                .map(|e| (e.title.as_str(), e.page))
+                .map(|e| (e.title.as_str(), e.page, e.highlight.as_deref()))
                 .collect()
         };
         let mouse_hits = find("mouse");
         assert!(
             mouse_hits
                 .iter()
-                .any(|(_, p)| *p == super::Page::Mouse(super::Tab::Mouse))
+                .any(|(_, p, _)| *p == super::Page::Mouse(super::Tab::Mouse))
         );
-        assert!(mouse_hits.iter().any(|(_, p)| *p == super::Page::X11));
+        assert!(mouse_hits.iter().any(|(_, p, _)| *p == super::Page::X11));
         assert!(
             find("dock")
                 .iter()
-                .any(|(_, p)| *p == super::Page::Panel(super::panel::Tab::Dock))
+                .any(|(_, p, _)| *p == super::Page::Panel(super::panel::Tab::Dock))
         );
-        assert!(find("hub").iter().any(|(_, p)| *p == super::Page::Hub));
+        assert!(find("hub").iter().any(|(_, p, _)| *p == super::Page::Hub));
         assert!(
             find("text size")
                 .iter()
-                .any(|(_, p)| *p == super::Page::Appearance)
+                .any(|(_, p, _)| *p == super::Page::Appearance)
+        );
+        // Multi-token search spans section name and keywords
+        assert!(
+            find("bluetooth headphones")
+                .iter()
+                .any(|(_, p, _)| *p == super::Page::Bluetooth)
+        );
+        // Descriptive search titles target the actual rendered row label
+        assert!(
+            find("Position of the dock on screen")
+                .iter()
+                .any(|(_, _, target)| *target == Some("Position on screen"))
+        );
+        assert!(
+            find("Size of the dock")
+                .iter()
+                .any(|(_, _, target)| *target == Some("Size"))
+        );
+        assert!(
+            find("Buttons of windows")
+                .iter()
+                .any(|(_, _, target)| *target == Some("Buttons"))
+        );
+        assert!(
+            find("Mouse acceleration")
+                .iter()
+                .any(|(_, _, target)| *target == Some("Enable mouse acceleration"))
         );
     }
 }

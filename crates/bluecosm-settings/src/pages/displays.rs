@@ -27,51 +27,33 @@ const ANSWER: Duration = Duration::from_secs(10);
 const PILL: Duration = Duration::from_secs(5);
 
 pub const SETTINGS: &[SearchItem] = &[
-    SearchItem {
-        page: Page::Displays,
-        en_name: "Enable display",
-        localized: || crate::fl!("settings-displays-enable"),
-    },
-    SearchItem {
-        page: Page::Displays,
-        en_name: "Mirroring",
-        localized: || crate::fl!("settings-displays-mirroring"),
-    },
-    SearchItem {
-        page: Page::Displays,
-        en_name: "Resolution",
-        localized: || crate::fl!("settings-displays-resolution"),
-    },
-    SearchItem {
-        page: Page::Displays,
-        en_name: "Refresh rate",
-        localized: || crate::fl!("settings-displays-rate"),
-    },
-    SearchItem {
-        page: Page::Displays,
-        en_name: "Variable refresh rate",
-        localized: || crate::fl!("settings-displays-adaptive"),
-    },
-    SearchItem {
-        page: Page::Displays,
-        en_name: "Scale",
-        localized: || crate::fl!("settings-displays-scale"),
-    },
-    SearchItem {
-        page: Page::Displays,
-        en_name: "Orientation",
-        localized: || crate::fl!("settings-displays-orientation"),
-    },
-    SearchItem {
-        page: Page::Displays,
-        en_name: "Brightness",
-        localized: || crate::fl!("settings-displays-brightness"),
-    },
-    SearchItem {
-        page: Page::Displays,
-        en_name: "Show which display is which",
-        localized: || crate::fl!("settings-displays-identify"),
-    },
+    SearchItem::new(Page::Displays, "Enable display", || {
+        crate::fl!("settings-displays-enable")
+    }),
+    SearchItem::new(Page::Displays, "Mirroring", || {
+        crate::fl!("settings-displays-mirroring")
+    }),
+    SearchItem::new(Page::Displays, "Resolution", || {
+        crate::fl!("settings-displays-resolution")
+    }),
+    SearchItem::new(Page::Displays, "Refresh rate", || {
+        crate::fl!("settings-displays-rate")
+    }),
+    SearchItem::new(Page::Displays, "Variable refresh rate", || {
+        crate::fl!("settings-displays-adaptive")
+    }),
+    SearchItem::new(Page::Displays, "Scale", || {
+        crate::fl!("settings-displays-scale")
+    }),
+    SearchItem::new(Page::Displays, "Orientation", || {
+        crate::fl!("settings-displays-orientation")
+    }),
+    SearchItem::new(Page::Displays, "Brightness", || {
+        crate::fl!("settings-displays-brightness")
+    }),
+    SearchItem::new(Page::Displays, "Show which display is which", || {
+        crate::fl!("settings-displays-identify")
+    }),
 ];
 
 #[derive(Debug, Clone)]

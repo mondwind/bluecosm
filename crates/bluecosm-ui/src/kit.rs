@@ -1263,21 +1263,19 @@ impl Colors {
     /// Shortens words that take more than this many lines, each as high as this.
     pub fn fit_lines(self, words: &str, (size, line): (f32, f32), room: f32, lines: u32) -> String {
         type Paragraph = <iced::Renderer as advanced_text::Renderer>::Paragraph;
-        let scaled_size = self.text_size(size);
-        let scaled_line = line * self.text_scale;
         let fits = |words: &str| {
             let paragraph = Paragraph::with_text(advanced_text::Text {
                 content: words,
                 bounds: Size::new(room, f32::INFINITY),
-                size: scaled_size.into(),
-                line_height: advanced_text::LineHeight::Absolute(scaled_line.into()),
+                size: size.into(),
+                line_height: advanced_text::LineHeight::Absolute(line.into()),
                 font: self.font,
                 align_x: advanced_text::Alignment::Default,
                 align_y: iced::alignment::Vertical::Top,
                 shaping: advanced_text::Shaping::Advanced,
                 wrapping: advanced_text::Wrapping::WordOrGlyph,
             });
-            paragraph.min_height() < scaled_line * (lines as f32 + 0.5)
+            paragraph.min_height() < line * (lines as f32 + 0.5)
         };
         if fits(words) {
             return words.to_owned();
