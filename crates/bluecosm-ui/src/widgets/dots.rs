@@ -668,6 +668,56 @@ impl<M> Widget<M, Theme, Renderer> for Progress {
     }
 }
 
+/// A solid rounded progress bar for countdowns such as the Undo popup.
+pub struct SolidProgress {
+    pub filled: f32,
+    pub shown: f32,
+    pub full: Color,
+    pub empty: Color,
+}
+
+impl SolidProgress {
+    const HEIGHT: f32 = 3.0;
+}
+
+impl<M> Widget<M, Theme, Renderer> for SolidProgress {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fixed(Self::HEIGHT))
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::atomic(limits, Length::Fill, Self::HEIGHT)
+    }
+
+    fn draw(
+        &self,
+        _: &Tree,
+        renderer: &mut Renderer,
+        _: &Theme,
+        _: &Style,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        let empty = self.empty.scale_alpha(self.shown);
+        if empty.a > 0.0 {
+            pill(renderer, bounds, 0.0, bounds.size(), empty);
+        }
+        let width = (self.filled.clamp(0.0, 1.0) * bounds.width).max(0.0);
+        let full = self.full.scale_alpha(self.shown);
+        if width > 0.0 && full.a > 0.0 {
+            pill(renderer, bounds, 0.0, Size::new(width, Self::HEIGHT), full);
+        }
+    }
+}
+
+impl<'a, M: 'a> From<SolidProgress> for Element<'a, M> {
+    fn from(progress: SolidProgress) -> Self {
+        Element::new(progress)
+    }
+}
+
 /// How full something is that can only be read: a line for what is there, and dashes for the rest. It fills
 /// up when it is new.
 pub struct Level {

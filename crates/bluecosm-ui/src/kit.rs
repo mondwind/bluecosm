@@ -4,6 +4,7 @@
 //! come from version 4 of the design.
 
 use std::{
+    cell::RefCell,
     collections::BTreeSet,
     sync::{Mutex, Once},
     time::{Duration, Instant},
@@ -81,6 +82,8 @@ pub struct Colors {
     /// How much of what is behind a window shows. 1 is nothing.
     pub(crate) glass: f32,
     pub(crate) font: Font,
+    /// Interface font size multiplier (1.0 is default)
+    pub(crate) text_scale: f32,
     /// The corners of windows, of rows and fields, and of buttons that are round
     pub(crate) window_radius: f32,
     pub(crate) radius: f32,
@@ -90,6 +93,8 @@ pub struct Colors {
     pub(crate) row: f32,
     /// Whether there is so little room that lines go under their names
     pub(crate) is_narrow: bool,
+    /// Whether active search highlights matching setting rows during `view()`
+    pub(crate) highlight: bool,
 }
 
 const LIGHT: Colors = Colors {
@@ -109,12 +114,14 @@ const LIGHT: Colors = Colors {
     sidebar: None,
     glass: 1.0,
     font: FONT,
+    text_scale: 1.0,
     window_radius: 14.0,
     radius: 8.0,
     round: 16.0,
-    side_row: 31.0,
-    row: 44.0,
+    side_row: 37.0,
+    row: 48.0,
     is_narrow: false,
+    highlight: false,
 };
 
 const DARK: Colors = Colors {
@@ -344,14 +351,60 @@ impl From<bluecosm_core::theme::palette::Palette> for Colors {
             } else {
                 font(&p.font_name)
             },
+            text_scale: p.text_scale,
             window_radius: p.window_radius,
             radius: p.radius,
             round: p.round,
             side_row: p.side_row,
             row: p.row,
             is_narrow: p.is_narrow,
+            highlight: false,
         }
     }
+}
+
+struct ActiveHighlight {
+    target: Option<String>,
+    tokens: Vec<String>,
+}
+
+thread_local! {
+    static SEARCH_HIGHLIGHT: RefCell<Option<ActiveHighlight>> = const { RefCell::new(None) };
+}
+
+struct HighlightGuard(Option<ActiveHighlight>);
+
+impl Drop for HighlightGuard {
+    fn drop(&mut self) {
+        let prev = self.0.take();
+        SEARCH_HIGHLIGHT.with(|slot| {
+            *slot.borrow_mut() = prev;
+        });
+    }
+}
+
+/// Runs `f` with an active search highlight target/query so matching rows inside settings pages
+/// receive a visual highlight and auto-scroll marker.
+pub fn with_search_highlight<R>(
+    target: Option<&str>,
+    query: Option<&str>,
+    f: impl FnOnce() -> R,
+) -> R {
+    use bluecosm_core::desktop::finder::plain;
+    let target = target.map(str::trim).filter(|s| !s.is_empty()).map(plain);
+    let tokens: Vec<String> = query
+        .map(|q| {
+            plain(q.trim())
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let active =
+        (target.is_some() || !tokens.is_empty()).then_some(ActiveHighlight { target, tokens });
+    let prev = SEARCH_HIGHLIGHT.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), active));
+    let _guard = HighlightGuard(prev);
+    f()
 }
 
 impl Colors {
@@ -373,6 +426,52 @@ impl Colors {
             danger_tint: mix(self.danger_tint, other.danger_tint),
             ..other
         }
+    }
+
+    /// Scales a base font size by the configured interface text scale.
+    pub fn text_size(self, base: f32) -> f32 {
+        (base * self.text_scale * 2.0).round() / 2.0
+    }
+
+    /// Applies a different interface text scale (for live previewing).
+    pub fn with_text_scale(self, text_scale: f32) -> Self {
+        let old_grow = self.text_scale.max(1.0);
+        let new_grow = text_scale.max(1.0);
+        let ratio = new_grow / old_grow;
+        Self {
+            text_scale,
+            side_row: self.side_row * ratio,
+            row: self.row * ratio,
+            ..self
+        }
+    }
+
+    /// Enables or disables search-result row highlighting for this view pass.
+    pub fn highlighting(self, highlight: bool) -> Self {
+        Self { highlight, ..self }
+    }
+
+    /// Whether `label` matches the active search highlight for this view pass.
+    pub(crate) fn is_highlighted(self, label: &str) -> bool {
+        if !self.highlight || label.trim().is_empty() {
+            return false;
+        }
+        SEARCH_HIGHLIGHT.with(|slot| {
+            let borrow = slot.borrow();
+            let Some(active) = borrow.as_ref() else {
+                return false;
+            };
+            let folded = bluecosm_core::desktop::finder::plain(label);
+            if let Some(target) = &active.target {
+                folded == *target || folded.contains(target.as_str())
+            } else {
+                !active.tokens.is_empty()
+                    && active
+                        .tokens
+                        .iter()
+                        .all(|token| folded.contains(token.as_str()))
+            }
+        })
     }
 
     /// The same for a page that has very little room
@@ -488,7 +587,7 @@ impl Colors {
         tint: Color,
     ) -> Element<'a, M> {
         text(words)
-            .size(size)
+            .size(self.text_size(size))
             .font(self.font)
             .color(tint)
             .wrapping(text::Wrapping::None)
@@ -831,7 +930,9 @@ impl Colors {
         let disconnect: Element<'a, M> = if self.has_red_accent() {
             self.danger_button(disconnect_label, off)
         } else {
-            let disconnect = text(disconnect_label).size(SMALL).font(self.font);
+            let disconnect = text(disconnect_label)
+                .size(self.text_size(SMALL))
+                .font(self.font);
             button(container(disconnect).center_y(28))
                 .on_press(off)
                 .padding(0)
@@ -1023,7 +1124,7 @@ impl Colors {
         Paragraph::with_text(advanced_text::Text {
             content: words,
             bounds: Size::INFINITE,
-            size: size.into(),
+            size: self.text_size(size).into(),
             line_height: advanced_text::LineHeight::default(),
             font,
             align_x: advanced_text::Alignment::Default,
@@ -1042,19 +1143,21 @@ impl Colors {
     /// Shortens words that take more than this many lines, each as high as this.
     pub fn fit_lines(self, words: &str, (size, line): (f32, f32), room: f32, lines: u32) -> String {
         type Paragraph = <iced::Renderer as advanced_text::Renderer>::Paragraph;
+        let scaled_size = self.text_size(size);
+        let scaled_line = line * self.text_scale;
         let fits = |words: &str| {
             let paragraph = Paragraph::with_text(advanced_text::Text {
                 content: words,
                 bounds: Size::new(room, f32::INFINITY),
-                size: size.into(),
-                line_height: advanced_text::LineHeight::Absolute(line.into()),
+                size: scaled_size.into(),
+                line_height: advanced_text::LineHeight::Absolute(scaled_line.into()),
                 font: self.font,
                 align_x: advanced_text::Alignment::Default,
                 align_y: iced::alignment::Vertical::Top,
                 shaping: advanced_text::Shaping::Advanced,
                 wrapping: advanced_text::Wrapping::WordOrGlyph,
             });
-            paragraph.min_height() < line * (lines as f32 + 0.5)
+            paragraph.min_height() < scaled_line * (lines as f32 + 0.5)
         };
         if fits(words) {
             return words.to_owned();
@@ -1114,5 +1217,20 @@ mod tests {
         let long = DARK.fit("Modern Mobile Mouse in the kitchen", TINY, ROOM);
         assert!(long.starts_with("Modern") && long.ends_with('…'));
         assert!(DARK.width(&long, TINY) <= ROOM);
+    }
+
+    #[test]
+    fn search_highlight_matches_target_and_query_tokens() {
+        let kit = DARK.highlighting(true);
+        assert!(!DARK.is_highlighted("Mouse speed"));
+        with_search_highlight(Some("Mouse speed"), Some("mouse"), || {
+            assert!(kit.is_highlighted("Mouse speed"));
+            assert!(!kit.is_highlighted("Mouse acceleration"));
+        });
+        with_search_highlight(None, Some("dark theme"), || {
+            assert!(kit.is_highlighted("Dark theme"));
+            assert!(!kit.is_highlighted("Light theme"));
+        });
+        assert!(!kit.is_highlighted("Mouse speed"));
     }
 }

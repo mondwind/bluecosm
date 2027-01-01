@@ -70,7 +70,7 @@ fn accent_name(index: usize) -> String {
 }
 
 /// The settings here, for the search
-pub const SETTINGS: [SearchItem; 17] = [
+pub const SETTINGS: [SearchItem; 18] = [
     SearchItem {
         page: Page::Appearance,
         en_name: "Light or dark mode",
@@ -95,6 +95,11 @@ pub const SETTINGS: [SearchItem; 17] = [
         page: Page::Appearance,
         en_name: "Interface density",
         localized: || crate::fl!("settings-appearance-search-density"),
+    },
+    SearchItem {
+        page: Page::Appearance,
+        en_name: "Text size",
+        localized: || crate::fl!("settings-appearance-search-text-size"),
     },
     SearchItem {
         page: Page::Appearance,
@@ -275,6 +280,7 @@ pub enum Edit {
     Style(Style),
     Pick(List, String),
     Density(Density),
+    TextScale(f32),
     Glass(Glass),
     /// The same, from the lines for a glass of your own
     OwnGlass(Glass),
@@ -510,8 +516,9 @@ impl State {
     /// Takes on the look that things have now. It glides there, unless a circle shows the change.
     fn show(&mut self, glides: bool, now: Instant) {
         if let Some(looks) = &self.looks {
-            self.looks_in_use = [Mode::Dark, Mode::Light]
-                .map(|mode| bluecosm_ui::themes::theme_look(looks.theme(mode)));
+            self.looks_in_use = [Mode::Dark, Mode::Light].map(|mode| {
+                bluecosm_ui::themes::theme_look(looks.theme(mode)).with_text_scale(looks.text_scale)
+            });
         }
         let look = self.shown();
         if look == self.look {
@@ -840,6 +847,7 @@ impl State {
                 looks.density = density;
                 looks.both(|parts| parts.spacing = density.into());
             }
+            Edit::TextScale(scale) => looks.text_scale = scale,
             Edit::Glass(glass) | Edit::OwnGlass(glass) => looks.both(|parts| glass.put_in(parts)),
             Edit::Frost(place, on) => looks.both(|parts| *place.part(parts) = on),
             // The line around the active window is inside the gap
@@ -989,6 +997,7 @@ impl State {
                 looks.theme_mut(mode).parts = before.theme(mode).parts.clone();
             }
             looks.density = before.density;
+            looks.text_scale = before.text_scale;
             looks.gnome_apps = before.gnome_apps;
             looks.corners = before.corners;
         }
@@ -1134,6 +1143,33 @@ impl State {
             let set = Message::Set(Edit::Density(density));
             kit.pick(name, looks.density == density, set)
         });
+        let nearest_scale = themes::TEXT_SCALES
+            .into_iter()
+            .min_by(|a, b| {
+                (a - looks.text_scale)
+                    .abs()
+                    .total_cmp(&(b - looks.text_scale).abs())
+            })
+            .unwrap_or(1.0);
+        let text_scales = themes::TEXT_SCALES.into_iter().map(|scale| {
+            let percent = (scale * 100.0).round() as i64;
+            let value = self.formats.number(percent, 0);
+            let label = crate::fl!("settings-percent", value = value.as_str());
+            (
+                label,
+                (scale - nearest_scale).abs() < 0.001,
+                Message::Set(Edit::TextScale(scale)),
+            )
+        });
+        let default_scale_note = crate::fl!(
+            "settings-appearance-text-size-default",
+            percent = self.formats.number(100, 0)
+        );
+        let text_size = kit.steps(
+            crate::fl!("settings-appearance-search-text-size"),
+            default_scale_note,
+            text_scales,
+        );
         let gnome = kit.toggle(
             crate::fl!("settings-appearance-search-gnome"),
             Some(crate::fl!("settings-appearance-gnome-note").into()),
@@ -1151,6 +1187,7 @@ impl State {
                 Some(crate::fl!("settings-appearance-search-density")),
                 densities.into(),
             ),
+            (None, vec![text_size]),
             (
                 Some(crate::fl!("settings-appearance-search-glass")),
                 self.glass_rows(kit, looks),
@@ -1810,6 +1847,7 @@ impl Edit {
             Self::Style(_) => crate::fl!("settings-appearance-group-style"),
             Self::Pick(list, _) => list.name(),
             Self::Density(_) => crate::fl!("settings-appearance-density"),
+            Self::TextScale(_) => crate::fl!("settings-appearance-search-text-size"),
             Self::Glass(_) | Self::OwnGlass(_) => crate::fl!("settings-appearance-search-glass"),
             Self::Frost(place, _) => place.name(),
             Self::Hint(_) => crate::fl!("settings-appearance-search-hint-size"),

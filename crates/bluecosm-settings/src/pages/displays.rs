@@ -487,17 +487,22 @@ impl State {
     // What shows
 
     /// A tab for each display, if there are several
-    pub fn tabs(&self, kit: Colors, has_room: bool) -> Option<Element<'_, crate::Message>> {
+    pub fn tabs(&self, has_room: bool) -> Option<Vec<(String, bool, crate::Message)>> {
         let names = if has_room && self.displays.len() == 2 {
             &self.names
         } else {
             &self.short_names
         };
-        let tabs = self.displays.iter().zip(names).map(|(display, name)| {
-            let choose = Message::Choose(display.id.clone());
-            (name.as_str(), display.id == self.chosen, choose.into())
-        });
-        (self.displays.len() > 1).then(|| kit.tabs(tabs))
+        (self.displays.len() > 1).then(|| {
+            self.displays
+                .iter()
+                .zip(names)
+                .map(|(display, name)| {
+                    let choose = Message::Choose(display.id.clone());
+                    (name.clone(), display.id == self.chosen, choose.into())
+                })
+                .collect()
+        })
     }
 
     pub fn picture(&self, kit: Colors, width: f32) -> Option<Element<'_, crate::Message>> {

@@ -168,7 +168,7 @@ fn style_label(style: Style) -> String {
 }
 
 /// The parts of the page
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tab {
     Workspaces,
     Windows,
@@ -588,7 +588,7 @@ impl State {
 
     // What shows
 
-    pub fn tabs(&self, kit: Colors) -> Element<'_, crate::Message> {
+    pub fn tabs(&self) -> Vec<(String, bool, crate::Message)> {
         let tabs = [
             (
                 Tab::Workspaces,
@@ -600,10 +600,15 @@ impl State {
                 crate::fl!("settings-windows-tab-title-bars"),
             ),
         ];
-        kit.tabs(tabs.map(|(tab, name)| {
-            let go = crate::Message::Go(Page::Windows(tab));
-            (name, self.tab == Some(tab), go)
-        }))
+        tabs.into_iter()
+            .map(|(tab, name)| {
+                (
+                    name,
+                    self.tab == Some(tab),
+                    crate::Message::Go(Page::Windows(tab)),
+                )
+            })
+            .collect()
     }
 
     pub fn picture(

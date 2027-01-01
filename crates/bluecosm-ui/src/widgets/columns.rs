@@ -1,83 +1,35 @@
-//! Lays out the groups of a page: one below the other with a line in between, and next to each
-//! other where the window has room for that.
-
-use std::hash::{DefaultHasher, Hash, Hasher};
+//! Lays out the groups of a page in a single scrollable column, separated by thin horizontal lines.
 
 use iced::{
     Color, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector,
     advanced::{
         Clipboard, Layout, Shell, Widget, layout, mouse, overlay,
         renderer::{Quad, Renderer as _, Style},
-        widget::{Operation, Tree, tree},
+        widget::{Operation, Tree},
     },
 };
 
-/// The room above and below a line, and between columns
+/// The room above and below each separator line
 const GAP: f32 = 10.0;
-const BETWEEN: f32 = 41.0;
-/// The least width of a column when there are two
-const NARROWEST: f32 = 500.0;
-/// How much shorter the page has to get for groups to change places. They don't jump around just
-/// because something opens in one of them.
-const WORTH: f32 = 320.0;
 
 pub struct Columns<'a, M> {
     groups: Vec<Element<'a, M>>,
-    /// Tells pages apart
-    key: u64,
     line: Color,
 }
 
 impl<'a, M> Columns<'a, M> {
-    /// `names` are the titles of the groups.
-    pub fn new(groups: Vec<Element<'a, M>>, names: impl Hash, line: Color) -> Self {
-        let mut key = DefaultHasher::new();
-        names.hash(&mut key);
-        Self {
-            groups,
-            key: key.finish(),
-            line,
-        }
+    pub fn new(groups: Vec<Element<'a, M>>, line: Color) -> Self {
+        Self { groups, line }
     }
 }
 
-/// How the groups are spread now
-#[derive(Default)]
-struct State {
-    key: u64,
-    /// The first group of the second column. None if there is only one.
-    second: Option<usize>,
-}
-
-fn has_room_for_two(width: f32) -> bool {
-    width >= NARROWEST * 2.0 + BETWEEN
-}
-
-/// The height of the higher column
-fn height(heights: &[f32], second: Option<usize>) -> f32 {
-    let (first, second) = heights.split_at(second.unwrap_or(heights.len()));
-    let column = |groups: &[f32]| {
-        let lines = groups.len().saturating_sub(1) as f32;
-        groups.iter().sum::<f32>() + lines * (GAP * 2.0 + 1.0)
-    };
-    column(first).max(column(second))
-}
-
-/// Spreads the groups over two columns in their order, so that the higher one is as low as it can.
-fn spread(heights: &[f32]) -> Option<usize> {
-    let ways = 1..heights.len();
-    ways.min_by(|a, b| height(heights, Some(*a)).total_cmp(&height(heights, Some(*b))))
+/// Total height of stacked groups with separator lines between them
+fn height(heights: &[f32]) -> f32 {
+    let lines = heights.len().saturating_sub(1) as f32;
+    heights.iter().sum::<f32>() + lines * (GAP * 2.0 + 1.0)
 }
 
 impl<M> Widget<M, Theme, Renderer> for Columns<'_, M> {
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<State>()
-    }
-
-    fn state(&self) -> tree::State {
-        tree::State::new(State::default())
-    }
-
     fn children(&self) -> Vec<Tree> {
         self.groups.iter().map(Tree::new).collect()
     }
@@ -97,9 +49,7 @@ impl<M> Widget<M, Theme, Renderer> for Columns<'_, M> {
         limits: &layout::Limits,
     ) -> layout::Node {
         let whole = limits.max().width;
-        let two = has_room_for_two(whole) && self.groups.len() > 1;
-        let width = if two { (whole - BETWEEN) / 2.0 } else { whole };
-        let room = layout::Limits::new(Size::ZERO, Size::new(width, f32::INFINITY));
+        let room = layout::Limits::new(Size::ZERO, Size::new(whole, f32::INFINITY));
         let nodes: Vec<layout::Node> = self
             .groups
             .iter_mut()
@@ -107,28 +57,20 @@ impl<M> Widget<M, Theme, Renderer> for Columns<'_, M> {
             .map(|(group, tree)| group.as_widget_mut().layout(tree, renderer, &room))
             .collect();
         let heights: Vec<f32> = nodes.iter().map(|node| node.size().height).collect();
-        let state = tree.state.downcast_mut::<State>();
-        let best = if two { spread(&heights) } else { None };
-        let is_same = state.key == self.key
-            && state.second.is_some() == two
-            && state.second.is_none_or(|second| second < heights.len());
-        if !is_same || height(&heights, state.second) > height(&heights, best) + WORTH {
-            state.second = best;
-            state.key = self.key;
-        }
-        let (mut x, mut y) = (0.0, 0.0);
-        let nodes = nodes.into_iter().enumerate().map(|(index, node)| {
-            if state.second == Some(index) {
-                (x, y) = (width + BETWEEN, 0.0);
-            } else if index > 0 {
-                y += GAP * 2.0 + 1.0;
-            }
-            let place = Point::new(x, y);
-            y += node.size().height;
-            node.move_to(place)
-        });
-        let nodes = nodes.collect();
-        layout::Node::with_children(Size::new(whole, height(&heights, state.second)), nodes)
+        let mut y = 0.0;
+        let nodes = nodes
+            .into_iter()
+            .enumerate()
+            .map(|(index, node)| {
+                if index > 0 {
+                    y += GAP * 2.0 + 1.0;
+                }
+                let place = Point::new(0.0, y);
+                y += node.size().height;
+                node.move_to(place)
+            })
+            .collect();
+        layout::Node::with_children(Size::new(whole, height(&heights)), nodes)
     }
 
     fn operate(
@@ -206,30 +148,20 @@ impl<M> Widget<M, Theme, Renderer> for Columns<'_, M> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let bounds = layout.bounds();
-        let mut line = |bounds: Rectangle| {
-            let quad = Quad {
-                bounds,
-                ..Quad::default()
-            };
-            renderer.fill_quad(quad, self.line);
-        };
-        let mut last: Option<Rectangle> = None;
-        for group in layout.children().map(|layout| layout.bounds()) {
-            match last {
-                Some(last) if last.x == group.x => line(Rectangle {
-                    y: group.y - GAP - 1.0,
-                    height: 1.0,
-                    ..group
-                }),
-                Some(_) => line(Rectangle {
-                    x: group.x - (BETWEEN + 1.0) / 2.0,
-                    width: 1.0,
-                    ..bounds
-                }),
-                None => {}
+        for (index, group) in layout.children().map(|layout| layout.bounds()).enumerate() {
+            if index > 0 {
+                renderer.fill_quad(
+                    Quad {
+                        bounds: Rectangle {
+                            y: group.y - GAP - 1.0,
+                            height: 1.0,
+                            ..group
+                        },
+                        ..Quad::default()
+                    },
+                    self.line,
+                );
             }
-            last = Some(group);
         }
         let groups = self.groups.iter().zip(&tree.children);
         for ((group, tree), layout) in groups.zip(layout.children()) {
@@ -271,18 +203,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_wide_page_has_two_columns() {
-        assert!(!has_room_for_two(1040.0));
-        assert!(has_room_for_two(1041.0));
-    }
-
-    #[test]
-    fn groups_keep_their_order() {
-        assert_eq!(spread(&[300.0, 100.0, 100.0, 100.0]), Some(1));
-        assert_eq!(spread(&[100.0, 100.0, 100.0, 300.0]), Some(3));
-        assert_eq!(spread(&[100.0]), None);
-        assert_eq!(height(&[], None), 0.0);
-        assert_eq!(height(&[100.0, 50.0, 60.0], Some(1)), 131.0);
-        assert_eq!(height(&[100.0, 50.0, 60.0], None), 252.0);
+    fn stacks_groups_vertically_with_separators() {
+        assert_eq!(height(&[]), 0.0);
+        assert_eq!(height(&[100.0]), 100.0);
+        assert_eq!(height(&[100.0, 50.0, 60.0]), 252.0);
     }
 }

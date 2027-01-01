@@ -20,12 +20,12 @@ use bluecosm_ui::widgets::page::Group;
 use bluecosm_ui::widgets::reveal::reveal;
 use iced::{Element, Task, widget::column};
 
-use crate::{Page, SearchItem, panel};
+use crate::{Page, SearchItem};
 
 /// How long the pill at the bottom stays
 const PILL: Duration = Duration::from_secs(6);
 
-const HERE: Page = Page::Panel(panel::Tab::Hub);
+const HERE: Page = Page::Hub;
 pub const SETTINGS: &[SearchItem] = &[
     SearchItem {
         page: HERE,

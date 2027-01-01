@@ -70,7 +70,7 @@ const PILL: Duration = Duration::from_secs(7);
 const REST: Duration = Duration::from_millis(900);
 const SEARCH: &str = "time-search";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tab {
     Date,
     Region,
@@ -606,15 +606,21 @@ impl State {
 
     // What shows
 
-    pub fn tabs(&self, kit: Colors) -> Element<'_, crate::Message> {
+    pub fn tabs(&self) -> Vec<(String, bool, crate::Message)> {
         let names = [
             (Tab::Date, crate::fl!("settings-time-tab-date")),
             (Tab::Region, crate::fl!("settings-time-tab-region")),
         ];
-        kit.tabs(names.map(|(tab, name)| {
-            let go = crate::Message::Go(Page::Time(tab));
-            (name, self.tab == Some(tab), go)
-        }))
+        names
+            .into_iter()
+            .map(|(tab, name)| {
+                (
+                    name,
+                    self.tab == Some(tab),
+                    crate::Message::Go(Page::Time(tab)),
+                )
+            })
+            .collect()
     }
 
     /// The picture above the settings

@@ -100,6 +100,8 @@ pub async fn keep() {
 struct Applied {
     button_layout: Option<String>,
     color_scheme: Option<String>,
+    #[serde(default)]
+    text_scaling_factor: Option<String>,
     stopped_cosmic_css: bool,
 }
 
@@ -173,6 +175,12 @@ pub fn take_away() -> io::Result<()> {
     ) {
         run_step(&mut errors, gsettings(&["reset", WINDOWS, BUTTONS]));
     }
+    if applied.text_scaling_factor.is_some() {
+        run_step(
+            &mut errors,
+            gsettings(&["reset", INTERFACE, "text-scaling-factor"]),
+        );
+    }
     if applied.stopped_cosmic_css {
         run_step(&mut errors, crate::theme::palette::restore_cosmic_css());
     }
@@ -212,6 +220,7 @@ fn update() -> io::Result<()> {
     let mut applied = Applied {
         button_layout: before.button_layout.clone(),
         color_scheme: before.color_scheme.clone(),
+        text_scaling_factor: before.text_scaling_factor.clone(),
         stopped_cosmic_css: before.stopped_cosmic_css,
     };
     if crate::theme::palette::stop_cosmic_css()? {
@@ -234,6 +243,12 @@ fn update() -> io::Result<()> {
     let layout = bars::layout(bar);
     set(WINDOWS, BUTTONS, &layout)?;
     applied.button_layout = Some(layout);
+    let scale = crate::theme::palette::text_scale();
+    if (scale - 1.0).abs() > 0.001 || applied.text_scaling_factor.is_some() {
+        let value = format!("{scale:.2}");
+        set(INTERFACE, "text-scaling-factor", &value)?;
+        applied.text_scaling_factor = Some(value);
+    }
     let theme = if dark { "adw-gtk3-dark" } else { "adw-gtk3" };
     if Path::new("/usr/share/themes").join(theme).is_dir() {
         set(INTERFACE, "gtk-theme", theme)?;
@@ -590,6 +605,7 @@ mod tests {
         let applied = Applied {
             button_layout: Some("close:".to_owned()),
             color_scheme: Some("prefer-dark".to_owned()),
+            text_scaling_factor: Some("1.15".to_owned()),
             stopped_cosmic_css: true,
         };
         write_applied(&path, &applied).unwrap();

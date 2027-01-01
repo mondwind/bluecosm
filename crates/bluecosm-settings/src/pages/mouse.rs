@@ -92,7 +92,7 @@ const TOUCHPAD_SETTINGS: &[SearchItem] = &[
 ];
 const PILL: Duration = Duration::from_secs(5);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tab {
     Mouse,
     Touchpad,
@@ -330,7 +330,7 @@ impl State {
 
     // What there is
 
-    fn has_touchpad(&self) -> bool {
+    pub fn has_touchpad(&self) -> bool {
         self.plugged.has_touchpad
     }
 
@@ -385,13 +385,8 @@ impl State {
         Some((tablet, setup, is_on))
     }
 
-    pub fn settings(&self) -> impl Iterator<Item = &'static SearchItem> {
-        let touchpad = if self.has_touchpad() {
-            TOUCHPAD_SETTINGS
-        } else {
-            &[]
-        };
-        SETTINGS.iter().chain(touchpad)
+    pub fn all_settings() -> impl Iterator<Item = &'static SearchItem> {
+        SETTINGS.iter().chain(TOUCHPAD_SETTINGS)
     }
 
     // What moves
@@ -653,8 +648,8 @@ impl State {
 
     // What shows
 
-    /// The parts of the page, next to its title
-    pub fn tabs(&self, kit: Colors) -> Element<'_, crate::Message> {
+    /// The sub-menus for the page header
+    pub fn tabs(&self) -> Vec<(String, bool, crate::Message)> {
         let shown = self.tab();
         let all = [
             (Tab::Mouse, crate::fl!("settings-mouse-tab-mouse"), true),
@@ -665,10 +660,10 @@ impl State {
             ),
             (Tab::Tablet, crate::fl!("settings-mouse-tab-tablet"), true),
         ];
-        let tabs = all.into_iter().filter(|(.., is_there)| *is_there);
-        kit.tabs(
-            tabs.map(|(tab, name, _)| (name, tab == shown, crate::Message::Go(Page::Mouse(tab)))),
-        )
+        all.into_iter()
+            .filter(|(.., is_there)| *is_there)
+            .map(|(tab, name, _)| (name, tab == shown, crate::Message::Go(Page::Mouse(tab))))
+            .collect()
     }
 
     fn hands(&self, device: Device, now: Instant) -> Hands<'_> {

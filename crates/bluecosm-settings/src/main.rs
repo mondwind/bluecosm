@@ -56,6 +56,7 @@ mod wifi;
 mod windows;
 
 use std::{
+    collections::HashSet,
     env,
     time::{Duration, Instant},
 };
@@ -69,14 +70,13 @@ use crate::controls::spread::Spread;
 use bluecosm_core::desktop::finder::plain;
 use bluecosm_core::hardware::system::{self, Change, Details, System};
 use bluecosm_core::single;
-use bluecosm_ui::kit::{self, Colors, Icon, SymbolEvents};
-use bluecosm_ui::motion::{Motion, mix};
+use bluecosm_ui::kit::{self, Colors, Icon};
+use bluecosm_ui::motion::Motion;
 use bluecosm_ui::services::seat;
 use bluecosm_ui::themes::Mode;
-use bluecosm_ui::title_bar::{Button, Buttons};
-use bluecosm_ui::widgets::page::{Group, Tint, page_width};
-use bluecosm_ui::widgets::reveal::{reveal, to_top};
-use bluecosm_ui::widgets::symbol::Symbol;
+use bluecosm_ui::title_bar::{Button, Buttons, Side};
+use bluecosm_ui::widgets::page::{Tint, page_width};
+use bluecosm_ui::widgets::reveal::{reveal, reveal_highlight, to_top};
 use iced::{
     Color, Element, Length, Size, Subscription, Task, Theme,
     keyboard::{Event as KeyEvent, Key, key::Named, listen},
@@ -89,26 +89,20 @@ const NAME: &str = "bluecosm-settings";
 const QUICK_MENU: &str = "bluecosm-quick-settings";
 const SIZE: Size = Size::new(900.0, 684.0);
 const SMALLEST: Size = Size::new(400.0, 300.0);
-/// The sidebar with the names of the pages, and without
+/// The sidebar width when shown beside the page
 const WIDE: f32 = 232.0;
-const NARROW: f32 = 53.0;
-/// The same where it covers the page
-const WIDE_OVER: f32 = 300.0;
-/// A window from this width has room for the names
+/// A window from this width shows the sidebar beside the page; below it, the sidebar is either in
+/// full view or hidden behind a back button
 const ROOMY: f32 = 660.0;
 /// With less room than this, a page has some things below each other
 const TIGHT: f32 = 450.0;
-/// So much room there has to be for the long names of tabs next to the title
-const ROOM_FOR_TABS: f32 = 600.0;
-/// And for three of them after a long title
-const ROOM_FOR_MORE_TABS: f32 = 640.0;
-/// The same for the whole names of two displays
+/// The room needed for the full names of two displays
 const ROOM_FOR_NAMES: f32 = 580.0;
 /// From this height a picture stays above its page when that scrolls
 const ROOMY_HEIGHT: f32 = 480.0;
 
 /// The pages of this window, and those inside them
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Page {
     Wifi,
     Bluetooth,
@@ -142,6 +136,8 @@ pub enum Page {
     Space,
     About,
     Panel(panel::Tab),
+    /// Accessed from the Panel's Hub applet settings
+    Hub,
     Windows(windows::Tab),
     Displays,
     Accessibility,
@@ -178,6 +174,7 @@ impl Page {
             Self::Extras => crate::fl!("settings-page-extras"),
             Self::About => crate::fl!("settings-page-about"),
             Self::Panel(_) => crate::fl!("settings-page-panel"),
+            Self::Hub => crate::fl!("settings-panel-tab-hub"),
             Self::Windows(_) => crate::fl!("settings-page-windows"),
             Self::Displays => crate::fl!("settings-page-displays"),
             Self::AllApps => crate::fl!("settings-page-all-apps"),
@@ -200,7 +197,7 @@ impl Page {
             Self::Sound => "Sound",
             Self::SoundApps => "Applications",
             Self::SoundCards => "Device profiles",
-            Self::Power => "Power & battery",
+            Self::Power => "Power",
             Self::Keyboard => "Keyboard",
             Self::Shortcuts => "Keyboard shortcuts",
             Self::ShortcutGroup(category) => category.en_name(),
@@ -209,12 +206,13 @@ impl Page {
             Self::Apps => "Apps",
             Self::Time(_) => "Time & language",
             Self::Users => "Users",
-            Self::Updates => "Updates & storage",
+            Self::Updates => "Updates",
             Self::Previous => "Previous version",
             Self::Space => "Free up space",
             Self::Extras => "Optional apps",
             Self::About => "About",
             Self::Panel(_) => "Panel & dock",
+            Self::Hub => "Hub",
             Self::Windows(_) => "Windows & workspaces",
             Self::Displays => "Displays",
             Self::AllApps => "All apps",
@@ -236,6 +234,7 @@ impl Page {
             Self::ShortcutGroup(_) => Some(Self::Shortcuts),
             Self::AllApps | Self::X11 | Self::Extras => Some(Self::Apps),
             Self::Previous | Self::Space => Some(Self::Updates),
+            Self::Hub => Some(Self::Panel(panel::Tab::Panel)),
             Self::Wifi
             | Self::Bluetooth
             | Self::Network
@@ -269,21 +268,40 @@ impl Page {
         }
     }
 
-    /// Whether it is one list, which doesn't get wider with more room for columns
-    fn is_list(self) -> bool {
-        matches!(
-            self,
-            Self::SoundApps
-                | Self::SoundCards
-                | Self::ShortcutGroup(_)
-                | Self::Shortcuts
-                | Self::AllApps
-                | Self::ScreenKeyboard
-                | Self::Magnifier
-                | Self::Users
-                | Self::Extras
-                | Self::Space
-        )
+    /// The localized name of this page's sub-menu tab, if it is a tabbed page
+    fn tab_title(self) -> Option<String> {
+        Some(match self {
+            Self::Mouse(Tab::Mouse) => crate::fl!("settings-mouse-tab-mouse"),
+            Self::Mouse(Tab::Touchpad) => crate::fl!("settings-mouse-tab-touchpad"),
+            Self::Mouse(Tab::Tablet) => crate::fl!("settings-mouse-tab-tablet"),
+            Self::Panel(panel::Tab::Panel) => crate::fl!("settings-panel-tab-panel"),
+            Self::Panel(panel::Tab::Dock) => crate::fl!("settings-panel-tab-dock"),
+            Self::Windows(windows::Tab::Workspaces) => {
+                crate::fl!("settings-windows-tab-workspaces")
+            }
+            Self::Windows(windows::Tab::Windows) => crate::fl!("settings-windows-tab-windows"),
+            Self::Windows(windows::Tab::TitleBars) => {
+                crate::fl!("settings-windows-tab-title-bars")
+            }
+            Self::Time(time::Tab::Date) => crate::fl!("settings-time-tab-date"),
+            Self::Time(time::Tab::Region) => crate::fl!("settings-time-tab-region"),
+            _ => return None,
+        })
+    }
+
+    /// Human-readable location breadcrumb shown under search results in the sidebar
+    fn breadcrumb(self) -> String {
+        if let Some(parent) = self.parent() {
+            let parent_crumb = match parent.parent() {
+                Some(grandparent) => format!("{} › {}", grandparent.title(), parent.title()),
+                None => parent.title(),
+            };
+            format!("{parent_crumb} › {}", self.title())
+        } else if let Some(tab) = self.tab_title() {
+            format!("{} › {tab}", self.title())
+        } else {
+            self.title()
+        }
     }
 
     fn is_bluetooth(self) -> bool {
@@ -323,17 +341,12 @@ fn expand_umlauts(text: &str) -> String {
     out
 }
 
-/// Checks whether every whitespace-separated query token matches some localized or canonical
-/// English text using Unicode case-folding, diacritic folding (`ä`/`ö`/`ü`), `ae`/`oe`/`ue`
-/// German umlaut expansion, and `ß` → `ss` folding.
-fn matches_bilingual(query: &str, candidates: &[&str]) -> bool {
-    let needle = plain(query.trim());
-    let tokens: Vec<&str> = needle.split_whitespace().collect();
-    if tokens.is_empty() {
-        return true;
-    }
+fn fold_haystacks(candidates: &[&str]) -> Vec<String> {
     let mut haystacks = Vec::with_capacity(candidates.len());
     for text in candidates {
+        if text.is_empty() {
+            continue;
+        }
         haystacks.push(plain(text));
         if text
             .chars()
@@ -342,9 +355,421 @@ fn matches_bilingual(query: &str, candidates: &[&str]) -> bool {
             haystacks.push(plain(&expand_umlauts(text)));
         }
     }
-    tokens
-        .iter()
-        .all(|tok| haystacks.iter().any(|h| h.contains(tok)))
+    haystacks
+}
+
+fn query_tokens(query: &str) -> Vec<String> {
+    plain(query.trim())
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn matches_folded(tokens: &[String], haystacks: &[String]) -> bool {
+    !tokens.is_empty()
+        && tokens
+            .iter()
+            .all(|tok| haystacks.iter().any(|h| h.contains(tok.as_str())))
+}
+
+/// Checks whether every whitespace-separated query token matches some localized or canonical
+/// English text using Unicode case-folding, diacritic folding (`ä`/`ö`/`ü`), `ae`/`oe`/`ue`
+/// German umlaut expansion, and `ß` → `ss` folding.
+#[cfg(test)]
+fn matches_bilingual(query: &str, candidates: &[&str]) -> bool {
+    let tokens = query_tokens(query);
+    if tokens.is_empty() {
+        return true;
+    }
+    matches_folded(&tokens, &fold_haystacks(candidates))
+}
+
+/// A pre-folded static entry in the settings search index for instant sidebar filtering.
+struct IndexedEntry {
+    icon: Icon,
+    title: String,
+    place: String,
+    page: Page,
+    /// Specific setting text to highlight inside the page, or `None` for page/sub-menu hits
+    highlight: Option<String>,
+    /// Pre-folded primary name haystacks (localized + canonical English)
+    name_haystacks: Vec<String>,
+    /// Pre-folded broader keyword haystacks (matched at a lower priority tier)
+    keyword_haystacks: Vec<String>,
+    /// `true` for page and sub-menu hits, `false` for individual settings
+    is_section: bool,
+}
+
+/// A matched item displayed in the sidebar search list.
+#[derive(Debug, Clone)]
+struct SearchHit {
+    icon: Icon,
+    title: String,
+    place: String,
+    page: Page,
+    highlight: Option<String>,
+}
+
+fn push_section(
+    index: &mut Vec<IndexedEntry>,
+    icon: Icon,
+    title: String,
+    en_title: &str,
+    place: String,
+    page: Page,
+    keywords: &[&str],
+) {
+    let name_haystacks = fold_haystacks(&[&title, en_title]);
+    let keyword_haystacks = fold_haystacks(keywords);
+    index.push(IndexedEntry {
+        icon,
+        title,
+        place,
+        page,
+        highlight: None,
+        name_haystacks,
+        keyword_haystacks,
+        is_section: true,
+    });
+}
+
+fn push_setting(
+    index: &mut Vec<IndexedEntry>,
+    icon: Icon,
+    title: String,
+    en_name: &str,
+    page: Page,
+) {
+    let place = page.breadcrumb();
+    let mut names: Vec<&str> = vec![&title, en_name];
+    let parent_title = page.parent().map(Page::title);
+    if let Some(ref pt) = parent_title {
+        names.push(pt.as_str());
+        names.push(page.en_title());
+    }
+    let name_haystacks = fold_haystacks(&names);
+    index.push(IndexedEntry {
+        icon,
+        title: title.clone(),
+        place,
+        page,
+        highlight: Some(title),
+        name_haystacks,
+        keyword_haystacks: Vec::new(),
+        is_section: false,
+    });
+}
+
+fn push_items(index: &mut Vec<IndexedEntry>, icon: Icon, items: &[SearchItem]) {
+    for item in items {
+        push_setting(index, icon, (item.localized)(), item.en_name, item.page);
+    }
+}
+
+fn build_search_index() -> Vec<IndexedEntry> {
+    let mut index = Vec::new();
+
+    for entry in SIDEBAR.into_iter().flatten() {
+        let localized_title = entry.page.title();
+        let localized_kw = (entry.localized_words)();
+        push_section(
+            &mut index,
+            entry.icon,
+            localized_title.clone(),
+            entry.name,
+            String::new(),
+            entry.page,
+            &[&localized_kw, entry.words],
+        );
+
+        // Index header sub-menus and child sub-pages as first-class section hits
+        let sub_sections: Vec<(String, &'static str, Page, &'static str)> = match entry.page {
+            Page::Panel(_) => vec![
+                (
+                    crate::fl!("settings-panel-tab-panel"),
+                    "Panel",
+                    Page::Panel(panel::Tab::Panel),
+                    "top bar applets islands notches",
+                ),
+                (
+                    crate::fl!("settings-panel-tab-dock"),
+                    "Dock",
+                    Page::Panel(panel::Tab::Dock),
+                    "pinned favorites launcher bar bottom",
+                ),
+                (
+                    crate::fl!("settings-panel-tab-hub"),
+                    "Hub",
+                    Page::Hub,
+                    "music weather timer todo shelf calendar clock",
+                ),
+            ],
+            Page::Mouse(_) => vec![
+                (
+                    crate::fl!("settings-mouse-tab-mouse"),
+                    "Mouse",
+                    Page::Mouse(Tab::Mouse),
+                    "pointer click scroll wheel",
+                ),
+                (
+                    crate::fl!("settings-mouse-tab-touchpad"),
+                    "Touchpad",
+                    Page::Mouse(Tab::Touchpad),
+                    "trackpad tap swipe gestures palm",
+                ),
+                (
+                    crate::fl!("settings-mouse-tab-tablet"),
+                    "Drawing tablet",
+                    Page::Mouse(Tab::Tablet),
+                    "stylus pen wacom graphics",
+                ),
+            ],
+            Page::Windows(_) => vec![
+                (
+                    crate::fl!("settings-windows-tab-workspaces"),
+                    "Workspaces",
+                    Page::Windows(windows::Tab::Workspaces),
+                    "virtual desktops overview orientation",
+                ),
+                (
+                    crate::fl!("settings-windows-tab-windows"),
+                    "Windows",
+                    Page::Windows(windows::Tab::Windows),
+                    "focus snap edges super key active hint",
+                ),
+                (
+                    crate::fl!("settings-windows-tab-title-bars"),
+                    "Title bars",
+                    Page::Windows(windows::Tab::TitleBars),
+                    "header buttons close minimize maximize",
+                ),
+            ],
+            Page::Time(_) => vec![
+                (
+                    crate::fl!("settings-time-tab-date"),
+                    "Date & time",
+                    Page::Time(time::Tab::Date),
+                    "clock timezone 24h calendar world",
+                ),
+                (
+                    crate::fl!("settings-time-tab-region"),
+                    "Language & region",
+                    Page::Time(time::Tab::Region),
+                    "locale format measurement paper",
+                ),
+            ],
+            Page::Appearance => vec![
+                (
+                    Page::DarkTheme.title(),
+                    Page::DarkTheme.en_title(),
+                    Page::DarkTheme,
+                    "accent colors font icons cursor",
+                ),
+                (
+                    Page::LightTheme.title(),
+                    Page::LightTheme.en_title(),
+                    Page::LightTheme,
+                    "accent colors font icons cursor",
+                ),
+            ],
+            Page::Sound => vec![
+                (
+                    Page::SoundApps.title(),
+                    Page::SoundApps.en_title(),
+                    Page::SoundApps,
+                    "mixer app volume",
+                ),
+                (
+                    Page::SoundCards.title(),
+                    Page::SoundCards.en_title(),
+                    Page::SoundCards,
+                    "audio profile card codec",
+                ),
+            ],
+            Page::Keyboard => vec![(
+                Page::Shortcuts.title(),
+                Page::Shortcuts.en_title(),
+                Page::Shortcuts,
+                "keybindings hotkeys combinations",
+            )],
+            Page::Apps => vec![
+                (
+                    Page::AllApps.title(),
+                    Page::AllApps.en_title(),
+                    Page::AllApps,
+                    "flatpak permissions installed",
+                ),
+                (
+                    Page::X11.title(),
+                    Page::X11.en_title(),
+                    Page::X11,
+                    "xwayland legacy scaling",
+                ),
+                (
+                    Page::Extras.title(),
+                    Page::Extras.en_title(),
+                    Page::Extras,
+                    "virtual machines boxes optional",
+                ),
+            ],
+            Page::Accessibility => vec![
+                (
+                    Page::Magnifier.title(),
+                    Page::Magnifier.en_title(),
+                    Page::Magnifier,
+                    "zoom screen overlay",
+                ),
+                (
+                    Page::ScreenKeyboard.title(),
+                    Page::ScreenKeyboard.en_title(),
+                    Page::ScreenKeyboard,
+                    "osk virtual typing",
+                ),
+            ],
+            Page::Updates => vec![
+                (
+                    Page::Previous.title(),
+                    Page::Previous.en_title(),
+                    Page::Previous,
+                    "rollback boot version",
+                ),
+                (
+                    Page::Space.title(),
+                    Page::Space.en_title(),
+                    Page::Space,
+                    "storage disk cleanup clean up free",
+                ),
+            ],
+            _ => Vec::new(),
+        };
+        for (sub_title, sub_en, sub_page, sub_kw) in sub_sections {
+            push_section(
+                &mut index,
+                entry.icon,
+                sub_title,
+                sub_en,
+                localized_title.clone(),
+                sub_page,
+                &[sub_kw],
+            );
+        }
+
+        // Index all static settings on this page
+        match entry.page {
+            Page::Wifi => {
+                push_setting(
+                    &mut index,
+                    entry.icon,
+                    crate::fl!("settings-wifi-search-toggle"),
+                    "Wi-Fi on or off",
+                    Page::Wifi,
+                );
+                push_setting(
+                    &mut index,
+                    entry.icon,
+                    crate::fl!("settings-wifi-add-network"),
+                    "Add network",
+                    Page::Wifi,
+                );
+            }
+            Page::Bluetooth => {
+                push_setting(
+                    &mut index,
+                    entry.icon,
+                    crate::fl!("settings-bt-toggle"),
+                    "Bluetooth on or off",
+                    Page::Bluetooth,
+                );
+            }
+            Page::Network => {
+                push_setting(
+                    &mut index,
+                    entry.icon,
+                    crate::fl!("settings-network-add-profile"),
+                    "Add profile",
+                    Page::Network,
+                );
+                push_setting(
+                    &mut index,
+                    entry.icon,
+                    crate::fl!("settings-network-add-vpn"),
+                    "Add VPN",
+                    Page::Network,
+                );
+            }
+            Page::Appearance => push_items(&mut index, entry.icon, &appearance::SETTINGS),
+            Page::Wallpaper => push_items(&mut index, entry.icon, &wallpaper::SETTINGS),
+            Page::Sound => push_items(&mut index, entry.icon, sound::SETTINGS),
+            Page::Power => push_items(&mut index, entry.icon, power::SETTINGS),
+            Page::Keyboard => {
+                push_items(&mut index, entry.icon, keyboard::SETTINGS);
+                for category in Category::ALL {
+                    let page = Page::ShortcutGroup(category);
+                    push_section(
+                        &mut index,
+                        entry.icon,
+                        category.name(),
+                        category.en_name(),
+                        format!("{} › {}", localized_title, Page::Shortcuts.title()),
+                        page,
+                        &[],
+                    );
+                    for action in category.actions() {
+                        push_setting(
+                            &mut index,
+                            entry.icon,
+                            shortcuts::name(&action),
+                            &shortcuts::en_name(&action),
+                            page,
+                        );
+                    }
+                }
+            }
+            Page::Mouse(Tab::Mouse) => {
+                for item in mouse::State::all_settings() {
+                    push_setting(
+                        &mut index,
+                        entry.icon,
+                        (item.localized)(),
+                        item.en_name,
+                        item.page,
+                    );
+                }
+            }
+            Page::Time(_) => {
+                for item in time::State::settings() {
+                    push_setting(
+                        &mut index,
+                        entry.icon,
+                        (item.localized)(),
+                        item.en_name,
+                        item.page,
+                    );
+                }
+            }
+            Page::Users => {}
+            Page::Windows(_) => push_items(&mut index, entry.icon, windows::SETTINGS),
+            Page::Displays => push_items(&mut index, entry.icon, displays::SETTINGS),
+            Page::Panel(_) => {
+                push_items(&mut index, entry.icon, panel::SETTINGS);
+                push_items(&mut index, entry.icon, hub::SETTINGS);
+                push_items(&mut index, entry.icon, dock::SETTINGS);
+            }
+            Page::Updates => push_items(&mut index, entry.icon, updates::SETTINGS),
+            Page::About => push_items(&mut index, entry.icon, about::SETTINGS),
+            Page::Apps => {
+                for (name, en_name, page) in apps::State::settings() {
+                    push_setting(&mut index, entry.icon, name, &en_name, page);
+                }
+                push_items(&mut index, entry.icon, extras::SETTINGS);
+            }
+            Page::Notifications => push_items(&mut index, entry.icon, notifications::SETTINGS),
+            Page::Accessibility => push_items(&mut index, entry.icon, accessibility::SETTINGS),
+            _ => {}
+        }
+    }
+
+    index
 }
 
 struct Entry {
@@ -396,13 +821,20 @@ const SIDEBAR: [&[Entry]; 4] = [
             "wired vpn ethernet cable internet address wireguard openvpn",
             || crate::fl!("settings-kw-network"),
         ),
+        entry(
+            Icon::Updates,
+            "Updates",
+            Page::Updates,
+            "upgrade storage rollback previous version cleanup clean up free disk space flatpak runtimes system image",
+            || crate::fl!("settings-kw-updates"),
+        ),
     ],
     &[
         entry(
             Icon::Palette,
             "Appearance",
             Page::Appearance,
-            "dark light mode theme accent color colour font icons cursor glass density",
+            "dark light mode theme accent color colour font text size icons cursor glass density",
             || crate::fl!("settings-kw-appearance"),
         ),
         entry(
@@ -444,7 +876,7 @@ const SIDEBAR: [&[Entry]; 4] = [
         ),
         entry(
             Icon::Battery,
-            "Power & battery",
+            "Power",
             Page::Power,
             "battery saver sleep charge suspend screen mode performance led",
             || crate::fl!("settings-kw-power"),
@@ -501,13 +933,6 @@ const SIDEBAR: [&[Entry]; 4] = [
             || crate::fl!("settings-kw-users"),
         ),
         entry(
-            Icon::Updates,
-            "Updates & storage",
-            Page::Updates,
-            "upgrade rollback previous version cleanup clean up free disk space flatpak runtimes system image",
-            || crate::fl!("settings-kw-updates"),
-        ),
-        entry(
             Icon::Info,
             "About",
             Page::About,
@@ -520,15 +945,15 @@ const SIDEBAR: [&[Entry]; 4] = [
 #[derive(Debug, Clone)]
 pub enum Message {
     Go(Page),
+    /// Hovering a search hit previews its page while keeping search open
+    HoverResult(usize),
+    /// Clicking a search hit selects it and exits search mode
+    SelectResult(usize),
+    /// Shows the full-window sidebar in a narrow window
+    ShowSidebar,
     /// Opens a page of COSMIC Settings
     Cosmic(&'static str),
     Search(String),
-    /// The menu symbol: the pointer is on it, or holds it down, and lets go
-    PointAtSymbol(bool),
-    Hold,
-    Release,
-    /// Closes the sidebar where it covers the page
-    Uncover,
     /// Time to draw the next step of a movement
     Frame,
     Refresh,
@@ -615,13 +1040,62 @@ impl From<accessibility::Message> for Message {
     }
 }
 
+/// Animates each header sub-menu tab between unselected (0.0) and selected (1.0).
+struct TabMotion {
+    group: Option<Page>,
+    levels: Vec<Motion>,
+}
+
+impl TabMotion {
+    fn new() -> Self {
+        Self {
+            group: None,
+            levels: Vec::new(),
+        }
+    }
+
+    fn sync(&mut self, group: Page, active: usize, count: usize, now: Instant) {
+        if self.group != Some(group) || self.levels.len() != count {
+            self.group = Some(group);
+            self.levels = (0..count)
+                .map(|index| Motion::new(if index == active { 1.0 } else { 0.0 }, 220))
+                .collect();
+            return;
+        }
+        for (index, motion) in self.levels.iter_mut().enumerate() {
+            motion.go(if index == active { 1.0 } else { 0.0 }, now);
+        }
+    }
+
+    fn clear(&mut self) {
+        self.group = None;
+        self.levels.clear();
+    }
+
+    fn is_moving(&self, now: Instant) -> bool {
+        self.levels.iter().any(|motion| motion.is_moving(now))
+    }
+
+    fn level(&self, group: Page, index: usize, active: bool, now: Instant) -> f32 {
+        if self.group == Some(group)
+            && let Some(motion) = self.levels.get(index)
+        {
+            return motion.at(now);
+        }
+        if active { 1.0 } else { 0.0 }
+    }
+}
+
 struct Window {
     page: Page,
     query: String,
-    symbol: Symbol,
-    /// 1 when the sidebar shows names
-    names: Motion,
-    wide: bool,
+    search_index: Vec<IndexedEntry>,
+    search_hits: Vec<SearchHit>,
+    selected_hit: Option<usize>,
+    highlight_target: Option<String>,
+    /// In a narrow window, whether the full-screen sidebar is shown instead of the active page
+    in_sidebar: bool,
+    tab_motion: TabMotion,
     maximized: bool,
     size: Size,
     /// The blur behind the window, and the area it has now
@@ -735,7 +1209,7 @@ impl Window {
             Some("optional-apps") => Page::Extras,
             Some("about") => Page::About,
             Some("panel") => Page::Panel(panel::Tab::Panel),
-            Some("hub") => Page::Panel(panel::Tab::Hub),
+            Some("hub") => Page::Hub,
             Some("workspaces") => Page::Windows(windows::Tab::Workspaces),
             Some("windows") => Page::Windows(windows::Tab::Windows),
             Some("title-bars") => Page::Windows(windows::Tab::TitleBars),
@@ -747,9 +1221,12 @@ impl Window {
         let mut window = Self {
             page,
             query: String::new(),
-            symbol: Symbol::default(),
-            names: Motion::new(1.0, 240),
-            wide: true,
+            search_index: build_search_index(),
+            search_hits: Vec::new(),
+            selected_hit: None,
+            highlight_target: None,
+            in_sidebar: false,
+            tab_motion: TabMotion::new(),
             maximized: false,
             size: SIZE,
             frost: None,
@@ -800,6 +1277,7 @@ impl Window {
         let dock = window.dock.go(page, window.now);
         let windows = window.windows.go(page, window.now);
         let displays = window.displays.go(page, window.now);
+        window.sync_tabs();
         let tasks = [
             read,
             keyboard.map(Message::from),
@@ -829,8 +1307,7 @@ impl Window {
     )]
     fn subscription(&self) -> Subscription<Message> {
         // Asks about the moment on screen, so the end of a movement gets drawn too
-        let moving = self.symbol.is_moving(self.now)
-            || self.names.is_moving(self.now)
+        let moving = self.tab_motion.is_moving(self.now)
             || self.wifi.is_moving(self.now)
             || self.bluetooth.is_moving(self.now)
             || self.network.is_moving(self.now)
@@ -916,6 +1393,10 @@ impl Window {
         };
         let turns = match &message {
             Message::Go(page) => self.appearance.turns_on(*page),
+            Message::SelectResult(index) => self
+                .search_hits
+                .get(*index)
+                .is_some_and(|hit| self.appearance.turns_on(hit.page)),
             Message::Appearance(message) => self.appearance.turns(message),
             _ => false,
         };
@@ -958,73 +1439,48 @@ impl Window {
         }
         match message {
             Message::Go(page) => {
-                self.query.clear();
-                self.uncover();
-                if page != self.page {
-                    let left = if self.page.is_bluetooth() && !page.is_bluetooth() {
-                        self.bluetooth.leave(self.now)
-                    } else {
-                        Task::none()
-                    };
-                    self.page = page;
-                    self.wifi.leave(self.now);
-                    self.network.leave(self.now);
-                    self.sound.go(page, self.now);
-                    let looks = self.appearance.go(page, self.now).map(Message::from);
-                    let wallpaper = self.wallpaper.go(page, self.now).map(Message::from);
-                    let power = self.power.go(page, self.now).map(Message::from);
-                    let keyboard = self.keyboard.go(page, self.now).map(Message::from);
-                    let mouse = self.mouse.go(page, self.now).map(Message::from);
-                    let notifications = self.notifications.go(page, self.now);
-                    let apps = self.apps.go(page, self.now).map(Message::from);
-                    let time = self.time.go(page, self.now).map(Message::from);
-                    let users = self.users.go(page, self.now).map(Message::from);
-                    let updates = self.updates.go(page, self.now).map(Message::from);
-                    let extras = self.extras.go(page, self.now).map(Message::from);
-                    let about = self.about.go(page, self.now).map(Message::from);
-                    let panel = self.panel.go(page, self.now).map(Message::from);
-                    let hub = self.hub.go(page, self.now).map(Message::from);
-                    let dock = self.dock.go(page, self.now).map(Message::from);
-                    let windows = self.windows.go(page, self.now).map(Message::from);
-                    let displays = self.displays.go(page, self.now).map(Message::from);
-                    let read = self.read_system();
-                    let all = [
-                        left,
-                        looks,
-                        wallpaper,
-                        power,
-                        keyboard,
-                        mouse,
-                        notifications.map(Message::from),
-                        apps,
-                        time,
-                        users,
-                        updates,
-                        extras,
-                        about,
-                        panel,
-                        hub,
-                        dock,
-                        windows,
-                        displays,
-                        read,
-                        to_top(),
-                    ];
-                    return Task::batch(all);
-                }
+                self.in_sidebar = false;
+                self.highlight_target = None;
+                return self.navigate_to(page, true);
             }
+            Message::HoverResult(index) => {
+                if self.selected_hit == Some(index) {
+                    return Task::none();
+                }
+                let Some(hit) = self.search_hits.get(index).cloned() else {
+                    return Task::none();
+                };
+                self.selected_hit = Some(index);
+                self.highlight_target = hit.highlight;
+                let scroll_top = self.highlight_target.is_none();
+                let nav = self.navigate_to(hit.page, scroll_top);
+                return nav.chain(reveal_highlight());
+            }
+            Message::SelectResult(index) => {
+                let Some(hit) = self.search_hits.get(index).cloned() else {
+                    return Task::none();
+                };
+                let already_there = hit.page == self.page;
+                self.clear_search();
+                self.in_sidebar = false;
+                return self.navigate_to(hit.page, !already_there);
+            }
+            Message::ShowSidebar => self.in_sidebar = true,
             Message::Cosmic(page) => {
                 let page = (!page.is_empty()).then(|| page.to_owned());
                 return run("cosmic-settings", page.into_iter().collect());
             }
-            Message::Search(query) => self.query = query,
-            Message::PointAtSymbol(on) => self.symbol.hover(on, self.now),
-            Message::Hold => self.symbol.press(true, self.now),
-            Message::Release if self.symbol.pressed => {
-                self.symbol.press(false, self.now);
-                self.show_names(!self.wide);
+            Message::Search(query) => {
+                self.query = query;
+                self.selected_hit = None;
+                if self.query.trim().is_empty() {
+                    self.search_hits.clear();
+                    self.highlight_target = None;
+                } else {
+                    self.highlight_target = None;
+                    self.rebuild_search();
+                }
             }
-            Message::Uncover => self.uncover(),
             Message::Refresh => {
                 self.accessibility = accessibility::State::read();
                 self.sound.refresh();
@@ -1068,6 +1524,9 @@ impl Window {
                 }
                 let connections = self.system.connections.take();
                 let connect = self.network.refresh(connections, self.now);
+                if !self.query.trim().is_empty() {
+                    self.rebuild_search();
+                }
                 return Task::batch([ask, connect]);
             }
             Message::Changed => {
@@ -1107,6 +1566,7 @@ impl Window {
             }
             Message::Change(change) => {
                 self.changes += 1;
+                self.system.expect(&change);
                 self.wifi.expect(&change, self.now);
                 self.bluetooth.expect(&change, self.now);
                 return Task::perform(system::change(change), |()| Message::Refresh);
@@ -1152,7 +1612,11 @@ impl Window {
             Message::Windows(message) => {
                 return self.windows.update(message, self.now).map(Message::from);
             }
-            Message::Displays(message) => return self.displays.update(message, self.now),
+            Message::Displays(message) => {
+                let task = self.displays.update(message, self.now);
+                self.sync_tabs();
+                return task;
+            }
             Message::QuickMenu => return run(QUICK_MENU, vec!["edit".to_owned()]),
             Message::Updates(message) => {
                 return self.updates.update(message, self.now).map(Message::from);
@@ -1179,8 +1643,11 @@ impl Window {
             Message::NextField | Message::Escape if self.keyboard.takes_keys() => {}
             Message::NextField => return operation::focus_next(),
             Message::Escape => {
-                self.query.clear();
-                self.uncover();
+                if !self.query.is_empty() {
+                    self.clear_search();
+                } else if self.is_narrow_window() && self.in_sidebar {
+                    self.in_sidebar = false;
+                }
                 self.wifi.reset(self.now);
                 self.network.reset(self.now);
                 self.appearance.reset(self.now);
@@ -1226,12 +1693,9 @@ impl Window {
                 self.appearance.blurs = true;
             }
             Message::Resized(size) => {
-                // In a small window the page needs the room of the sidebar's names
-                let had_room = self.size.width >= ROOMY;
-                let has_room = size.width >= ROOMY;
                 self.size = size;
-                if has_room != had_room {
-                    self.show_names(has_room);
+                if size.width >= ROOMY {
+                    self.in_sidebar = false;
                 }
                 return window::latest()
                     .and_then(window::is_maximized)
@@ -1280,25 +1744,218 @@ impl Window {
         Task::batch([accent, task.map(Message::from)])
     }
 
+    fn clear_search(&mut self) {
+        self.query.clear();
+        self.search_hits.clear();
+        self.selected_hit = None;
+        self.highlight_target = None;
+    }
+
+    fn navigate_to(&mut self, page: Page, scroll_top: bool) -> Task<Message> {
+        if page == self.page {
+            return Task::none();
+        }
+        let left = if self.page.is_bluetooth() && !page.is_bluetooth() {
+            self.bluetooth.leave(self.now)
+        } else {
+            Task::none()
+        };
+        self.page = page;
+        self.wifi.leave(self.now);
+        self.network.leave(self.now);
+        self.sound.go(page, self.now);
+        let looks = self.appearance.go(page, self.now).map(Message::from);
+        let wallpaper = self.wallpaper.go(page, self.now).map(Message::from);
+        let power = self.power.go(page, self.now).map(Message::from);
+        let keyboard = self.keyboard.go(page, self.now).map(Message::from);
+        let mouse = self.mouse.go(page, self.now).map(Message::from);
+        let notifications = self.notifications.go(page, self.now);
+        let apps = self.apps.go(page, self.now).map(Message::from);
+        let time = self.time.go(page, self.now).map(Message::from);
+        let users = self.users.go(page, self.now).map(Message::from);
+        let updates = self.updates.go(page, self.now).map(Message::from);
+        let extras = self.extras.go(page, self.now).map(Message::from);
+        let about = self.about.go(page, self.now).map(Message::from);
+        let panel = self.panel.go(page, self.now).map(Message::from);
+        let hub = self.hub.go(page, self.now).map(Message::from);
+        let dock = self.dock.go(page, self.now).map(Message::from);
+        let windows = self.windows.go(page, self.now).map(Message::from);
+        let displays = self.displays.go(page, self.now).map(Message::from);
+        self.sync_tabs();
+        let read = self.read_system();
+        let top = if scroll_top { to_top() } else { Task::none() };
+        Task::batch([
+            left,
+            looks,
+            wallpaper,
+            power,
+            keyboard,
+            mouse,
+            notifications.map(Message::from),
+            apps,
+            time,
+            users,
+            updates,
+            extras,
+            about,
+            panel,
+            hub,
+            dock,
+            windows,
+            displays,
+            read,
+            top,
+        ])
+    }
+
+    fn rebuild_search(&mut self) {
+        let tokens = query_tokens(&self.query);
+        self.search_hits.clear();
+        if tokens.is_empty() {
+            return;
+        }
+        let has_touchpad = self.mouse.has_touchpad();
+        let mut ranked: Vec<(u8, SearchHit)> = Vec::new();
+        let mut seen: HashSet<(Page, String)> = HashSet::new();
+        let mut push_unique = |tier: u8, hit: SearchHit| {
+            let key = (hit.page, plain(&hit.title));
+            if seen.insert(key) {
+                ranked.push((tier, hit));
+            }
+        };
+
+        for entry in &self.search_index {
+            if entry.page == Page::Mouse(Tab::Touchpad) && !has_touchpad {
+                continue;
+            }
+            if matches_folded(&tokens, &entry.name_haystacks) {
+                let tier = if entry.is_section { 0 } else { 1 };
+                push_unique(
+                    tier,
+                    SearchHit {
+                        icon: entry.icon,
+                        title: entry.title.clone(),
+                        place: entry.place.clone(),
+                        page: entry.page,
+                        highlight: entry.highlight.clone(),
+                    },
+                );
+            } else if entry.is_section && matches_folded(&tokens, &entry.keyword_haystacks) {
+                push_unique(
+                    2,
+                    SearchHit {
+                        icon: entry.icon,
+                        title: entry.title.clone(),
+                        place: entry.place.clone(),
+                        page: entry.page,
+                        highlight: None,
+                    },
+                );
+            }
+        }
+
+        // Dynamic user settings (includes Automatic login when available)
+        for item in self.users.settings() {
+            let title = (item.localized)();
+            let haystacks = fold_haystacks(&[&title, item.en_name]);
+            if matches_folded(&tokens, &haystacks) {
+                push_unique(
+                    1,
+                    SearchHit {
+                        icon: Icon::User,
+                        title: title.clone(),
+                        place: item.page.breadcrumb(),
+                        page: item.page,
+                        highlight: Some(title),
+                    },
+                );
+            }
+        }
+
+        // Dynamic items (Wi-Fi networks, Bluetooth devices, wired/VPN connections)
+        let dynamic_groups: [(Icon, Page, Vec<String>); 3] = [
+            (
+                Icon::Wifi,
+                Page::Wifi,
+                self.wifi.names().map(str::to_owned).collect(),
+            ),
+            (
+                Icon::Bluetooth,
+                Page::Bluetooth,
+                self.bluetooth.names().map(str::to_owned).collect(),
+            ),
+            (
+                Icon::Globe,
+                Page::Network,
+                self.network.names().map(str::to_owned).collect(),
+            ),
+        ];
+        for (icon, page, names) in dynamic_groups {
+            let place = page.title();
+            for name in names {
+                let haystacks = fold_haystacks(&[&name]);
+                if matches_folded(&tokens, &haystacks) {
+                    push_unique(
+                        1,
+                        SearchHit {
+                            icon,
+                            title: name.clone(),
+                            place: place.clone(),
+                            page,
+                            highlight: Some(name),
+                        },
+                    );
+                }
+            }
+        }
+
+        ranked.sort_by_key(|(tier, _)| *tier);
+        self.search_hits = ranked.into_iter().map(|(_, hit)| hit).collect();
+        if self
+            .selected_hit
+            .is_some_and(|index| index >= self.search_hits.len())
+        {
+            self.selected_hit = None;
+        }
+    }
+
+    fn tab_items(&self, room: f32) -> Option<Vec<(String, bool, Message)>> {
+        match self.page {
+            Page::Mouse(_) => Some(self.mouse.tabs()),
+            Page::Time(_) => Some(self.time.tabs()),
+            Page::Panel(tab) => Some(panel::tabs(tab)),
+            Page::Windows(_) => Some(self.windows.tabs()),
+            Page::Displays => self.displays.tabs(room >= ROOM_FOR_NAMES),
+            _ => None,
+        }
+    }
+
+    fn sync_tabs(&mut self) {
+        if let Some(items) = self.tab_items(self.size.width) {
+            let active = items.iter().position(|(_, on, _)| *on).unwrap_or(0);
+            self.tab_motion
+                .sync(self.page.root(), active, items.len(), self.now);
+        } else {
+            self.tab_motion.clear();
+        }
+    }
+
     fn view(&self) -> Element<'_, Message> {
         let kit = self.appearance.look(self.now);
-        let names = self.names.at(self.now);
-        let is_over = self.has_sidebar_over() && names > 0.0;
-        let widest = if is_over {
-            // The page stays as it is behind it
-            (self.size.width - NARROW).min(WIDE_OVER)
+        let content: Element<'_, Message> = if self.is_narrow_window() {
+            if self.in_sidebar {
+                kit.side(self.sidebar(kit, true), self.maximized, true)
+                    .width(Length::Fill)
+                    .clip(true)
+                    .into()
+            } else {
+                self.content(kit)
+            }
         } else {
-            WIDE
-        };
-        let sidebar = kit
-            .side(self.sidebar(kit, names > 0.0), self.maximized)
-            .width(mix(NARROW, widest, names))
-            .clip(true);
-        let content: Element<'_, Message> = if is_over {
-            let page = row![space().width(NARROW + 1.0), self.content(kit)];
-            let sidebar = kit.over(sidebar, self.maximized, names, Message::Uncover);
-            stack![page, sidebar].into()
-        } else {
+            let sidebar = kit
+                .side(self.sidebar(kit, false), self.maximized, false)
+                .width(WIDE)
+                .clip(true);
             row![sidebar, kit.divider(), self.content(kit)].into()
         };
         let window = kit.window(content, self.maximized);
@@ -1310,165 +1967,213 @@ impl Window {
             .into()
     }
 
-    /// Whether the names in the sidebar go over the page, since there is no room next to it
-    fn has_sidebar_over(&self) -> bool {
+    /// Whether the window is too narrow to show the sidebar and the page side by side
+    fn is_narrow_window(&self) -> bool {
         self.size.width < ROOMY
     }
 
-    /// Closes the sidebar where it covers the page.
-    fn uncover(&mut self) {
-        if self.has_sidebar_over() && self.wide {
-            self.show_names(false);
-        }
-    }
-
-    fn show_names(&mut self, wide: bool) {
-        self.wide = wide;
-        self.query.clear();
-        self.names.go(f32::from(u8::from(wide)), self.now);
-    }
-
-    fn sidebar(&self, kit: Colors, names: bool) -> Element<'_, Message> {
-        let events = SymbolEvents {
-            enter: Message::PointAtSymbol(true),
-            exit: Message::PointAtSymbol(false),
-            press: Message::Hold,
-            release: Message::Release,
-        };
-        let symbol = kit.symbol(&self.symbol, self.now, (false, false), events);
-        let mut top = row![symbol].spacing(6).align_y(iced::Center);
-        if names {
-            let placeholder = crate::fl!("settings-search-placeholder");
-            top = top.push(kit.search(&placeholder, &self.query, Message::Search));
-        }
-        let mut rows = column![];
-        for (index, group) in SIDEBAR.into_iter().enumerate() {
-            if index > 0 {
-                rows = rows.push(kit.side_line());
-            }
-            rows = rows.extend(group.iter().map(|entry| {
-                let page = self.page.root();
-                let look = (entry.icon, entry.page.title());
-                kit.side_row(look, entry.page == page, names, Message::Go(entry.page))
-            }));
-        }
-        let rows: Element<'_, Message> = if self.has_sidebar_over() && !self.query.trim().is_empty()
-        {
-            self.results(kit.narrow(true))
-        } else {
-            rows.into()
-        };
-        // The bar runs in the margin. Without names there is no room for it.
-        let margin = padding::right(8);
-        let rows = container(rows).padding(margin);
-        let rows = if names {
-            kit.scroll_with_bar(rows)
-        } else {
-            kit.scroll(rows)
-        };
-        column![container(top).padding(margin), rows]
-            .spacing(8)
-            .padding(padding::vertical(10).left(8))
-            .into()
-    }
-
-    fn content(&self, kit: Colors) -> Element<'_, Message> {
-        let is_over = self.has_sidebar_over();
-        // Then the results are in the sidebar
-        let searching = !self.query.trim().is_empty() && !is_over;
-        let parent = self.page.parent().filter(|_| !searching);
-        let start: Element<_> = match parent {
-            Some(page) => kit.round_button(Icon::Back, 30.0, Tint::Text, Message::Go(page)),
-            None => space().width(30).into(),
-        };
-        let sidebar = if is_over {
-            NARROW
-        } else {
-            mix(NARROW, WIDE, self.names.at(self.now))
-        };
-        let room = self.size.width - sidebar - 1.0;
+    fn window_buttons(&self, kit: Colors) -> (Buttons<Message>, Side) {
         let bar = self.windows.title_bar();
         let buttons = Buttons::new(bar, kit, |button| match button {
             Button::Minimize => Message::Minimize,
             Button::Maximize | Button::Restore => Message::Maximize,
             Button::Close => Message::Close,
-        });
-        let buttons = buttons.maximized(self.maximized);
-        // What is next to the title has this much
-        let beside = room - buttons.whole_width();
-        let title = kit.title(if searching {
-            crate::fl!("settings-search-results")
+        })
+        .maximized(self.maximized);
+        (buttons, bar.side)
+    }
+
+    fn sidebar(&self, kit: Colors, full_window: bool) -> Element<'_, Message> {
+        let placeholder = crate::fl!("settings-search-placeholder");
+        let search = kit.search(&placeholder, &self.query, Message::Search);
+        let searching = !self.query.trim().is_empty();
+        let rows: Element<'_, Message> = if searching {
+            if self.search_hits.is_empty() {
+                kit.centered(None, crate::fl!("settings-search-empty"))
+            } else {
+                let hits = self.search_hits.iter().enumerate().map(|(index, hit)| {
+                    kit.search_hit(
+                        hit.icon,
+                        hit.title.as_str(),
+                        hit.place.as_str(),
+                        self.selected_hit == Some(index),
+                        (!full_window).then_some(Message::HoverResult(index)),
+                        Message::SelectResult(index),
+                    )
+                });
+                column(hits).spacing(2).into()
+            }
         } else {
-            let adapter = self.bluetooth.adapter();
-            let named = adapter.filter(|_| self.page == Page::BluetoothAdapter);
-            named.map_or_else(|| self.page.title(), |adapter| adapter.name.clone())
-        });
+            let mut rows = column![].spacing(2);
+            for (index, group) in SIDEBAR.into_iter().enumerate() {
+                if index > 0 {
+                    rows = rows.push(kit.side_line());
+                }
+                rows = rows.extend(group.iter().map(|entry| {
+                    let page = self.page.root();
+                    let look = (entry.icon, entry.page.title());
+                    kit.side_row(look, entry.page == page, Message::Go(entry.page))
+                }));
+            }
+            rows.into()
+        };
+        if full_window {
+            let (buttons, side) = self.window_buttons(kit);
+            let title = kit.title(crate::fl!("settings-window-title"));
+            let top = kit.page_top(
+                self.size.width,
+                self.size.width - 24.0,
+                title,
+                (buttons, side),
+            );
+            let top = mouse_area(top)
+                .on_press(Message::Move)
+                .on_double_click(Message::Maximize);
+            let search = container(search).padding(padding::horizontal(16));
+            let rows =
+                kit.scroll_with_bar(container(rows).padding(padding::horizontal(12).bottom(12)));
+            column![top, search, rows].spacing(8).into()
+        } else {
+            let margin = padding::right(8);
+            let rows = kit.scroll_with_bar(container(rows).padding(margin));
+            column![container(search).padding(margin), rows]
+                .spacing(8)
+                .padding(padding::vertical(10).left(8))
+                .into()
+        }
+    }
+
+    fn content(&self, kit: Colors) -> Element<'_, Message> {
+        let narrow_window = self.is_narrow_window();
+        let searching = !self.query.trim().is_empty();
+        let parent = self.page.parent();
+        let back_target = parent
+            .map(Message::Go)
+            .or_else(|| narrow_window.then_some(Message::ShowSidebar));
+        let room = if narrow_window {
+            self.size.width
+        } else {
+            self.size.width - WIDE - 1.0
+        };
+        let (buttons, side) = self.window_buttons(kit);
+        let width = page_width(room);
+        let side_pad = ((room - width) / 2.0).max(10.0);
+        let beside_pad = side_pad.max(8.0 + buttons.whole_width() + 8.0);
+        let (left_pad, right_pad) = match side {
+            Side::Left => (beside_pad, side_pad),
+            Side::Right => (side_pad, beside_pad),
+        };
+        let tab_items = self.tab_items(room);
+        let available_for_tabs = (room - left_pad - right_pad - 36.0).max(0.0);
+        let (title_el, below_tabs, inline_tabs): (
+            Element<'_, Message>,
+            Option<Element<'_, Message>>,
+            bool,
+        ) = match tab_items {
+            Some(items) if kit.title_tabs_width(&items) <= available_for_tabs => {
+                let group = self.page.root();
+                let animated = items
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (name, on, msg))| {
+                        let level = self.tab_motion.level(group, index, on, self.now);
+                        (name, level, msg)
+                    });
+                (kit.title_tabs(animated), None, true)
+            }
+            Some(items) => {
+                let active_label = items
+                    .iter()
+                    .find(|(_, on, _)| *on)
+                    .map(|(name, ..)| name.clone())
+                    .unwrap_or_else(|| self.page.title());
+                let others: Vec<(String, Message)> = items
+                    .into_iter()
+                    .filter(|(_, on, _)| !*on)
+                    .map(|(name, _, msg)| (name, msg))
+                    .collect();
+                let below = (!others.is_empty()).then(|| {
+                    container(kit.sub_tabs(others))
+                        .padding(padding::left(left_pad + 22.0).bottom(6))
+                        .into()
+                });
+                (kit.title(active_label), below, false)
+            }
+            None => {
+                let adapter = self.bluetooth.adapter();
+                let named = adapter.filter(|_| self.page == Page::BluetoothAdapter);
+                let title_text =
+                    named.map_or_else(|| self.page.title(), |adapter| adapter.name.clone());
+                (kit.title(title_text), None, false)
+            }
+        };
+        let start: Element<_> = match back_target {
+            Some(msg) => kit.round_button(Icon::Back, 30.0, Tint::Text, msg),
+            // Inline title tabs have 8px left button padding; offsetting the spacer keeps their
+            // text aligned with the page rows below.
+            None if inline_tabs => space().width(16).into(),
+            None => space().width(24).into(),
+        };
         let switch = match self.page {
-            _ if searching => None,
             Page::Wifi => self.wifi.main_switch(kit),
             Page::Bluetooth => self.bluetooth.main_switch(kit, None),
             Page::BluetoothAdapter => self.bluetooth.main_switch(kit, self.bluetooth.adapter()),
-            Page::Mouse(_) if room >= TIGHT => Some(self.mouse.tabs(kit)),
-            Page::Time(_) if room >= ROOM_FOR_TABS => Some(self.time.tabs(kit)),
-            Page::Panel(tab) if room >= TIGHT => Some(panel::tabs(kit, tab)),
-            Page::Windows(_) if beside >= ROOM_FOR_MORE_TABS => Some(self.windows.tabs(kit)),
-            Page::Displays if room >= TIGHT => self.displays.tabs(kit, room >= ROOM_FOR_NAMES),
             _ => None,
         };
-        let title = row![start, title, space().width(Length::Fill)]
+        let title = row![start, title_el, space().width(Length::Fill)]
             .push(switch)
             .spacing(6)
             .align_y(iced::Center);
         let kit = kit.narrow(room < TIGHT);
-        let width = page_width(room, searching || self.page.is_list());
-        let top = kit.page_top(room, width, title, (buttons, bar.side));
+        let top = kit.page_top(room, width, title, (buttons, side));
         let top = mouse_area(top)
             .on_press(Message::Move)
             .on_double_click(Message::Maximize);
-        let page = if searching {
-            self.results(kit)
-        } else {
-            match self.page {
-                Page::Wifi => self.wifi.view(kit, &self.system, self.now),
-                Page::Bluetooth => self.bluetooth.view(kit, self.now),
-                Page::BluetoothAdapter => self.bluetooth.view_adapter(kit, self.now),
-                Page::Network => self.network.view(kit, self.now),
+        let page_kit = kit.highlighting(searching);
+        let page = kit::with_search_highlight(
+            self.highlight_target.as_deref(),
+            searching.then_some(self.query.as_str()),
+            || match self.page {
+                Page::Wifi => self.wifi.view(page_kit, &self.system, self.now),
+                Page::Bluetooth => self.bluetooth.view(page_kit, self.now),
+                Page::BluetoothAdapter => self.bluetooth.view_adapter(page_kit, self.now),
+                Page::Network => self.network.view(page_kit, self.now),
                 Page::Appearance | Page::DarkTheme | Page::LightTheme => {
                     let mode = Mode::from_is_dark(self.page != Page::LightTheme);
                     let wallpaper = self.wallpaper.thumb(mode, self.now);
-                    let page = self.appearance.view(kit, wallpaper, self.now);
+                    let page = self.appearance.view(page_kit, wallpaper, self.now);
                     page.map(Message::from)
                 }
-                Page::Wallpaper => self.wallpaper.view(kit, self.now).map(Message::from),
-                Page::Sound => self.sound.view(kit, self.now),
-                Page::SoundApps => self.sound.view_apps(kit, self.now),
-                Page::SoundCards => self.sound.view_cards(kit, self.now),
-                Page::Power => self.power.view(kit, self.now),
+                Page::Wallpaper => self.wallpaper.view(page_kit, self.now).map(Message::from),
+                Page::Sound => self.sound.view(page_kit, self.now),
+                Page::SoundApps => self.sound.view_apps(page_kit, self.now),
+                Page::SoundCards => self.sound.view_cards(page_kit, self.now),
+                Page::Power => self.power.view(page_kit, self.now),
                 Page::Keyboard | Page::Shortcuts | Page::ShortcutGroup(_) => {
-                    self.keyboard.view(kit, self.now)
+                    self.keyboard.view(page_kit, self.now)
                 }
-                Page::Mouse(_) => self.mouse.view(kit, self.now),
-                Page::Notifications => self.notifications.view(kit, self.now),
-                Page::Apps => self.apps.view(kit, self.now),
-                Page::Time(_) => self.time.view(kit, self.now),
-                Page::Users => self.users.view(kit, self.now),
-                Page::Updates => self.updates.view(kit, self.now),
-                Page::Previous => self.updates.view_previous(kit, self.now),
-                Page::Space => self.updates.view_space(kit, self.now),
-                Page::Extras => self.extras.view(kit, self.now),
-                Page::About => self.about.view(kit),
-                Page::Panel(panel::Tab::Panel) => self.panel.view(kit, self.now),
-                Page::Panel(panel::Tab::Hub) => self.hub.view(kit, self.now),
-                Page::Panel(panel::Tab::Dock) => self.dock.view(kit, self.now),
-                Page::Windows(_) => self.windows.view(kit, self.now),
-                Page::Displays => self.displays.view(kit, &self.system, self.now),
-                Page::AllApps => self.apps.view_all(kit, self.now),
-                Page::X11 => self.apps.view_x11(kit, self.now),
-                Page::Accessibility => self.accessibility.view(kit),
-                Page::Magnifier => self.accessibility.magnifier(kit),
-                Page::ScreenKeyboard => self.accessibility.screen_keyboard(kit),
-            }
-        };
+                Page::Mouse(_) => self.mouse.view(page_kit, self.now),
+                Page::Notifications => self.notifications.view(page_kit, self.now),
+                Page::Apps => self.apps.view(page_kit, self.now),
+                Page::Time(_) => self.time.view(page_kit, self.now),
+                Page::Users => self.users.view(page_kit, self.now),
+                Page::Updates => self.updates.view(page_kit, self.now),
+                Page::Previous => self.updates.view_previous(page_kit, self.now),
+                Page::Space => self.updates.view_space(page_kit, self.now),
+                Page::Extras => self.extras.view(page_kit, self.now),
+                Page::About => self.about.view(page_kit),
+                Page::Panel(panel::Tab::Panel) => self.panel.view(page_kit, self.now),
+                Page::Panel(panel::Tab::Dock) => self.dock.view(page_kit, self.now),
+                Page::Hub => self.hub.view(page_kit, self.now),
+                Page::Windows(_) => self.windows.view(page_kit, self.now),
+                Page::Displays => self.displays.view(page_kit, &self.system, self.now),
+                Page::AllApps => self.apps.view_all(page_kit, self.now),
+                Page::X11 => self.apps.view_x11(page_kit, self.now),
+                Page::Accessibility => self.accessibility.view(page_kit),
+                Page::Magnifier => self.accessibility.magnifier(page_kit),
+                Page::ScreenKeyboard => self.accessibility.screen_keyboard(page_kit),
+            },
+        );
         let offer = self.appearance.offer_view(kit, self.now);
         let offer = offer.map(|offer| offer.map(Message::from));
         let own = self.wallpaper.offer_view(kit, self.now);
@@ -1487,7 +2192,6 @@ impl Window {
         let offer = self.dock.offer_view(kit, self.now).or(offer);
         let offer = self.displays.offer_view(kit, self.now).or(offer);
         let picture = match self.page {
-            _ if searching => None,
             Page::Mouse(_) => Some(self.mouse.picture(kit, width, self.now)),
             Page::Notifications => Some(self.notifications.picture(kit, width, self.now)),
             Page::Time(_) => Some(self.time.picture(kit, width)),
@@ -1503,168 +2207,11 @@ impl Window {
         } else {
             (picture.map(|picture| kit.over_page(picture)), page)
         };
-        let tabs = match self.page {
-            _ if searching => None,
-            Page::Mouse(_) if room < TIGHT => Some(self.mouse.tabs(kit)),
-            Page::Time(_) if room < ROOM_FOR_TABS => Some(self.time.tabs(kit)),
-            Page::Panel(tab) if room < TIGHT => Some(panel::tabs(kit, tab)),
-            Page::Windows(_) if beside < ROOM_FOR_MORE_TABS => Some(self.windows.tabs(kit)),
-            Page::Displays if room < TIGHT => self.displays.tabs(kit, false),
-            _ => None,
-        };
-        let tabs = tabs.map(|tabs| container(tabs).padding(padding::left(46).bottom(6)));
         column![top]
-            .push(tabs)
+            .push(below_tabs)
             .push(above)
             .push(stack![kit.page(width, page)].push(offer))
             .into()
-    }
-
-    /// The settings that match the search, and the pages that do if no setting on them does
-    fn results(&self, kit: Colors) -> Element<'_, Message> {
-        let query = self.query.trim();
-        let mut rows = Vec::new();
-        for entry in SIDEBAR.into_iter().flatten() {
-            // (display name, canonical English name for bilingual search, target page)
-            let mut names: Vec<(String, String, Page)> = Vec::new();
-            let push_items = |names: &mut Vec<(String, String, Page)>, items: &[SearchItem]| {
-                names.extend(
-                    items
-                        .iter()
-                        .map(|item| ((item.localized)(), item.en_name.to_owned(), item.page)),
-                );
-            };
-            match entry.page {
-                Page::Wifi => {
-                    names.push((
-                        crate::fl!("settings-wifi-search-toggle"),
-                        "Wi-Fi on or off".to_owned(),
-                        Page::Wifi,
-                    ));
-                    names.push((
-                        crate::fl!("settings-wifi-add-network"),
-                        "Add network".to_owned(),
-                        Page::Wifi,
-                    ));
-                    names.extend(
-                        self.wifi
-                            .names()
-                            .map(|name| (name.to_owned(), name.to_owned(), Page::Wifi)),
-                    );
-                }
-                Page::Bluetooth => {
-                    names.push((
-                        crate::fl!("settings-bt-toggle"),
-                        "Bluetooth on or off".to_owned(),
-                        Page::Bluetooth,
-                    ));
-                    names.extend(
-                        self.bluetooth
-                            .names()
-                            .map(|name| (name.to_owned(), name.to_owned(), Page::Bluetooth)),
-                    );
-                }
-                Page::Network => {
-                    names.push((
-                        crate::fl!("settings-network-add-profile"),
-                        "Add profile".to_owned(),
-                        Page::Network,
-                    ));
-                    names.push((
-                        crate::fl!("settings-network-add-vpn"),
-                        "Add VPN".to_owned(),
-                        Page::Network,
-                    ));
-                    names.extend(
-                        self.network
-                            .names()
-                            .map(|name| (name.to_owned(), name.to_owned(), Page::Network)),
-                    );
-                }
-                Page::Appearance => push_items(&mut names, &appearance::SETTINGS),
-                Page::Wallpaper => push_items(&mut names, &wallpaper::SETTINGS),
-                Page::Sound => push_items(&mut names, sound::SETTINGS),
-                Page::Power => push_items(&mut names, power::SETTINGS),
-                Page::Keyboard => {
-                    push_items(&mut names, keyboard::SETTINGS);
-                    names.extend(Category::ALL.into_iter().flat_map(|category| {
-                        let page = Page::ShortcutGroup(category);
-                        category.actions().into_iter().map(move |action| {
-                            (shortcuts::name(&action), shortcuts::en_name(&action), page)
-                        })
-                    }));
-                }
-                Page::Mouse(Tab::Mouse) => {
-                    names.extend(
-                        self.mouse
-                            .settings()
-                            .map(|item| ((item.localized)(), item.en_name.to_owned(), item.page)),
-                    );
-                }
-                Page::Time(_) => {
-                    names.extend(
-                        time::State::settings()
-                            .map(|item| ((item.localized)(), item.en_name.to_owned(), item.page)),
-                    );
-                }
-                Page::Users => {
-                    names.extend(
-                        self.users
-                            .settings()
-                            .map(|item| ((item.localized)(), item.en_name.to_owned(), item.page)),
-                    );
-                }
-                Page::Windows(_) => push_items(&mut names, windows::SETTINGS),
-                Page::Displays => push_items(&mut names, displays::SETTINGS),
-                Page::Panel(_) => {
-                    push_items(&mut names, panel::SETTINGS);
-                    push_items(&mut names, hub::SETTINGS);
-                    push_items(&mut names, dock::SETTINGS);
-                }
-                Page::Updates => push_items(&mut names, updates::SETTINGS),
-                Page::About => push_items(&mut names, about::SETTINGS),
-                Page::Apps => {
-                    names.extend(apps::State::settings());
-                    push_items(&mut names, extras::SETTINGS);
-                }
-                Page::Notifications => push_items(&mut names, notifications::SETTINGS),
-                Page::Accessibility => push_items(&mut names, accessibility::SETTINGS),
-                _ => {}
-            }
-            names.retain(|(name, en_name, page)| {
-                let page_title = page.title();
-                let parent_match = page.parent().is_some()
-                    && matches_bilingual(query, &[&page_title, page.en_title()]);
-                matches_bilingual(query, &[name, en_name]) || parent_match
-            });
-            let localized_entry_name = entry.page.title();
-            let localized_kw = (entry.localized_words)();
-            if names.is_empty()
-                && matches_bilingual(
-                    query,
-                    &[
-                        &localized_entry_name,
-                        entry.name,
-                        &localized_kw,
-                        entry.words,
-                    ],
-                )
-            {
-                rows.push(kit.result(
-                    entry.icon,
-                    localized_entry_name,
-                    "",
-                    Message::Go(entry.page),
-                ));
-            }
-            rows.extend(names.into_iter().map(|(name, _, page)| {
-                kit.result(entry.icon, name, page.title(), Message::Go(page))
-            }));
-        }
-        if rows.is_empty() {
-            rows.push(kit.centered(None, crate::fl!("settings-search-empty")));
-        }
-        kit.groups([Group { title: None, rows }])
     }
 }
 
@@ -1751,5 +2298,40 @@ mod tests {
         let eszett = ["Große Symbole", "Large icons"];
         assert!(matches_bilingual("große", &eszett));
         assert!(matches_bilingual("grosse", &eszett));
+    }
+
+    #[test]
+    fn search_index_finds_submenus_and_settings() {
+        crate::i18n::init();
+        let index = super::build_search_index();
+        let find = |q: &str| -> Vec<(&str, super::Page)> {
+            let tokens = super::query_tokens(q);
+            index
+                .iter()
+                .filter(|e| {
+                    super::matches_folded(&tokens, &e.name_haystacks)
+                        || (e.is_section && super::matches_folded(&tokens, &e.keyword_haystacks))
+                })
+                .map(|e| (e.title.as_str(), e.page))
+                .collect()
+        };
+        let mouse_hits = find("mouse");
+        assert!(
+            mouse_hits
+                .iter()
+                .any(|(_, p)| *p == super::Page::Mouse(super::Tab::Mouse))
+        );
+        assert!(mouse_hits.iter().any(|(_, p)| *p == super::Page::X11));
+        assert!(
+            find("dock")
+                .iter()
+                .any(|(_, p)| *p == super::Page::Panel(super::panel::Tab::Dock))
+        );
+        assert!(find("hub").iter().any(|(_, p)| *p == super::Page::Hub));
+        assert!(
+            find("text size")
+                .iter()
+                .any(|(_, p)| *p == super::Page::Appearance)
+        );
     }
 }

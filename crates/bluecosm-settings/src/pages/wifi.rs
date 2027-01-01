@@ -365,8 +365,12 @@ impl State {
         };
         let length = self.secret.password.chars().count();
         match network.security {
-            // WPA passwords have at least 8 characters
-            Security::Password => length >= 8,
+            // WPA/WPA2/WPA3 passwords have at least 8 characters
+            Security::Wpa
+            | Security::Wpa2
+            | Security::Wpa2Wpa3
+            | Security::Wpa3
+            | Security::Password => length >= 8,
             Security::Enterprise => length > 0 && !self.secret.identity.is_empty(),
             _ => length > 0,
         }
@@ -532,6 +536,7 @@ impl State {
         let mut rows = vec![kit.network(NetworkRow {
             name,
             secured: network.is_secured(),
+            security_note: security_description(network.security).into(),
             arcs: network.arcs(),
             state: RowState {
                 status,
@@ -618,6 +623,20 @@ impl State {
             .push(answers)
             .spacing(8);
         kit.under(content)
+    }
+}
+
+fn security_description(security: Security) -> String {
+    match security {
+        Security::Open => crate::fl!("settings-wifi-sec-open"),
+        Security::EnhancedOpen => crate::fl!("settings-wifi-sec-owe"),
+        Security::Wep => crate::fl!("settings-wifi-sec-wep"),
+        Security::Wpa => crate::fl!("settings-wifi-sec-wpa"),
+        Security::Wpa2 => crate::fl!("settings-wifi-sec-wpa2"),
+        Security::Wpa2Wpa3 => crate::fl!("settings-wifi-sec-wpa2-wpa3"),
+        Security::Wpa3 => crate::fl!("settings-wifi-sec-wpa3"),
+        Security::Password => crate::fl!("settings-wifi-sec-password"),
+        Security::Enterprise => crate::fl!("settings-wifi-sec-enterprise"),
     }
 }
 

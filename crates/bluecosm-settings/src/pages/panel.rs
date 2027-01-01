@@ -182,25 +182,22 @@ fn place_label(place: Place) -> String {
     }
 }
 
-/// The three parts of the page
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The two parts of the page
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tab {
     Panel,
-    Hub,
     Dock,
 }
 
-/// The tabs next to the title
-pub fn tabs<'a>(kit: Colors, used: Tab) -> Element<'a, crate::Message> {
+/// The sub-menus for the page header
+pub fn tabs(used: Tab) -> Vec<(String, bool, crate::Message)> {
     let tabs = [
         (Tab::Panel, crate::fl!("settings-panel-tab-panel")),
-        (Tab::Hub, crate::fl!("settings-panel-tab-hub")),
         (Tab::Dock, crate::fl!("settings-panel-tab-dock")),
     ];
-    kit.tabs(tabs.map(|(tab, name)| {
-        let go = crate::Message::Go(Page::Panel(tab));
-        (name, tab == used, go)
-    }))
+    tabs.into_iter()
+        .map(|(tab, name)| (name, tab == used, crate::Message::Go(Page::Panel(tab))))
+        .collect()
 }
 
 #[derive(Debug, Clone)]
@@ -720,7 +717,7 @@ impl State {
             )),
             Applet::Centre => Some((
                 crate::fl!("settings-panel-more-hub").into(),
-                crate::Message::Go(Page::Panel(Tab::Hub)),
+                crate::Message::Go(Page::Hub),
             )),
             Applet::DateTime => Some((
                 crate::fl!("settings-panel-more-datetime").into(),

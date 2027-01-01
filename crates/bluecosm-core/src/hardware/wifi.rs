@@ -46,11 +46,19 @@ impl Wifi {
 }
 
 /// How a network is protected
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Security {
     Open,
+    /// Encrypted, without a password (Opportunistic Wireless Encryption)
+    EnhancedOpen,
     Wep,
-    /// WPA with one password for everyone. It covers WPA2, and WPA3 where both are allowed.
+    /// Original WPA with a shared password
+    Wpa,
+    /// WPA2 with a shared password
+    Wpa2,
+    /// WPA2 and WPA3 transition mode
+    Wpa2Wpa3,
+    /// WPA with one password for everyone, when the access point isn't in range
     Password,
     /// WPA3 only
     Wpa3,
@@ -81,7 +89,7 @@ struct Saved {
 
 impl Network {
     pub fn is_secured(&self) -> bool {
-        self.security != Security::Open
+        !matches!(self.security, Security::Open | Security::EnhancedOpen)
     }
 
     pub fn is_known(&self) -> bool {
@@ -190,9 +198,11 @@ fn secret_settings(security: Security, secret: Option<&Secret>) -> NewSettings<'
     };
     let password = || Variant::from(secret.password.as_str());
     let protection = match security {
-        Security::Open => return settings,
+        Security::Open | Security::EnhancedOpen => return settings,
         Security::Wep => HashMap::from([("key-mgmt", "none".into()), ("wep-key0", password())]),
-        Security::Password => HashMap::from([("key-mgmt", "wpa-psk".into()), ("psk", password())]),
+        Security::Wpa | Security::Wpa2 | Security::Wpa2Wpa3 | Security::Password => {
+            HashMap::from([("key-mgmt", "wpa-psk".into()), ("psk", password())])
+        }
         Security::Wpa3 => HashMap::from([("key-mgmt", "sae".into()), ("psk", password())]),
         Security::Enterprise => {
             // What most companies and universities use, and all that COSMIC offers here
@@ -229,9 +239,13 @@ pub async fn forget(bus: &Connection, network: &Network) -> zbus::Result<()> {
 pub async fn secret(bus: &Connection, network: &Network) -> Option<Secret> {
     let saved = network.saved.first()?;
     let (setting, key) = match network.security {
-        Security::Open => return None,
+        Security::Open | Security::EnhancedOpen => return None,
         Security::Wep => ("802-11-wireless-security", "wep-key0"),
-        Security::Password | Security::Wpa3 => ("802-11-wireless-security", "psk"),
+        Security::Wpa
+        | Security::Wpa2
+        | Security::Wpa2Wpa3
+        | Security::Password
+        | Security::Wpa3 => ("802-11-wireless-security", "psk"),
         Security::Enterprise => ("802-1x", "password"),
     };
     let connection = Proxy::new(bus, NETWORK, &saved.path, SAVED).await.ok()?;
@@ -399,7 +413,8 @@ fn saved_network(
         return None;
     }
     let security = match words("802-11-wireless-security", "key-mgmt").as_deref() {
-        None | Some("owe") => Security::Open,
+        None => Security::Open,
+        Some("owe") => Security::EnhancedOpen,
         Some("none" | "ieee8021x") => Security::Wep,
         Some("sae") => Security::Wpa3,
         Some("wpa-eap" | "wpa-eap-suite-b-192") => Security::Enterprise,
@@ -439,28 +454,33 @@ async fn read_access_point(bus: &Connection, path: OwnedObjectPath) -> Option<Po
     let rsn: u32 = point.get_property("RsnFlags").await.ok()?;
     Some(Point {
         name: String::from_utf8_lossy(&name).into_owned(),
-        security: security(flags, wpa | rsn),
+        security: security(flags, wpa, rsn),
         strength: point.get_property("Strength").await.ok()?,
         path,
     })
 }
 
 /// How an access point is protected, from the flags it sends out
-fn security(flags: u32, keys: u32) -> Security {
+fn security(flags: u32, wpa: u32, rsn: u32) -> Security {
     const PRIVACY: u32 = 0x1;
     const PASSWORD: u32 = 0x100;
     const ENTERPRISE: u32 = 0x200 | 0x2000;
     const WPA3: u32 = 0x400;
     /// Encrypted, but with no password
     const OPEN: u32 = 0x800 | 0x1000;
-    if keys & PASSWORD != 0 {
-        Security::Password
-    } else if keys & WPA3 != 0 {
-        Security::Wpa3
-    } else if keys & ENTERPRISE != 0 {
+    let keys = wpa | rsn;
+    if keys & ENTERPRISE != 0 {
         Security::Enterprise
+    } else if rsn & PASSWORD != 0 && rsn & WPA3 != 0 {
+        Security::Wpa2Wpa3
+    } else if rsn & WPA3 != 0 {
+        Security::Wpa3
+    } else if rsn & PASSWORD != 0 {
+        Security::Wpa2
+    } else if wpa & PASSWORD != 0 {
+        Security::Wpa
     } else if keys & OPEN != 0 {
-        Security::Open
+        Security::EnhancedOpen
     } else if keys != 0 {
         Security::Password
     } else if flags & PRIVACY != 0 {
@@ -597,13 +617,14 @@ mod tests {
 
     #[test]
     fn tells_how_a_network_is_protected() {
-        assert_eq!(security(0, 0), Security::Open);
-        assert_eq!(security(1, 0), Security::Wep);
-        assert_eq!(security(1, 0x188), Security::Password);
-        assert_eq!(security(1, 0x588), Security::Password, "WPA2 and WPA3");
-        assert_eq!(security(1, 0x488), Security::Wpa3);
-        assert_eq!(security(1, 0x288), Security::Enterprise);
-        assert_eq!(security(0, 0x888), Security::Open);
+        assert_eq!(security(0, 0, 0), Security::Open);
+        assert_eq!(security(1, 0, 0), Security::Wep);
+        assert_eq!(security(1, 0x188, 0), Security::Wpa);
+        assert_eq!(security(1, 0, 0x188), Security::Wpa2);
+        assert_eq!(security(1, 0, 0x588), Security::Wpa2Wpa3, "WPA2 and WPA3");
+        assert_eq!(security(1, 0, 0x488), Security::Wpa3);
+        assert_eq!(security(1, 0, 0x288), Security::Enterprise);
+        assert_eq!(security(0, 0, 0x888), Security::EnhancedOpen);
     }
 
     #[test]

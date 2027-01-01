@@ -19,7 +19,7 @@ use xkbcommon::xkb::{self, Keysym};
 use bluecosm_core::hardware::keyboard::capital;
 
 /// The groups that shortcuts are in
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Category {
     Accessibility,
     Windows,
