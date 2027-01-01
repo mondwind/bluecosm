@@ -107,7 +107,7 @@ impl Bar {
     }
 
     pub fn note_rows(&self) -> Vec<Element<'_, super::Message>> {
-        let kit = self.kit;
+        let kit = self.menu_kit;
         let send = super::Message::Inbox;
         let inbox = &self.notes.inbox;
         let mut rows = Vec::new();
@@ -140,7 +140,7 @@ impl Bar {
                     let words = fl!("panel-notifications-clear-app", app = app);
                     let clear = kit.program_row(&words, None, None, 26.0, Some(clear));
                     let older = column(older.iter().map(|note| self.note(note))).push(clear);
-                    list.push(Slide::new(older, open, kit.surface_color()).into());
+                    list.push(Slide::new(older, open, kit.glass_surface()).into());
                 }
             }
             let list = container(kit.scroll(column(list))).max_height(HEIGHT);
@@ -165,14 +165,15 @@ impl Bar {
     }
 
     fn note(&self, note: &Note) -> Element<'_, super::Message> {
+        let kit = self.menu_kit;
         let age = inbox::age(note.time);
         let about = if note.app.is_empty() || note.app == note.title {
             age
         } else {
-            let app = self.kit.shortened(&note.app, 90.0);
+            let app = kit.shortened(&note.app, 90.0);
             format!("{app} · {age}")
         };
-        self.kit.menu_note(
+        kit.menu_note(
             note.picture.clone(),
             [&note.title, &about, &note.words],
             super::Message::Inbox(Message::Show(note.id)),

@@ -12,6 +12,7 @@ use bluecosm_ui::apps::{self, App, Picture};
 use bluecosm_ui::kit::{Colors, Icon};
 use bluecosm_ui::motion::{Motion, Pull, Spring};
 use bluecosm_ui::services::desk::{Desk, Window};
+use bluecosm_ui::widgets::blur::BlurFrame;
 use iced::{
     Alignment, Color, Element, Font, Length, Theme, border,
     font::Weight,
@@ -838,7 +839,11 @@ impl Launcher {
         };
         // It comes a little from above
         let from = 10.0 * (1.0 - self.shown.at(now));
-        let content = kit.surface(content, radius).width(WIDTH).height(height);
+        let content = BlurFrame::new(
+            kit.surface(content, radius).width(WIDTH).height(height),
+            radius,
+            kit.is_glass(),
+        );
         container(content)
             .padding(iced::padding::bottom(from))
             .into()

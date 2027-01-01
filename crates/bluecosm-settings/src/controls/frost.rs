@@ -107,7 +107,7 @@ impl Frost {
 fn inset(row: i32, radius: i32) -> i32 {
     let radius = radius as f32;
     let up = radius - row as f32 - 0.5;
-    (radius - (radius * radius - up * up).sqrt()).round() as i32
+    (radius - (radius * radius - up * up).max(0.0).sqrt()).ceil() as i32
 }
 
 impl Dispatch<ExtBackgroundEffectManagerV1, ()> for Answers {
@@ -150,8 +150,8 @@ mod tests {
 
     #[test]
     fn corners_are_round() {
-        assert_eq!(inset(0, 14), 10);
-        assert_eq!(inset(13, 14), 0);
-        assert_eq!(inset(0, 1), 0);
+        assert_eq!(inset(0, 14), 11);
+        assert_eq!(inset(13, 14), 1);
+        assert_eq!(inset(0, 1), 1);
     }
 }

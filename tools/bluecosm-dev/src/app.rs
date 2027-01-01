@@ -1,13 +1,14 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::data::{
-    BUILD_ACTIONS, BuildAction, CiRun, DiskArtifact, LOCALE_PRESETS, PREVIEW_PAGES, PullRequest,
-    SourceItem, VmEntry, Worktree,
+    BUILD_ACTIONS, BuildAction, CiRun, DiskArtifact, LOCALE_PRESETS, PreviewKind, PreviewTarget,
+    PullRequest, SHELL_TARGETS, SourceItem, VmEntry, Worktree, all_preview_targets,
 };
 
 const MAX_LOG_LINES: usize = 500;
+const BANNER_TTL: Duration = Duration::from_secs(6);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -94,6 +95,7 @@ pub struct LogEntry {
 pub struct TaskState {
     pub label: String,
     pub started: Instant,
+    pub is_nested_preview: bool,
 }
 
 pub struct App {
@@ -118,6 +120,7 @@ pub struct App {
     pub vms: Vec<VmEntry>,
     pub vm_error: Option<String>,
     pub vm_idx: usize,
+    pub vm_generation: u64,
 
     // Preview Studio
     pub preview_col: PreviewColumn,
@@ -126,6 +129,7 @@ pub struct App {
     pub preview_locale_idx: usize,
     pub preview_filter: String,
     pub preview_filtering: bool,
+    pub preview_nested_settings: bool,
 
     // Logs & tasks
     pub logs: VecDeque<LogEntry>,
@@ -133,7 +137,7 @@ pub struct App {
     pub log_scroll: usize,
     pub active_task: Option<TaskState>,
     pub pending_interactive: Option<InteractiveCmd>,
-    pub status_banner: Option<(bool, String)>,
+    pub status_banner: Option<(bool, String, Instant)>,
 
     // Modal
     pub modal: Modal,
@@ -162,12 +166,14 @@ impl App {
             vms: Vec::new(),
             vm_error: None,
             vm_idx: 0,
+            vm_generation: 0,
             preview_col: PreviewColumn::Page,
             preview_wt_idx: 0,
             preview_page_idx: 0,
             preview_locale_idx: 0,
             preview_filter: String::new(),
             preview_filtering: false,
+            preview_nested_settings: false,
             logs,
             log_expanded: false,
             log_scroll: 0,
@@ -201,20 +207,20 @@ impl App {
         self.vms.get(self.vm_idx)
     }
 
-    pub fn filtered_pages(&self) -> Vec<(&'static str, &'static str)> {
-        filtered_pages_for(&self.preview_filter)
+    pub fn filtered_targets(&self) -> Vec<PreviewTarget> {
+        filtered_targets_for(&self.preview_filter)
     }
 
     pub fn selected_preview_worktree(&self) -> Option<&Worktree> {
         self.worktrees.get(self.preview_wt_idx)
     }
 
-    pub fn selected_preview_page(&self) -> (&'static str, &'static str) {
-        let pages = self.filtered_pages();
-        pages
+    pub fn selected_preview_target(&self) -> PreviewTarget {
+        let targets = self.filtered_targets();
+        targets
             .get(self.preview_page_idx)
             .copied()
-            .unwrap_or(PREVIEW_PAGES[0])
+            .unwrap_or(SHELL_TARGETS[0])
     }
 
     pub fn selected_preview_locale(&self) -> (&'static str, &'static str) {
@@ -222,6 +228,94 @@ impl App {
             .get(self.preview_locale_idx)
             .copied()
             .unwrap_or(LOCALE_PRESETS[0])
+    }
+
+    pub fn is_nested_preview_running(&self) -> bool {
+        self.active_task
+            .as_ref()
+            .is_some_and(|t| t.is_nested_preview)
+    }
+
+    pub fn set_banner(&mut self, ok: bool, msg: String) {
+        self.status_banner = Some((ok, msg, Instant::now()));
+    }
+
+    pub fn expire_banner(&mut self) {
+        if let Some((_, _, at)) = &self.status_banner
+            && at.elapsed() >= BANNER_TTL
+        {
+            self.status_banner = None;
+        }
+    }
+
+    /// Advance the VM generation before starting a full VM refresh or applying a poll update.
+    pub fn next_vm_generation(&mut self) -> u64 {
+        self.vm_generation = self.vm_generation.wrapping_add(1);
+        self.vm_generation
+    }
+
+    /// Apply a full VM metadata snapshot only if no newer poll or refresh has superseded it.
+    pub fn apply_vms_loaded(&mut self, generation: u64, res: Result<Vec<VmEntry>, String>) {
+        if generation < self.vm_generation {
+            return;
+        }
+        match res {
+            Ok(vms) => {
+                self.vm_error = None;
+                self.vms = vms;
+                self.clamp_selections();
+            }
+            Err(err) => {
+                self.vm_error = Some(err);
+            }
+        }
+    }
+
+    /// Reconcile a fast `virsh list --all` poll against known VMs.
+    /// Returns `(needs_full_refresh, transition_messages)`.
+    pub fn apply_polled_vm_states(&mut self, polled: &[(String, String)]) -> (bool, Vec<String>) {
+        let polled_map: HashMap<&str, &str> = polled
+            .iter()
+            .map(|(n, s)| (n.as_str(), s.as_str()))
+            .collect();
+        let mut transitions = Vec::new();
+        let mut needs_full_refresh = false;
+
+        for vm in &mut self.vms {
+            if let Some(&new_state) = polled_map.get(vm.name.as_str()) {
+                if vm.state != new_state {
+                    transitions.push(format!(
+                        "VM '{}' state changed: {} → {}",
+                        vm.name, vm.state, new_state
+                    ));
+                    vm.state = new_state.to_owned();
+                    if new_state != "running" {
+                        vm.overlay.clear();
+                    }
+                    needs_full_refresh = true;
+                }
+            } else if vm.state != "orphan" {
+                transitions.push(format!(
+                    "VM '{}' removed from libvirt (was {})",
+                    vm.name, vm.state
+                ));
+                needs_full_refresh = true;
+            }
+        }
+
+        // Detect newly defined libvirt domains not yet in `self.vms`.
+        for (name, _) in polled {
+            if !self.vms.iter().any(|vm| vm.name == *name) {
+                needs_full_refresh = true;
+                break;
+            }
+        }
+
+        if needs_full_refresh {
+            self.next_vm_generation();
+        }
+
+        (needs_full_refresh, transitions)
     }
 
     pub fn clamp_selections(&mut self) {
@@ -244,11 +338,11 @@ impl App {
             self.preview_wt_idx = self.worktrees.len() - 1;
         }
 
-        let page_len = self.filtered_pages().len();
-        if page_len == 0 {
+        let target_len = self.filtered_targets().len();
+        if target_len == 0 {
             self.preview_page_idx = 0;
-        } else if self.preview_page_idx >= page_len {
-            self.preview_page_idx = page_len - 1;
+        } else if self.preview_page_idx >= target_len {
+            self.preview_page_idx = target_len - 1;
         }
     }
 
@@ -329,7 +423,7 @@ impl App {
                     }
                 }
                 PreviewColumn::Page => {
-                    let len = self.filtered_pages().len();
+                    let len = self.filtered_targets().len();
                     if self.preview_page_idx + 1 < len {
                         self.preview_page_idx += 1;
                     }
@@ -344,16 +438,22 @@ impl App {
     }
 }
 
-pub fn filtered_pages_for(filter: &str) -> Vec<(&'static str, &'static str)> {
+pub fn filtered_targets_for(filter: &str) -> Vec<PreviewTarget> {
+    let all = all_preview_targets();
     let q = filter.trim().to_ascii_lowercase();
     if q.is_empty() {
-        return PREVIEW_PAGES.to_vec();
+        return all;
     }
-    PREVIEW_PAGES
-        .iter()
-        .copied()
-        .filter(|(name, desc)| {
-            name.to_ascii_lowercase().contains(&q) || desc.to_ascii_lowercase().contains(&q)
+    all.into_iter()
+        .filter(|t| {
+            let kind_tag = match t.kind {
+                PreviewKind::Shell => "shell nested",
+                PreviewKind::Settings => "settings window page",
+            };
+            t.id.to_ascii_lowercase().contains(&q)
+                || t.label.to_ascii_lowercase().contains(&q)
+                || t.desc.to_ascii_lowercase().contains(&q)
+                || kind_tag.contains(&q)
         })
         .collect()
 }
@@ -361,15 +461,86 @@ pub fn filtered_pages_for(filter: &str) -> Vec<(&'static str, &'static str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::PREVIEW_PAGES;
 
     #[test]
-    fn filters_preview_pages_case_insensitively() {
-        let hits = filtered_pages_for("WALL");
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].0, "wallpaper");
+    fn filters_preview_targets_case_insensitively() {
+        let hits = filtered_targets_for("WALL");
+        assert!(hits.iter().any(|t| t.id == "wallpaper"));
 
-        let all = filtered_pages_for("");
-        assert_eq!(all.len(), PREVIEW_PAGES.len());
+        let launch_hits = filtered_targets_for("LAUNCH");
+        assert!(
+            launch_hits
+                .iter()
+                .any(|t| t.kind == PreviewKind::Shell && t.id == "launcher")
+        );
+
+        let all = filtered_targets_for("");
+        assert_eq!(all.len(), SHELL_TARGETS.len() + PREVIEW_PAGES.len());
+    }
+
+    #[test]
+    fn detects_vm_shutoff_transition_and_clears_overlay() {
+        let mut app = App::new(PathBuf::from("/tmp"));
+        app.vms.push(VmEntry {
+            name: "bluecosm".into(),
+            state: "running".into(),
+            dir: "/tmp/vm".into(),
+            port: "2222".into(),
+            size_bytes: 1024,
+            size_human: "1K".into(),
+            revision: "main abc1234".into(),
+            overlay: "main abc1234 [debug]".into(),
+            updated_at: "2027-01-01 20:00".into(),
+        });
+
+        let (refresh, msgs) = app.apply_polled_vm_states(&[("bluecosm".into(), "shut off".into())]);
+        assert!(refresh);
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(app.vms[0].state, "shut off");
+        assert!(app.vms[0].overlay.is_empty());
+
+        // Subsequent unchanged poll should not trigger another refresh.
+        let (refresh2, msgs2) =
+            app.apply_polled_vm_states(&[("bluecosm".into(), "shut off".into())]);
+        assert!(!refresh2);
+        assert!(msgs2.is_empty());
+    }
+
+    #[test]
+    fn ignores_stale_vms_loaded_after_newer_poll() {
+        let mut app = App::new(PathBuf::from("/tmp"));
+        let make_vm = |state: &str| VmEntry {
+            name: "bluecosm".into(),
+            state: state.into(),
+            dir: "/tmp/vm".into(),
+            port: "2222".into(),
+            size_bytes: 1024,
+            size_human: "1K".into(),
+            revision: "main abc1234".into(),
+            overlay: String::new(),
+            updated_at: "2027-01-01 20:00".into(),
+        };
+
+        let gen1 = app.next_vm_generation();
+        app.apply_vms_loaded(gen1, Ok(vec![make_vm("paused")]));
+        assert_eq!(app.vms[0].state, "paused");
+
+        // Poll observes transition paused -> running and advances vm_generation.
+        let (refresh, msgs) = app.apply_polled_vm_states(&[("bluecosm".into(), "running".into())]);
+        assert!(refresh);
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(app.vms[0].state, "running");
+
+        // A stale refresh started at gen1 finishes late with "paused" and must be discarded.
+        app.apply_vms_loaded(gen1, Ok(vec![make_vm("paused")]));
+        assert_eq!(app.vms[0].state, "running");
+
+        // The next poll sees no change and does not duplicate the transition log.
+        let (refresh2, msgs2) =
+            app.apply_polled_vm_states(&[("bluecosm".into(), "running".into())]);
+        assert!(!refresh2);
+        assert!(msgs2.is_empty());
     }
 
     #[test]

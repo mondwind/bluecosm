@@ -28,13 +28,14 @@ use bluecosm_core::watch::{self, Part};
 use bluecosm_shell::fl;
 use bluecosm_ui::apps::{self, App, Picture};
 use bluecosm_ui::defaults::Defaults;
-use bluecosm_ui::kit::{self, Colors, Icon};
+use bluecosm_ui::kit::{self, Colors, GlassTarget, Icon};
 use bluecosm_ui::motion::{Motion, Pull, Slide, Spring};
 use bluecosm_ui::services::desk::{self, Asking, Desk, Window, Wish};
 use bluecosm_ui::services::drops::{self, Event as Held};
 use bluecosm_ui::services::inbox::{self, Update as News};
 use bluecosm_ui::services::quick_menu::open_settings;
 use bluecosm_ui::themes;
+use bluecosm_ui::widgets::blur::BlurFrame;
 use iced::{
     Alignment, Color, Element, Length, Point, Size, Subscription, Task, Theme, keyboard as keys,
     widget::{Column, column, container, mouse_area, opaque, pin, row, space, stack},
@@ -112,8 +113,11 @@ struct Menu {
 struct Program {
     receiver: ShellReceiver,
     now: Instant,
+    /// Palette for dock applet popups (right-click menu and window previews; respects `frosted_applets`)
     kit: Colors,
-    /// For the dock, which can look different
+    /// Palette for the launcher (respects `frosted_system_interface`)
+    launcher_kit: Colors,
+    /// For the dock bar itself (respects `frosted_panel`, dock appearance, and dock opacity)
     dock_kit: Colors,
     dock: Dock,
     is_on: bool,
@@ -263,6 +267,7 @@ impl Program {
             receiver,
             now: Instant::now(),
             kit: kit::colors(true),
+            launcher_kit: kit::colors(true),
             dock_kit: kit::colors(true),
             dock: Dock::default(),
             is_on: false,
@@ -366,12 +371,15 @@ impl Program {
         self.is_on = dock::is_on();
         self.pinned = dock::pinned();
         let dark = DARK_MODE.read();
-        self.kit = themes::look(dark).opaque();
-        self.dock_kit = match self.dock.background {
-            Background::Light => themes::look(false).opaque(),
-            Background::Dark => themes::look(true).opaque(),
-            Background::ThemeDefault | Background::Color(_) => self.kit,
+        let base = themes::look(dark);
+        self.kit = base.for_glass(GlassTarget::Applets);
+        self.launcher_kit = base.for_glass(GlassTarget::System);
+        let dock_base = match self.dock.background {
+            Background::Light => themes::look(false),
+            Background::Dark => themes::look(true),
+            Background::ThemeDefault | Background::Color(_) => base,
         };
+        self.dock_kit = dock_base.for_panel(self.dock.opacity);
     }
 
     fn is_moving(&self) -> bool {
@@ -1330,7 +1338,7 @@ impl Program {
     }
 
     fn view_launcher(&self) -> Element<'_, Message> {
-        let content = self.launcher.view(self.kit, self.now);
+        let content = self.launcher.view(self.launcher_kit, self.now);
         let content = opaque(content.map(Message::Launcher));
         let above = space().height(Length::FillPortion(17));
         let below = container(content)
@@ -1390,8 +1398,12 @@ impl Program {
         let rows = container(Column::from_iter(rows)).padding(6).width(MENU);
         let radius = 16.0_f32.min(kit.window_radius() + 2.0);
         let progress = menu.open.at(self.now);
-        let shown = Slide::new(rows, progress, kit.surface_color());
-        let content = kit.surface(shown, radius).width(MENU);
+        let shown = Slide::new(rows, progress, kit.glass_surface());
+        let content = BlurFrame::new(
+            kit.surface(shown, radius).width(MENU),
+            radius,
+            kit.is_glass(),
+        );
         let screen = self.screens.iter().find(|it| it.display == menu.display);
         let size = screen.map_or(Size::ZERO, |screen| screen.size);
         // It is at the side of the dock, as far from it as from the edge of the screen

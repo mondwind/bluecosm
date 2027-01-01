@@ -64,6 +64,14 @@ if "${helper}" something-else; then
 fi
 test -s /usr/share/polkit-1/actions/io.github.mondwind.Bluecosm.policy
 
+### Default wallpaper
+# Each default names a picture that is there, or a new user's choice stays unseen
+for file in /usr/share/cosmic/com.system76.CosmicBackground{,.Dark,.Light}/v1/all; do
+    picture=$(sed -n 's|.*source: Path("\(.*\)").*|\1|p' "${file}")
+    test -s "${picture}"
+    if grep '#true' "${file}"; then exit 1; fi
+done
+
 ### Bluecosm's native desktop session (stock COSMIC stays untouched)
 for name in panel dock lock quick-settings settings display-numbers saver; do
     test -x "/usr/bin/bluecosm-${name}"

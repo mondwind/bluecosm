@@ -65,7 +65,7 @@ impl Bar {
             let words = kit.words(say, BODY, kit.quiet_color());
             container(words).center_y(KNOWN).into()
         } else {
-            kit.scroll_all(Flow::column(kit.surface_color(), connected.into_iter()))
+            kit.scroll_all(Flow::column(kit.glass_surface(), connected.into_iter()))
         };
 
         let others = known().filter(|device| device.paired && !device.connected);
@@ -77,7 +77,7 @@ impl Bar {
         let add = known_row(kit, add.spacing(10), Message::Settings("bluetooth"));
         let others = is_on.then(|| {
             let all = others.chain([(0, add)]);
-            kit.scroll_all(Flow::column(kit.surface_color(), all))
+            kit.scroll_all(Flow::column(kit.glass_surface(), all))
         });
         let turn = button(kit.switch(is_on))
             .on_press(Message::Change(Change::Bluetooth(!is_on)))
