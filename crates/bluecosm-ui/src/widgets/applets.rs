@@ -60,12 +60,19 @@ pub enum Sign<'a> {
 }
 
 impl Colors {
-    /// The colours of an island
-    pub fn paint(self, cover: f32, radius: f32) -> Paint {
+    /// The colours of an island: `self` is the bar's palette (via `for_panel`), and `menu` is the
+    /// open applet menu's palette (via `for_glass(GlassTarget::Applets)`).
+    pub fn paint(self, menu: Self, opacity: f32, radius: f32) -> Paint {
+        let (cover, blur) = self.panel_glass(opacity);
         Paint {
             surface: self.surface,
             line: self.line,
+            menu_line: menu.line,
+            panel_opacity: opacity.clamp(0.0, 1.0),
             cover,
+            blur,
+            menu_cover: menu.glass(),
+            menu_blur: menu.is_glass(),
             radius,
         }
     }

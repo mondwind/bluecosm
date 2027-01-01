@@ -19,6 +19,16 @@ use iced::{
 };
 
 pub use bluecosm_core::icon::Icon;
+pub use bluecosm_core::theme::palette::Frosted;
+
+/// Which kind of surface asks for frosted glass, matching Appearance → Frosted glass toggles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlassTarget {
+    Panel,
+    Applets,
+    System,
+    Windows,
+}
 
 use crate::motion::{Back, Slide};
 use crate::weights;
@@ -80,6 +90,8 @@ pub struct Colors {
     pub(crate) sidebar: Option<Color>,
     /// How much of what is behind a window shows. 1 is nothing.
     pub(crate) glass: f32,
+    /// Per-surface frosted glass toggles and shared glass alpha from the active theme.
+    pub(crate) frosted: Frosted,
     pub(crate) font: Font,
     /// The corners of windows, of rows and fields, and of buttons that are round
     pub(crate) window_radius: f32,
@@ -108,6 +120,13 @@ const LIGHT: Colors = Colors {
     shadow: color!(0x000000, 0.16),
     sidebar: None,
     glass: 1.0,
+    frosted: Frosted {
+        alpha: 1.0,
+        panel: false,
+        applets: false,
+        system: false,
+        windows: false,
+    },
     font: FONT,
     window_radius: 14.0,
     radius: 8.0,
@@ -153,6 +172,20 @@ fn see_through(color: Color, surface: Color, cover: f32) -> Color {
     let (color, surface) = (color.into_linear(), surface.into_linear());
     let part = |at: usize| (surface[at] + (color[at] - surface[at]) / cover).clamp(0.0, 1.0);
     Color::from_linear_rgba(part(0), part(1), part(2), cover)
+}
+
+/// Porter-Duff source-over composite of `top` over `bottom` in linear light.
+pub fn over(top: Color, bottom: Color) -> Color {
+    let a_t = top.a.clamp(0.0, 1.0);
+    let a_b = bottom.a.clamp(0.0, 1.0);
+    let out_a = a_t + a_b * (1.0 - a_t);
+    if out_a <= 0.0 {
+        return Color::TRANSPARENT;
+    }
+    let t = top.into_linear();
+    let b = bottom.into_linear();
+    let part = |at: usize| ((t[at] * a_t + b[at] * a_b * (1.0 - a_t)) / out_a).clamp(0.0, 1.0);
+    Color::from_linear_rgba(part(0), part(1), part(2), out_a)
 }
 
 /// Bluecosm's own look
@@ -338,6 +371,7 @@ impl From<bluecosm_core::theme::palette::Palette> for Colors {
             shadow: c(p.shadow),
             sidebar: p.sidebar.map(c),
             glass: p.glass,
+            frosted: p.frosted,
             font: if p.font_name == FONT_NAME {
                 weights::fill(FONT_NAME);
                 FONT
@@ -390,10 +424,89 @@ impl Colors {
         self.glass < 1.0
     }
 
+    /// Background opacity (`0.0..=1.0`) currently active on this palette.
+    pub fn glass(self) -> f32 {
+        self.glass
+    }
+
+    /// Raw per-surface frosted glass toggles and shared glass alpha from the theme.
+    pub fn frosted(self) -> Frosted {
+        self.frosted
+    }
+
+    /// The background colour scaled by the active glass opacity.
+    pub fn glass_surface(self) -> Color {
+        self.surface.scale_alpha(self.glass)
+    }
+
+    /// Background opacity (`0.0..=1.0`) when frosted glass is applied to `target`, or `1.0` if off.
+    pub fn glass_for(self, target: GlassTarget) -> f32 {
+        let enabled = match target {
+            GlassTarget::Panel => self.frosted.panel,
+            GlassTarget::Applets => self.frosted.applets,
+            GlassTarget::System => self.frosted.system,
+            GlassTarget::Windows => self.frosted.windows,
+        };
+        if enabled {
+            self.frosted.alpha.clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    }
+
+    /// Applies the theme's frosted glass opacity and translucent control palette for `target`.
+    pub fn for_glass(self, target: GlassTarget) -> Self {
+        let glass = self.glass_for(target);
+        if glass < 1.0 {
+            Self { glass, ..self }.on_glass()
+        } else {
+            self.opaque()
+        }
+    }
+
+    /// Computes `(cover, blurs)` for a panel or dock combining its user `opacity` (`0.0..=1.0`)
+    /// with the theme's `frosted_panel` setting.
+    ///
+    /// When `frosted_panel` is on, `cover = opacity * glass_alpha` and blur is enabled whenever
+    /// `opacity > 0.0` and `cover < 1.0` so 0% panel opacity hides the bar completely without
+    /// leaving a floating blur box, while 0% glass opacity with >0% panel opacity gives clear blur.
+    pub fn panel_glass(self, opacity: f32) -> (f32, bool) {
+        let opacity = opacity.clamp(0.0, 1.0);
+        if self.frosted.panel {
+            let cover = (opacity * self.frosted.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+            let blurs = opacity > 0.0 && cover < 1.0;
+            (cover, blurs)
+        } else {
+            (opacity, false)
+        }
+    }
+
+    /// Applies translucent controls when a panel or dock background is semi-transparent
+    /// (from frosted glass or from its own opacity slider).
+    pub fn for_panel(self, opacity: f32) -> Self {
+        let (cover, _) = self.panel_glass(opacity);
+        if cover < 1.0 {
+            Self {
+                glass: cover,
+                ..self
+            }
+            .on_glass()
+        } else {
+            self.opaque()
+        }
+    }
+
+    /// Composites the border colour over `background` so iced's quad shader (which replaces the
+    /// fill with `border.color` along the 1 px edge) never drops a frosted glass border's alpha
+    /// below the fill alpha.
+    pub fn border_over(self, background: Color) -> Color {
+        over(self.line, background)
+    }
+
     /// The same on glass: what lies on it lets some of it through as well, so that it stays lighter
     /// or darker than whatever shows behind it.
     pub fn on_glass(self) -> Self {
-        if !self.is_glass() {
+        if !self.is_glass() || self.line.a < 1.0 {
             return self;
         }
         let over = |color, cover| see_through(color, self.surface, cover);
@@ -507,12 +620,14 @@ impl Colors {
         content: impl Into<Element<'a, M>>,
         radius: f32,
     ) -> container::Container<'a, M> {
+        let background = self.glass_surface();
+        let border_color = self.border_over(background);
         container(content)
             .clip(true)
             .style(move |_: &Theme| container::Style {
-                background: Some(self.surface.into()),
+                background: Some(background.into()),
                 border: Border {
-                    color: self.line,
+                    color: border_color,
                     width: 1.0,
                     radius: radius.into(),
                 },
@@ -601,10 +716,12 @@ impl Colors {
         side: tooltip::Position,
     ) -> Element<'a, M> {
         let words = container(self.words(name, SMALL, self.text)).padding([5, 9]);
+        let background = self.opaque().surface;
+        let border_color = self.border_over(background);
         let words = words.style(move |_: &Theme| container::Style {
-            background: Some(self.opaque().surface.into()),
+            background: Some(background.into()),
             border: Border {
-                color: self.line,
+                color: border_color,
                 width: 1.0,
                 radius: 8.0.into(),
             },
@@ -674,16 +791,17 @@ impl Colors {
                 .height(36);
             self.live(button, self.radius, None, link)
         });
+        let background = self.glass_surface();
         let back = Back {
-            color: self.surface,
-            line: self.line,
+            color: background,
+            line: self.border_over(background),
             shadow: self.menu_shadow(),
             radius: 12.0,
             gap: 0.0,
             spreads: true,
         };
         let rows = container(column(rows)).padding(4).width(220);
-        Slide::new(rows, progress, self.surface).back(back).into()
+        Slide::new(rows, progress, background).back(back).into()
     }
 
     pub(crate) fn mark<'a, M: 'a>(
@@ -775,7 +893,9 @@ impl Colors {
             spreads: false,
         };
         let own = container(rows).padding(4);
-        Slide::new(own, progress, self.surface).back(back).into()
+        Slide::new(own, progress, self.glass_surface())
+            .back(back)
+            .into()
     }
 
     /// The colours for a surface that lies on this one
@@ -854,7 +974,7 @@ impl Colors {
         .spacing(12)
         .align_y(Alignment::Center);
         let content = container(content).center_y(36).padding([0.0, INSET]);
-        Slide::new(content, shown, self.surface).into()
+        Slide::new(content, shown, self.glass_surface()).into()
     }
 
     /// A row with words and nothing to click
@@ -1114,5 +1234,68 @@ mod tests {
         let long = DARK.fit("Modern Mobile Mouse in the kitchen", TINY, ROOM);
         assert!(long.starts_with("Modern") && long.ends_with('…'));
         assert!(DARK.width(&long, TINY) <= ROOM);
+    }
+
+    #[test]
+    fn panel_glass_combines_frosted_and_opacity_cleanly() {
+        let mut kit = DARK;
+        kit.frosted = Frosted {
+            alpha: 0.6,
+            panel: false,
+            applets: true,
+            system: true,
+            windows: false,
+        };
+        // Frosted panel off: opacity works without blur
+        assert_eq!(kit.panel_glass(1.0), (1.0, false));
+        assert_eq!(kit.panel_glass(0.7), (0.7, false));
+        assert_eq!(kit.panel_glass(0.0), (0.0, false));
+
+        // Frosted panel on: multiplies opacity * alpha, never blurs at 0% panel opacity
+        kit.frosted.panel = true;
+        let (cover, blur) = kit.panel_glass(1.0);
+        assert!((cover - 0.6).abs() < 1e-5 && blur);
+        let (cover, blur) = kit.panel_glass(0.5);
+        assert!((cover - 0.3).abs() < 1e-5 && blur);
+        assert_eq!(kit.panel_glass(0.0), (0.0, false));
+
+        // Clear glass (0% glass opacity) with visible panel still blurs
+        kit.frosted.alpha = 0.0;
+        assert_eq!(kit.panel_glass(1.0), (0.0, true));
+        assert_eq!(kit.panel_glass(0.0), (0.0, false));
+
+        // Per-target glass respects individual toggles
+        kit.frosted.alpha = 0.5;
+        assert!((kit.glass_for(GlassTarget::Applets) - 0.5).abs() < 1e-5);
+        assert!((kit.glass_for(GlassTarget::System) - 0.5).abs() < 1e-5);
+        assert_eq!(kit.glass_for(GlassTarget::Windows), 1.0);
+    }
+
+    #[test]
+    fn on_glass_is_idempotent_and_border_over_preserves_alpha() {
+        let mut kit = DARK;
+        kit.frosted = Frosted {
+            alpha: 0.7,
+            panel: true,
+            applets: true,
+            system: true,
+            windows: true,
+        };
+        let glass = kit.for_glass(GlassTarget::Applets);
+        assert_eq!(glass.on_glass(), glass);
+        assert!(glass.line.a < 0.2);
+
+        let bg = glass.glass_surface();
+        let border = glass.border_over(bg);
+        assert!(
+            border.a >= bg.a,
+            "border alpha ({}) must not drop below glass fill alpha ({})",
+            border.a,
+            bg.a
+        );
+        assert_eq!(
+            over(Color::TRANSPARENT, Color::TRANSPARENT),
+            Color::TRANSPARENT
+        );
     }
 }

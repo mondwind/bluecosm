@@ -284,15 +284,16 @@ impl Bar {
     }
 
     pub fn program_menu(&self) -> Element<'_, super::Message> {
+        let kit = self.menu_kit;
         let mut rows = Vec::new();
         let open = self.tray.open.as_ref();
         if let Some((item, _)) = open.and_then(|open| self.tray.find(open))
             && !item.title.is_empty()
         {
-            rows.push(self.kit.menu_title(self.kit.shortened(&item.title, 240.0)));
+            rows.push(kit.menu_title(kit.shortened(&item.title, 240.0)));
         }
         rows.extend(self.program_rows(&self.tray.rows, 0.0));
-        self.framed(self.kit, rows)
+        self.framed(kit, rows)
     }
 
     fn program_rows<'a>(
@@ -300,7 +301,7 @@ impl Bar {
         rows: &'a [Row],
         indent: f32,
     ) -> Vec<Element<'a, super::Message>> {
-        let kit = self.kit;
+        let kit = self.menu_kit;
         let has_marks = rows.iter().any(|row| matches!(row.kind, Kind::Mark(_)));
         // Further in than the words of the row above them
         let inner = if has_marks { 26.0 + 16.0 } else { 16.0 };
@@ -322,7 +323,7 @@ impl Bar {
             shown.push(kit.program_row(&row.label, mark, more, indent, press));
             if let Some(progress) = more.filter(|more| *more > 0.0) {
                 let rows = column(self.program_rows(&row.rows, indent + inner));
-                let rows = Slide::new(rows, progress, kit.surface_color());
+                let rows = Slide::new(rows, progress, kit.glass_surface());
                 shown.push(rows.in_menu().into());
             }
         }

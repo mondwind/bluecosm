@@ -6,8 +6,9 @@ use std::{collections::HashMap, time::Instant};
 
 use bluecosm_core::desktop::dock::Edge;
 use bluecosm_ui::apps::Picture;
-use bluecosm_ui::kit::{Colors, Icon};
+use bluecosm_ui::kit::{Colors, Icon, over};
 use bluecosm_ui::motion::{Motion, mix, part};
+use bluecosm_ui::widgets::blur::{rounded_region, submit as submit_blur};
 use bluecosm_ui::widgets::switch::between;
 use iced::{
     Border, Color, Element, Event, Font, Length, Point, Rectangle, Renderer, Shadow, Size, Theme,
@@ -440,12 +441,23 @@ impl<M> Widget<M, Theme, Renderer> for Bar<M> {
         operation: &mut dyn Operation,
     ) {
         let bounds = layout.bounds();
+        let surface = bounds.size();
+        let plan = self.plan(surface);
         // Everything else lets clicks through to the windows behind it
-        let dock = self.plan(bounds.size()).hit(bounds.size());
-        let areas = [dock, self.way(bounds.size())];
+        let dock = plan.hit(surface);
+        let areas = [dock, self.way(surface)];
         let areas = areas.into_iter().filter(|area| area.width > 0.0);
         let areas = areas.filter_map(|area| area.to_add().ok());
         operation.custom(None, bounds, &mut InputRegionActions(areas.collect()));
+
+        let (_, blurs) = self.kit.panel_glass(self.opacity);
+        let regions = if blurs {
+            let (area, radius) = self.back_geometry(&plan, surface);
+            rounded_region(area, radius)
+        } else {
+            Vec::new()
+        };
+        submit_blur(operation, bounds, regions);
     }
 
     fn update(
@@ -606,7 +618,7 @@ impl<M> Widget<M, Theme, Renderer> for Bar<M> {
 }
 
 impl<M> Bar<M> {
-    fn draw_back(&self, renderer: &mut Renderer, plan: &Plan, surface: Size) {
+    fn back_geometry(&self, plan: &Plan, surface: Size) -> (Rectangle, border::Radius) {
         let kit = self.kit;
         let area = plan.whole(surface);
         let full = if kit.window_radius() >= 14.0 {
@@ -628,10 +640,19 @@ impl<M> Bar<M> {
             Edge::Left => border::left(outer).right(inner),
             Edge::Right => border::left(inner).right(outer),
         };
+        (area, radius)
+    }
+
+    fn draw_back(&self, renderer: &mut Renderer, plan: &Plan, surface: Size) {
+        let kit = self.kit;
+        let (area, radius) = self.back_geometry(plan, surface);
+        let (cover, _) = kit.panel_glass(self.opacity);
+        let fill_color = self.color.scale_alpha(cover);
+        let border_color = over(kit.line_color().scale_alpha(self.opacity), fill_color);
         let quad = Quad {
             bounds: area,
             border: Border {
-                color: kit.line_color().scale_alpha(self.opacity),
+                color: border_color,
                 width: 1.0,
                 radius,
             },
@@ -642,7 +663,7 @@ impl<M> Bar<M> {
             },
             ..Quad::default()
         };
-        renderer.fill_quad(quad, self.color.scale_alpha(self.opacity));
+        renderer.fill_quad(quad, fill_color);
     }
 
     fn draw_icon(&self, renderer: &mut Renderer, cell: &Cell, area: Rectangle, shown: f32) {

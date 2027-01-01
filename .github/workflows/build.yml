@@ -356,11 +356,14 @@ jobs:
       - name: Attest SBOM
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
-          COSIGN_EXPERIMENTAL: false
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
           DIGEST: ${{ steps.push-image.outputs.digest }}
         run: |
-          cosign attest -y --new-bundle-format=false --use-signing-config=false \
+          # Use cosign v3's default bundle format and TUF signing config (Rekor v2) so
+          # DSSE attestations only log the payload digest instead of POSTing the full
+          # multi-megabyte SPDX SBOM to Rekor v1 (which rejects oversized entries with 502).
+          # rpm-ostree only verifies the image signature above, not SBOM attestations.
+          cosign attest -y \
             --key env://COSIGN_PRIVATE_KEY \
             --predicate "${RUNNER_TEMP}/sbom.spdx.json" \
             --type spdxjson \

@@ -15,12 +15,12 @@ use iced::{
     border::Radius,
     touch, window,
 };
-use iced_exwlshell::{
-    BlurRegions, InputRegionActions, IntoRegionAction as _, reexport::BlurRegion,
-};
+use iced_exwlshell::{InputRegionActions, IntoRegionAction as _};
 
-use crate::kit::Colors;
+use crate::kit::{Colors, over};
 use crate::motion::{Pull, Side, Spring, mix, part, veil};
+use crate::widgets::blur::{rounded_region, scale_radius, scale_rect, submit as submit_blur};
+use crate::widgets::switch::between;
 use bluecosm_core::desktop::panel::{Applet, Edge, Menus, Place};
 
 /// The height of the islands
@@ -181,9 +181,20 @@ pub struct Island<'a, M> {
 #[derive(Debug, Clone, Copy)]
 pub struct Paint {
     pub surface: Color,
+    /// Border colour for the closed bar / strip (already translucent when `on_glass`)
     pub line: Color,
+    /// Border colour for an open applet menu (already translucent when `frosted_applets`)
+    pub menu_line: Color,
+    /// Panel background opacity slider (`0.0..=1.0`), used to fade panel borders at 0%
+    pub panel_opacity: f32,
     /// How much of the surface covers what is behind it while the island is closed
     pub cover: f32,
+    /// Whether the compositor blurs behind the closed bar / strip
+    pub blur: bool,
+    /// How much of the surface covers what is behind an open applet menu
+    pub menu_cover: f32,
+    /// Whether the compositor blurs behind an open applet menu
+    pub menu_blur: bool,
     /// The corners while it is open
     pub radius: f32,
 }
@@ -812,21 +823,60 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
             let grown: Vec<Rectangle> = hit.iter().map(|area| *area + lower).collect();
             hit.extend(grown);
         }
-        for (island, layout) in self.islands.iter().zip(layout.children()) {
-            if island.paint.cover < 1.0 && !island.open.is_out() && !island.items.is_empty() {
-                blurred.push(round_region(scaled(layout.bounds()), HEIGHT * scale / 2.0));
+        let state = tree.state.downcast_ref::<State>();
+        let mut add_blur = |area: Rectangle, radius: Radius| {
+            let Some(visible) = area.intersection(&bounds) else {
+                return;
+            };
+            blurred.extend(rounded_region(
+                scale_rect(visible, scale),
+                scale_radius(radius, scale),
+            ));
+        };
+        if setting.strip > 0.0
+            && let Some((strip_area, _)) = self.strip_rect(bounds)
+            && self
+                .islands
+                .iter()
+                .find(|it| it.place != Place::Middle)
+                .is_some_and(|it| it.paint.blur)
+        {
+            add_blur(strip_area, Radius::default());
+        }
+        let islands = self.islands.iter().zip(&state.menus);
+        for ((island, refit), layout) in islands.zip(layout.children()) {
+            let area = layout.bounds();
+            let paint = island.paint;
+            match self.outline(island, area, refit.row) {
+                Some(outline) => {
+                    if paint.blur && setting.strip < 1.0 && !island.items.is_empty() {
+                        add_blur(outline.row, self.corners(island.place, HEIGHT / 2.0));
+                    }
+                    if paint.menu_blur && outline.menu.width > 0.0 && outline.menu.height > 0.0 {
+                        add_blur(outline.menu, self.menu_corners(island, outline));
+                    }
+                }
+                None if !island.open.is_out() => {
+                    if paint.blur && setting.strip < 1.0 && !island.items.is_empty() {
+                        add_blur(area, self.corners(island.place, HEIGHT / 2.0));
+                    }
+                }
+                None => {
+                    let open = island.open.tall.min(1.0);
+                    let cover = mix(paint.cover, paint.menu_cover, open);
+                    let blurs = (paint.menu_blur || (paint.blur && open < 0.99)) && cover < 1.0;
+                    if blurs {
+                        let radius = mix(HEIGHT / 2.0, paint.radius, open);
+                        add_blur(area, self.corners(island.place, radius));
+                    }
+                }
             }
         }
         let hit = hit
             .into_iter()
             .filter_map(|area| scaled(area).to_add().ok());
         operation.custom(None, bounds, &mut InputRegionActions(hit.collect()));
-        let mut blurred: Vec<BlurRegion> = blurred.into_iter().flatten().collect();
-        if blurred.is_empty() {
-            // An empty list would leave the last one in place
-            blurred.push(BlurRegion::default());
-        }
-        operation.custom(None, bounds, &mut BlurRegions(blurred));
+        submit_blur(operation, bounds, blurred);
 
         let mut trees = tree.children.iter_mut();
         for (island, layout) in self.islands.iter_mut().zip(layout.children()) {
@@ -949,7 +999,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
     ) {
         let state = tree.state.downcast_ref::<State>();
         let bounds = layout.bounds();
-        self.draw_strip(renderer, bounds);
+        let layouts: Vec<Layout<'_>> = layout.children().collect();
+        self.draw_strip(renderer, bounds, &layouts, state);
 
         let cursor = self.pulled_in(layout, cursor);
         let mut order = self.order();
@@ -960,7 +1011,6 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
             starts.push(start);
             start += island.items.len() + island.extras.len() + usize::from(island.menu.is_some());
         }
-        let layouts: Vec<Layout<'_>> = layout.children().collect();
         for index in order {
             let island = &self.islands[index];
             if island.items.is_empty() && !self.setting.arranges {
@@ -980,9 +1030,29 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Islands<'_, M> {
                 continue;
             }
             // Its shadow reaches outside. The layer ends with the shadow, because Mesa's software
-            // drivers lose a back whose layer is as large as the window.
+            // drivers lose a back whose layer is as large as the window. When `square > 0`, clip
+            // at the screen edge so the shifted 1 px edge border stays cleanly outside the layer.
             let outline = self.outline(island, area, state.menus[index].row);
-            renderer.with_layer(area.expand(SHADOW), |renderer| match outline {
+            let mut layer = area.expand(SHADOW);
+            if self.setting.square > 0.0 {
+                match self.setting.edge {
+                    Edge::Top => {
+                        let cut = area.y - layer.y;
+                        if cut > 0.0 {
+                            layer.y = area.y;
+                            layer.height = (layer.height - cut).max(0.0);
+                        }
+                    }
+                    Edge::Bottom => {
+                        let end = area.y + area.height;
+                        let cut = layer.y + layer.height - end;
+                        if cut > 0.0 {
+                            layer.height = (layer.height - cut).max(0.0);
+                        }
+                    }
+                }
+            }
+            renderer.with_layer(layer, |renderer| match outline {
                 Some(outline) => self.draw_parts(renderer, island, outline),
                 None => self.draw_back(renderer, island, area),
             });
@@ -1177,15 +1247,12 @@ impl<M: Clone> Islands<'_, M> {
         }
     }
 
-    /// Draws the line behind all islands.
-    fn draw_strip(&self, renderer: &mut Renderer, bounds: Rectangle) {
+    /// Where the full-width strip sits when `setting.strip > 0`, and the y of its inner hairline.
+    fn strip_rect(&self, bounds: Rectangle) -> Option<(Rectangle, f32)> {
         let setting = self.setting;
         if setting.strip <= 0.0 {
-            return;
+            return None;
         }
-        let Some(island) = self.islands.iter().find(|it| it.place != Place::Middle) else {
-            return;
-        };
         let away = self.away();
         let height = HEIGHT + setting.gap;
         // It comes in from the edge of the screen
@@ -1197,22 +1264,117 @@ impl<M: Clone> Islands<'_, M> {
                 (y, y)
             }
         };
-        let surface = island.paint.surface.scale_alpha(island.paint.cover);
-        fill(
-            renderer,
+        Some((
             Rectangle {
                 y,
                 height,
                 ..bounds
             },
-            surface,
-        );
-        let line = Rectangle {
-            y: line_y,
-            height: 1.0,
-            ..bounds
+            line_y,
+        ))
+    }
+
+    /// Draws the line behind all islands, fading out under open `Menus::Whole` islands so
+    /// translucent panels never double-blend or draw a seam across the top of an open menu.
+    fn draw_strip(
+        &self,
+        renderer: &mut Renderer,
+        bounds: Rectangle,
+        layouts: &[Layout<'_>],
+        state: &State,
+    ) {
+        let Some((strip, line_y)) = self.strip_rect(bounds) else {
+            return;
         };
-        fill(renderer, line, island.paint.line);
+        let Some(island) = self.islands.iter().find(|it| it.place != Place::Middle) else {
+            return;
+        };
+        let surface = island.paint.surface.scale_alpha(island.paint.cover);
+        let border = island.paint.line.scale_alpha(island.paint.panel_opacity);
+
+        // Open `Menus::Whole` islands draw their own full background over the strip row.
+        let mut cutouts: Vec<(f32, f32, f32)> = self
+            .islands
+            .iter()
+            .zip(&state.menus)
+            .zip(layouts)
+            .filter_map(|((island, refit), layout)| {
+                let area = layout.bounds();
+                if island.open.is_out() && self.outline(island, area, refit.row).is_none() {
+                    let open = island.open.tall.min(1.0);
+                    Some((
+                        area.x.max(bounds.x),
+                        (area.x + area.width).min(bounds.x + bounds.width),
+                        open,
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        cutouts.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        let mut draw_span = |x0: f32, x1: f32, share: f32| {
+            let width = x1 - x0;
+            if width <= 0.0 || share <= 0.0 {
+                return;
+            }
+            fill(
+                renderer,
+                Rectangle {
+                    x: x0,
+                    width,
+                    ..strip
+                },
+                surface.scale_alpha(share),
+            );
+            fill(
+                renderer,
+                Rectangle {
+                    x: x0,
+                    y: line_y,
+                    width,
+                    height: 1.0,
+                },
+                border.scale_alpha(share),
+            );
+        };
+
+        let mut cursor = bounds.x;
+        let end = bounds.x + bounds.width;
+        for (x0, x1, open) in cutouts {
+            if x0 > cursor {
+                draw_span(cursor, x0, 1.0);
+            }
+            let span_start = x0.max(cursor);
+            if x1 > span_start {
+                draw_span(span_start, x1, (1.0 - open).clamp(0.0, 1.0));
+                cursor = x1;
+            }
+        }
+        if cursor < end {
+            draw_span(cursor, end, 1.0);
+        }
+    }
+
+    /// Extends the screen-edge side of `area` outward by `self.setting.square` so the 1 px
+    /// screen-edge border sits outside the clipped layer instead of needing a double-alpha patch.
+    fn joined_bounds(&self, area: Rectangle) -> Rectangle {
+        let shift = self.setting.square;
+        if shift <= 0.0 {
+            return area;
+        }
+        match self.setting.edge {
+            Edge::Top => Rectangle {
+                y: area.y - shift,
+                height: area.height + shift,
+                ..area
+            },
+            Edge::Bottom => Rectangle {
+                height: area.height + shift,
+                ..area
+            },
+        }
     }
 
     fn draw_back(&self, renderer: &mut Renderer, island: &Island<'_, M>, area: Rectangle) {
@@ -1222,11 +1384,18 @@ impl<M: Clone> Islands<'_, M> {
         let radius = mix(closed, paint.radius, open);
         // On the line, islands have no background of their own until they open
         let own = (1.0 - self.setting.strip).max(open);
-        let cover = mix(paint.cover, 1.0, open) * own;
+        if own <= 0.0 {
+            return;
+        }
+        let cover = mix(paint.cover, paint.menu_cover, open) * own;
+        let fill_color = paint.surface.scale_alpha(cover);
+        let closed_line = paint.line.scale_alpha(paint.panel_opacity);
+        let raw_line = between(closed_line, paint.menu_line, open).scale_alpha(own);
+        let border_color = over(raw_line, fill_color);
         let quad = Quad {
-            bounds: area,
+            bounds: self.joined_bounds(area),
             border: iced::Border {
-                color: paint.line.scale_alpha(own),
+                color: border_color,
                 width: 1.0,
                 radius: self.corners(island.place, radius),
             },
@@ -1237,26 +1406,7 @@ impl<M: Clone> Islands<'_, M> {
             },
             ..Quad::default()
         };
-        renderer.fill_quad(quad, paint.surface.scale_alpha(cover));
-        self.draw_joint(renderer, area, paint.surface.scale_alpha(cover));
-    }
-
-    /// Notches have no line where they join the edge of the screen.
-    fn draw_joint(&self, renderer: &mut Renderer, area: Rectangle, surface: Color) {
-        if self.setting.square <= 0.0 {
-            return;
-        }
-        let y = match self.setting.edge {
-            Edge::Top => area.y,
-            Edge::Bottom => area.y + area.height - 1.0,
-        };
-        let edge = Rectangle {
-            y,
-            height: 1.0,
-            x: area.x + 1.0,
-            width: area.width - 2.0,
-        };
-        fill(renderer, edge, surface.scale_alpha(self.setting.square));
+        renderer.fill_quad(quad, fill_color);
     }
 
     /// The corners of a menu that is a piece of its own
@@ -1291,35 +1441,46 @@ impl<M: Clone> Islands<'_, M> {
 
         // A row on the line has no background of its own
         let own = 1.0 - self.setting.strip;
-        let cover = mix(paint.cover, 1.0, island.open.wide);
-        let surface = paint.surface.scale_alpha(cover);
         let shadow = Shadow {
             color: self.colors.shadow_color().scale_alpha(open),
             offset: Vector::new(0.0, 12.0),
             blur_radius: 32.0,
         };
-        let part = |bounds, radius, own: f32, shadow| Quad {
-            bounds,
-            border: iced::Border {
-                color: paint.line.scale_alpha(own),
-                width: 1.0,
-                radius,
-            },
-            shadow,
-            ..Quad::default()
-        };
 
         let menu_corners = self.menu_corners(island, outline);
         if menu.height > 0.0 {
-            renderer.fill_quad(part(menu, menu_corners, 1.0, shadow), surface);
+            let menu_fill = paint.surface.scale_alpha(paint.menu_cover);
+            let menu_quad = Quad {
+                bounds: menu,
+                border: iced::Border {
+                    color: over(paint.menu_line, menu_fill),
+                    width: 1.0,
+                    radius: menu_corners,
+                },
+                shadow,
+                ..Quad::default()
+            };
+            renderer.fill_quad(menu_quad, menu_fill);
         }
-        let row_shadow = Shadow {
-            color: shadow.color.scale_alpha(own),
-            ..shadow
-        };
-        let row_quad = part(row, self.corners(island.place, closed), own, row_shadow);
-        renderer.fill_quad(row_quad, surface.scale_alpha(own));
-        self.draw_joint(renderer, row, surface.scale_alpha(own));
+        if own > 0.0 {
+            let row_fill = paint.surface.scale_alpha(paint.cover * own);
+            let row_border = over(paint.line.scale_alpha(paint.panel_opacity * own), row_fill);
+            let row_shadow = Shadow {
+                color: shadow.color.scale_alpha(own * paint.panel_opacity),
+                ..shadow
+            };
+            let row_quad = Quad {
+                bounds: self.joined_bounds(row),
+                border: iced::Border {
+                    color: row_border,
+                    width: 1.0,
+                    radius: self.corners(island.place, closed),
+                },
+                shadow: row_shadow,
+                ..Quad::default()
+            };
+            renderer.fill_quad(row_quad, row_fill);
+        }
     }
 
     fn draw_content(
@@ -1397,11 +1558,19 @@ impl<M: Clone> Islands<'_, M> {
                 let Some(visible) = extras_area.intersection(&bounds) else {
                     continue;
                 };
-                let cover = island.paint.surface.scale_alpha(1.0 - shown);
+                let row_alpha = match outline {
+                    Some(_) => island.paint.cover,
+                    None => mix(
+                        island.paint.cover,
+                        island.paint.menu_cover,
+                        island.open.tall.min(1.0),
+                    ),
+                };
+                let cover = island.paint.surface.scale_alpha(row_alpha * (1.0 - shown));
                 renderer.with_layer(visible, |renderer| {
                     content.draw(tree, renderer, theme, style, layout, cursor, &visible);
                 });
-                if shown < 1.0 {
+                if shown < 1.0 && row_alpha > 0.0 {
                     renderer.with_layer(visible, |renderer| fill(renderer, visible, cover));
                 }
                 continue;
@@ -1417,7 +1586,7 @@ impl<M: Clone> Islands<'_, M> {
                 fill(renderer, line, island.paint.line);
             }
             if dragged.is_some_and(|drag| drag.applet == item.applet) {
-                let veil = island.paint.surface.scale_alpha(0.7);
+                let veil = island.paint.surface.scale_alpha(island.paint.cover * 0.7);
                 renderer.with_layer(area, |renderer| fill(renderer, bounds, veil));
             }
         }
@@ -1491,7 +1660,7 @@ impl<M: Clone> Islands<'_, M> {
         state: &State,
     ) {
         let area = layout.bounds();
-        let surface = island.paint.surface;
+        let surface = island.paint.surface.scale_alpha(island.paint.menu_cover);
         let rest = island.items.len() + island.extras.len();
         let Some(((menu, ..), menu_layout)) = island.menu.as_ref().zip(layout.children().nth(rest))
         else {
@@ -1648,7 +1817,13 @@ impl<M: Clone> Islands<'_, M> {
                     },
                     ..Quad::default()
                 };
-                renderer.fill_quad(quad, island.paint.surface);
+                renderer.fill_quad(
+                    quad,
+                    island
+                        .paint
+                        .surface
+                        .scale_alpha(island.paint.cover.max(0.85)),
+                );
                 let way = drag.at - bounds.center();
                 let tree = &tree.children[index + place];
                 renderer.with_layer(back, |renderer| {
@@ -1670,32 +1845,6 @@ fn fill(renderer: &mut Renderer, bounds: Rectangle, color: Color) {
         ..Quad::default()
     };
     renderer.fill_quad(quad, color);
-}
-
-/// An area with round ends, in rows
-fn round_region(area: Rectangle, radius: f32) -> Vec<BlurRegion> {
-    let radius = radius.round() as i32;
-    let [x, y, width, height] = [area.x, area.y, area.width, area.height].map(|it| it as i32);
-    let mut region = vec![BlurRegion {
-        x,
-        y: y + radius,
-        width,
-        height: (height - 2 * radius).max(0),
-    }];
-    for row in 0..radius {
-        let up = radius as f32 - row as f32 - 0.5;
-        let radius = radius as f32;
-        let inset = (radius - (radius * radius - up * up).sqrt()).round() as i32;
-        for y in [y + row, y + height - 1 - row] {
-            region.push(BlurRegion {
-                x: x + inset,
-                y,
-                width: width - 2 * inset,
-                height: 1,
-            });
-        }
-    }
-    region
 }
 
 impl<'a, M: Clone + 'a> From<Islands<'a, M>> for Element<'a, M> {
@@ -1763,7 +1912,7 @@ mod tests {
     #[test]
     fn a_blurred_area_has_round_ends() {
         let area = Rectangle::new(Point::new(8.0, 8.0), Size::new(100.0, 34.0));
-        let region = round_region(area, 17.0);
+        let region = rounded_region(area, Radius::from(17.0));
         let first = region.iter().find(|part| part.y == 8).unwrap();
         assert!(first.x > 14 && first.width < 90);
         assert!(region.iter().all(|part| part.y >= 8 && part.y < 42));

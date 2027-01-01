@@ -418,7 +418,7 @@ impl Menu {
                 (icon, cell.label(), Message::Move(cell))
             });
             let tray = column![kit.separator(), kit.tray(spare)];
-            let tray = Slide::new(tray, spare_shown, kit.surface_color());
+            let tray = Slide::new(tray, spare_shown, kit.glass_surface());
             spare_tray = Some(tray.in_menu().into());
         }
         groups.extend(self.lines(kit));

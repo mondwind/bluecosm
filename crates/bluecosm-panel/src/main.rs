@@ -43,7 +43,7 @@ use bluecosm_core::locale::region::{Formats, Languages};
 use bluecosm_core::single;
 use bluecosm_core::watch::{self, Part as Setup};
 use bluecosm_ui::apps::Picture;
-use bluecosm_ui::kit::{self, Colors};
+use bluecosm_ui::kit::{self, Colors, GlassTarget};
 use bluecosm_ui::motion::Motion;
 use bluecosm_ui::services::desk::{self, Asking, Desk, Wish};
 use bluecosm_ui::services::notify;
@@ -51,6 +51,7 @@ use bluecosm_ui::services::quick_menu::{self, Menu};
 use bluecosm_ui::services::seat;
 use bluecosm_ui::services::sound::Direction;
 use bluecosm_ui::themes;
+use bluecosm_ui::widgets::blur::BlurFrame;
 use bluecosm_ui::widgets::hub::Tab;
 use bluecosm_ui::widgets::islands::{self, Islands, Open, Setting, Unfold};
 use iced::{
@@ -141,7 +142,10 @@ impl Screen {
 struct Bar {
     receiver: ShellReceiver,
     panel: Panel,
+    /// Palette for the panel bar itself (respects `frosted_panel` and panel opacity)
     kit: Colors,
+    /// Palette for open applet menus, hub, and arranging tray (respects `frosted_applets`)
+    menu_kit: Colors,
     hub: hub::Hub,
     pointing: pointing::Pointing,
     screens: Vec<Screen>,
@@ -344,6 +348,7 @@ impl Bar {
         let mut bar = Self {
             receiver,
             kit: kit::colors(true),
+            menu_kit: kit::colors(true),
             hub: hub::Hub::new(),
             pointing: pointing::Pointing::default(),
             screens: Vec::new(),
@@ -547,7 +552,10 @@ impl Bar {
             Appearance::Light => false,
             Appearance::Dark => true,
         };
-        self.kit = themes::look(dark).opaque();
+        let base = themes::look(dark);
+        let opacity = self.panel.opacity as f32 / 100.0;
+        self.kit = base.for_panel(opacity);
+        self.menu_kit = base.for_glass(GlassTarget::Applets);
     }
 
     fn read_time(&mut self) {
@@ -1208,7 +1216,9 @@ impl Bar {
                 Edge::Top => (iced::padding::top(below), iced::Top),
                 Edge::Bottom => (iced::padding::bottom(below), iced::Bottom),
             };
-            let tray = iced::widget::opaque(self.arranging());
+            let tray = BlurFrame::new(self.arranging(), 14.0, self.menu_kit.is_glass())
+                .scale(self.panel.size.scale());
+            let tray = iced::widget::opaque(tray);
             let tray = container(tray).padding(padding);
             content = content.push(
                 tray.center_x(Length::Fill)

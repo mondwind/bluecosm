@@ -87,7 +87,7 @@ impl Bar {
 
     /// What is below the panel while it is arranged
     pub fn arranging(&self) -> Element<'_, Message> {
-        let kit = self.kit;
+        let kit = self.menu_kit;
         let mut parts = Vec::new();
         let title = match self.chosen {
             Some(applet) => {

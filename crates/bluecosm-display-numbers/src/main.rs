@@ -9,7 +9,7 @@ use std::{
 
 use bluecosm_core::config::DARK_MODE;
 use bluecosm_core::single;
-use bluecosm_ui::kit::{self, Colors};
+use bluecosm_ui::kit::{self, Colors, GlassTarget};
 use bluecosm_ui::motion::Motion;
 use bluecosm_ui::themes;
 use iced::{Color, Element, Subscription, Task, Theme, window};
@@ -78,7 +78,7 @@ impl Numbers {
         let mut shown = Motion::new(0.0, 200);
         shown.go(1.0, now);
         let mut numbers = Self {
-            kit: themes::look(DARK_MODE.read()).opaque(),
+            kit: themes::look(DARK_MODE.read()).for_glass(GlassTarget::System),
             numbers: HashMap::new(),
             shown,
             now,

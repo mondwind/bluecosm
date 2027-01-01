@@ -7,6 +7,7 @@ use bluecosm_core::desktop::dock::Edge;
 use bluecosm_ui::kit::{Colors, Icon};
 use bluecosm_ui::motion::{Motion, Pull, Spring};
 use bluecosm_ui::services::desk::Window;
+use bluecosm_ui::widgets::blur::BlurFrame;
 use iced::{
     Border, Color, ContentFit, Element, Length, Point, Rectangle, Shadow, Size, Theme, Vector,
     border,
@@ -167,14 +168,16 @@ impl Peek {
         };
         let height = self.height.at(now);
         let radius = most.min(height / 2.0);
-        container(content)
+        let background = kit.glass_surface().scale_alpha(shown);
+        let border_color = kit.border_over(kit.glass_surface()).scale_alpha(shown);
+        let card = container(content)
             .width(self.width.at(now))
             .height(height)
             .clip(true)
             .style(move |_: &Theme| container::Style {
-                background: Some(kit.surface_color().scale_alpha(shown).into()),
+                background: Some(background.into()),
                 border: Border {
-                    color: kit.line_color().scale_alpha(shown),
+                    color: border_color,
                     width: 1.0,
                     radius: radius.into(),
                 },
@@ -184,8 +187,8 @@ impl Peek {
                     blur_radius: 20.0,
                 },
                 ..container::Style::default()
-            })
-            .into()
+            });
+        BlurFrame::new(card, radius, kit.is_glass() && shown > 0.05).into()
     }
 
     fn tile(&self, kit: Colors, window: &Window, shown: f32) -> Element<'_, Message> {
