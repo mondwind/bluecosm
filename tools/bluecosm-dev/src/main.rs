@@ -59,7 +59,8 @@ fn run_app(
     let vm_poll_in_flight = Arc::new(AtomicBool::new(false));
     let mut app = App::new(repo.clone());
 
-    spawn_refresh(&repo, tx.clone());
+    let vm_gen = app.next_vm_generation();
+    spawn_refresh(&repo, tx.clone(), vm_gen);
     let mut last_tick = Instant::now();
     let mut last_vm_poll = Instant::now();
 
@@ -83,7 +84,8 @@ fn run_app(
                     };
                     app.push_log(!success, format!("── {summary} ──"));
                     app.set_banner(success, summary);
-                    spawn_refresh(&app.repo, tx.clone());
+                    let vm_gen = app.next_vm_generation();
+                    spawn_refresh(&app.repo, tx.clone(), vm_gen);
                 }
                 Event::WorktreesLoaded(wts) => {
                     app.worktrees = wts;
@@ -99,23 +101,16 @@ fn run_app(
                         app.pr_error = Some(err);
                     }
                 },
-                Event::VmsLoaded(res) => match res {
-                    Ok(vms) => {
-                        app.vm_error = None;
-                        app.vms = vms;
-                        app.clamp_selections();
-                    }
-                    Err(err) => {
-                        app.vm_error = Some(err);
-                    }
-                },
+                Event::VmsLoaded { generation, res } => {
+                    app.apply_vms_loaded(generation, res);
+                }
                 Event::VmStatesPolled(states) => {
                     let (needs_full, transitions) = app.apply_polled_vm_states(&states);
                     for msg in transitions {
                         app.push_log(false, msg);
                     }
                     if needs_full {
-                        spawn_vm_refresh(&app.repo, tx.clone());
+                        spawn_vm_refresh(&app.repo, tx.clone(), app.vm_generation);
                     }
                 }
                 Event::ArtifactsLoaded(arts) => {
@@ -145,7 +140,8 @@ fn run_app(
             };
             app.push_log(!success, format!("── {summary} ──"));
             app.set_banner(success, summary);
-            spawn_refresh(&app.repo, tx.clone());
+            let vm_gen = app.next_vm_generation();
+            spawn_refresh(&app.repo, tx.clone(), vm_gen);
         }
 
         terminal.draw(|f| ui::draw(f, &app))?;
@@ -695,7 +691,8 @@ fn handle_key(
                 false,
                 "Refreshing worktrees, PRs, VMs, artifacts, and CI runs...".into(),
             );
-            spawn_refresh(&app.repo, tx.clone());
+            let vm_gen = app.next_vm_generation();
+            spawn_refresh(&app.repo, tx.clone(), vm_gen);
             return;
         }
         KeyCode::Up | KeyCode::Char('k') => {

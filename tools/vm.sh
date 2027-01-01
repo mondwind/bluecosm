@@ -652,29 +652,37 @@ extract_preview_bin() {
     local bin_name=$1 image_ref=$2 container_path=$3 stamp_name=$4
     local cache_dir="${repo}/output/.preview-bin"
     local target="${cache_dir}/${bin_name}"
-    local stamp="${cache_dir}/.${stamp_name}.id"
+    local stamp="${cache_dir}/.${bin_name}.id"
     local img_id=""
     img_id=$(podman image inspect --format '{{.Id}}' "${image_ref}" 2>/dev/null || true)
     [[ -n "${img_id}" ]] || return 1
 
+    local expected_stamp="${stamp_name}:${img_id}"
     mkdir -p "${cache_dir}"
-    if [[ -x "${target}" && -f "${stamp}" && "$(<"${stamp}")" == "${img_id}" ]]; then
+    if [[ -x "${target}" && -f "${stamp}" && "$(<"${stamp}")" == "${expected_stamp}" ]]; then
         echo "${target}"
         return 0
     fi
 
-    local cid="" tmp=""
-    cid=$(podman create "${image_ref}" /bin/true 2>/dev/null) || return 1
-    tmp="${target}.tmp.$$"
-    if ! podman cp "${cid}:${container_path}" "${tmp}" 2>/dev/null; then
-        podman rm -f "${cid}" >/dev/null 2>&1 || true
-        rm -f "${tmp}"
-        return 1
-    fi
-    podman rm -f "${cid}" >/dev/null 2>&1 || true
-    chmod 755 "${tmp}"
-    mv -f "${tmp}" "${target}"
-    printf '%s' "${img_id}" >"${stamp}"
+    # Subshell scopes the EXIT trap so cid and tmp are always cleaned up on error or signal.
+    (
+        cid=""
+        tmp="${target}.tmp.$$"
+        # shellcheck disable=SC2329 # invoked by trap
+        cleanup_extract() {
+            rm -f "${tmp}"
+            [[ -n "${cid}" ]] && podman rm -f "${cid}" >/dev/null 2>&1 || true
+        }
+        trap cleanup_extract EXIT
+        trap 'cleanup_extract; exit 130' INT
+        trap 'cleanup_extract; exit 143' TERM
+
+        cid=$(podman create "${image_ref}" /bin/true 2>/dev/null) || exit 1
+        podman cp "${cid}:${container_path}" "${tmp}" 2>/dev/null || exit 1
+        chmod 755 "${tmp}"
+        mv -f "${tmp}" "${target}"
+        printf '%s' "${expected_stamp}" >"${stamp}"
+    ) || return 1
     echo "${target}"
 }
 
@@ -863,7 +871,13 @@ preview_nested() {
     local target=$1 wt=$2 locale=$3 settings_page=$4
     local host_runtime="${XDG_RUNTIME_DIR:-/run/user/${UID}}"
     local host_wl="${WAYLAND_DISPLAY:-}"
-    [[ -n "${host_wl}" && -S "${host_runtime}/${host_wl}" ]] ||
+    local host_wl_path=""
+    if [[ "${host_wl}" == /* ]]; then
+        host_wl_path="${host_wl}"
+    elif [[ -n "${host_wl}" ]]; then
+        host_wl_path="${host_runtime}/${host_wl}"
+    fi
+    [[ -n "${host_wl_path}" && -S "${host_wl_path}" ]] ||
         die "nested preview requires a Wayland session (WAYLAND_DISPLAY is unset or missing)"
 
     local comp_bin bg_bin=""
@@ -916,15 +930,19 @@ preview_nested() {
         if [[ -n "${_preview_priv:-}" ]]; then
             pkill -f "XDG_RUNTIME_DIR=${_preview_priv}" 2>/dev/null || true
         fi
-        [[ -n "${_preview_env_file:-}" ]] && rm -f "${_preview_env_file}"
+        if [[ -n "${_preview_comp_pid:-}" && -n "${_preview_env_file:-}" ]] &&
+            grep -qxF "PREVIEW_COMP_PID=${_preview_comp_pid}" "${_preview_env_file}" 2>/dev/null; then
+            rm -f "${_preview_env_file}"
+        fi
         [[ -n "${_preview_priv:-}" ]] && rm -rf "${_preview_priv}"
         [[ -n "${_preview_cfg_dir:-}" ]] && rm -rf "${_preview_cfg_dir}"
     }
-    trap cleanup_preview EXIT INT TERM
+    trap cleanup_preview EXIT
+    trap 'cleanup_preview; exit 130' INT
+    trap 'cleanup_preview; exit 143' TERM
 
     local priv="${_preview_priv}" cfg_dir="${_preview_cfg_dir}" env_file="${_preview_env_file}"
 
-    ln -s "${host_runtime}/${host_wl}" "${priv}/${host_wl}"
     local sock
     for sock in bus pipewire-0 pulse; do
         [[ -e "${host_runtime}/${sock}" ]] && ln -s "${host_runtime}/${sock}" "${priv}/${sock}"
@@ -933,7 +951,7 @@ preview_nested() {
     prepare_preview_config "${wt}" "${cfg_dir}"
 
     echo "preview: starting nested cosmic-comp..."
-    XDG_RUNTIME_DIR="${priv}" WAYLAND_DISPLAY="${host_wl}" XDG_CONFIG_HOME="${cfg_dir}" \
+    XDG_RUNTIME_DIR="${priv}" WAYLAND_DISPLAY="${host_wl_path}" XDG_CONFIG_HOME="${cfg_dir}" \
         "${comp_bin}" --no-xwayland >/dev/null 2>&1 &
     _preview_comp_pid=$!
 
@@ -945,7 +963,7 @@ preview_nested() {
         for s in "${priv}"/wayland-*; do
             [[ -S "${s}" ]] || continue
             b=$(basename "${s}")
-            [[ "${b}" == "${host_wl}" || "${b}" == *.lock ]] && continue
+            [[ "${b}" == *.lock ]] && continue
             nested_wl="${b}"
             break 2
         done
@@ -1257,7 +1275,14 @@ stop_vm() {
         esac
         shift
     done
-    if ! exists || ! running; then
+    if ! exists; then
+        rm -f "${dir}/overlay"
+        echo "VM '${name}' is already shut off."
+        return 0
+    fi
+    local state=""
+    state=$(virsh domstate "${name}") || die "failed to query state for VM '${name}'"
+    if [[ "${state}" == "shut off" ]]; then
         rm -f "${dir}/overlay"
         echo "VM '${name}' is already shut off."
         return 0
@@ -1268,11 +1293,20 @@ stop_vm() {
         echo "VM '${name}' forced off."
         return 0
     fi
-    virsh shutdown "${name}"
+    if [[ "${state}" == "paused" ]]; then
+        die "VM '${name}' is paused (pass --force to power it off)"
+    fi
+    if [[ "${state}" != "in shutdown" ]]; then
+        virsh shutdown "${name}"
+    fi
     local deadline=$((SECONDS + 60))
-    while running; do
+    while true; do
+        state=$(virsh domstate "${name}") || die "failed to query state for VM '${name}'"
+        if [[ "${state}" == "shut off" ]]; then
+            break
+        fi
         if ((SECONDS >= deadline)); then
-            echo "vm: '${name}' is still shutting down after 60s (pass --force to power off)." >&2
+            echo "vm: '${name}' is still '${state}' after 60s (pass --force to power off)." >&2
             return 1
         fi
         sleep 1

@@ -6,7 +6,7 @@ host's. This overrides the global rule, for this repo only.
 
 - Quick checks: `just check` and `just lint`.
 - Fast dev workbench (ratatui TUI): `just dev` (worktrees, remote PRs, VMs, local UI preview).
-- Instant UI preview without a VM (~2s): `just preview [target]` (`desktop`, `panel`, `hub`, `dock`, `launcher`, `quick-menu`, `lock`, `display-numbers`, or any `bluecosm-settings` page).
+- Instant UI preview without a VM (~2s): `just preview [target]` (`desktop`, `panel`, `hub`, `dock`, `launcher`, `quick-menu`, `lock`, `display-numbers`, or a `bluecosm-settings` page; for settings pages that share shell names, pass `just preview settings:panel` or `just preview --settings panel`).
 - Fast live VM iteration (~5-20s): `just vm-sync` (incremental Rust build + `bootc usr-overlay`).
 - Remote PR testing: `just vm-pr <num>` (auto-selects fast sync vs full build in a managed worktree).
 - VM hygiene: `just vm-list` and `just vm-prune` (`--all` to include shut-off default VM).

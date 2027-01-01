@@ -52,7 +52,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Modal::Help => draw_help_modal(frame, area),
         Modal::Confirm(action) => draw_confirm_modal(frame, action, area),
         Modal::PagePicker { filter, selected } => {
-            draw_page_picker_modal(frame, filter, *selected, area);
+            draw_page_picker_modal(frame, filter, *selected, app.preview_nested_settings, area);
         }
     }
 }
@@ -1203,7 +1203,13 @@ fn draw_confirm_modal(frame: &mut Frame, action: &ConfirmAction, area: Rect) {
     );
 }
 
-fn draw_page_picker_modal(frame: &mut Frame, filter: &str, selected: usize, area: Rect) {
+fn draw_page_picker_modal(
+    frame: &mut Frame,
+    filter: &str,
+    selected: usize,
+    nested_settings: bool,
+    area: Rect,
+) {
     let popup = centered_rect(66, 18, area);
     frame.render_widget(Clear, popup);
 
@@ -1213,6 +1219,7 @@ fn draw_page_picker_modal(frame: &mut Frame, filter: &str, selected: usize, area
         .map(|t| {
             let (badge, badge_col) = match t.kind {
                 PreviewKind::Shell => ("[nested] ", GREEN),
+                PreviewKind::Settings if nested_settings => ("[nested] ", INDIGO),
                 PreviewKind::Settings => ("[window] ", ACCENT),
             };
             ListItem::new(Line::from(vec![

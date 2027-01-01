@@ -120,6 +120,7 @@ pub struct App {
     pub vms: Vec<VmEntry>,
     pub vm_error: Option<String>,
     pub vm_idx: usize,
+    pub vm_generation: u64,
 
     // Preview Studio
     pub preview_col: PreviewColumn,
@@ -165,6 +166,7 @@ impl App {
             vms: Vec::new(),
             vm_error: None,
             vm_idx: 0,
+            vm_generation: 0,
             preview_col: PreviewColumn::Page,
             preview_wt_idx: 0,
             preview_page_idx: 0,
@@ -246,6 +248,29 @@ impl App {
         }
     }
 
+    /// Advance the VM generation before starting a full VM refresh or applying a poll update.
+    pub fn next_vm_generation(&mut self) -> u64 {
+        self.vm_generation = self.vm_generation.wrapping_add(1);
+        self.vm_generation
+    }
+
+    /// Apply a full VM metadata snapshot only if no newer poll or refresh has superseded it.
+    pub fn apply_vms_loaded(&mut self, generation: u64, res: Result<Vec<VmEntry>, String>) {
+        if generation < self.vm_generation {
+            return;
+        }
+        match res {
+            Ok(vms) => {
+                self.vm_error = None;
+                self.vms = vms;
+                self.clamp_selections();
+            }
+            Err(err) => {
+                self.vm_error = Some(err);
+            }
+        }
+    }
+
     /// Reconcile a fast `virsh list --all` poll against known VMs.
     /// Returns `(needs_full_refresh, transition_messages)`.
     pub fn apply_polled_vm_states(&mut self, polled: &[(String, String)]) -> (bool, Vec<String>) {
@@ -284,6 +309,10 @@ impl App {
                 needs_full_refresh = true;
                 break;
             }
+        }
+
+        if needs_full_refresh {
+            self.next_vm_generation();
         }
 
         (needs_full_refresh, transitions)
@@ -474,6 +503,42 @@ mod tests {
         // Subsequent unchanged poll should not trigger another refresh.
         let (refresh2, msgs2) =
             app.apply_polled_vm_states(&[("bluecosm".into(), "shut off".into())]);
+        assert!(!refresh2);
+        assert!(msgs2.is_empty());
+    }
+
+    #[test]
+    fn ignores_stale_vms_loaded_after_newer_poll() {
+        let mut app = App::new(PathBuf::from("/tmp"));
+        let make_vm = |state: &str| VmEntry {
+            name: "bluecosm".into(),
+            state: state.into(),
+            dir: "/tmp/vm".into(),
+            port: "2222".into(),
+            size_bytes: 1024,
+            size_human: "1K".into(),
+            revision: "main abc1234".into(),
+            overlay: String::new(),
+            updated_at: "2027-01-01 20:00".into(),
+        };
+
+        let gen1 = app.next_vm_generation();
+        app.apply_vms_loaded(gen1, Ok(vec![make_vm("paused")]));
+        assert_eq!(app.vms[0].state, "paused");
+
+        // Poll observes transition paused -> running and advances vm_generation.
+        let (refresh, msgs) = app.apply_polled_vm_states(&[("bluecosm".into(), "running".into())]);
+        assert!(refresh);
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(app.vms[0].state, "running");
+
+        // A stale refresh started at gen1 finishes late with "paused" and must be discarded.
+        app.apply_vms_loaded(gen1, Ok(vec![make_vm("paused")]));
+        assert_eq!(app.vms[0].state, "running");
+
+        // The next poll sees no change and does not duplicate the transition log.
+        let (refresh2, msgs2) =
+            app.apply_polled_vm_states(&[("bluecosm".into(), "running".into())]);
         assert!(!refresh2);
         assert!(msgs2.is_empty());
     }

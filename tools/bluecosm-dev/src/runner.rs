@@ -26,7 +26,10 @@ pub enum Event {
     },
     WorktreesLoaded(Vec<Worktree>),
     PrsLoaded(Result<Vec<PullRequest>, String>),
-    VmsLoaded(Result<Vec<VmEntry>, String>),
+    VmsLoaded {
+        generation: u64,
+        res: Result<Vec<VmEntry>, String>,
+    },
     VmStatesPolled(Vec<(String, String)>),
     ArtifactsLoaded(Vec<DiskArtifact>),
     CiRunsLoaded(Result<Vec<CiRun>, String>),
@@ -88,7 +91,7 @@ impl ActiveProcess {
 }
 
 /// Spawn non-blocking refresh threads for worktrees, remote PRs, VMs, artifacts, and CI runs.
-pub fn spawn_refresh(repo: &Path, tx: Sender<Event>) {
+pub fn spawn_refresh(repo: &Path, tx: Sender<Event>, vm_generation: u64) {
     let r1 = repo.to_path_buf();
     let t1 = tx.clone();
     thread::spawn(move || {
@@ -101,11 +104,7 @@ pub fn spawn_refresh(repo: &Path, tx: Sender<Event>) {
         let _ = t2.send(Event::PrsLoaded(load_prs(&r2)));
     });
 
-    let r3 = repo.to_path_buf();
-    let t3 = tx.clone();
-    thread::spawn(move || {
-        let _ = t3.send(Event::VmsLoaded(load_vms(&r3)));
-    });
+    spawn_vm_refresh(repo, tx.clone(), vm_generation);
 
     let r4 = repo.to_path_buf();
     let t4 = tx.clone();
@@ -121,10 +120,13 @@ pub fn spawn_refresh(repo: &Path, tx: Sender<Event>) {
 }
 
 /// Spawn a targeted full VM metadata refresh (`tools/vm.sh list --json`) without touching GitHub.
-pub fn spawn_vm_refresh(repo: &Path, tx: Sender<Event>) {
+pub fn spawn_vm_refresh(repo: &Path, tx: Sender<Event>, generation: u64) {
     let r = repo.to_path_buf();
     thread::spawn(move || {
-        let _ = tx.send(Event::VmsLoaded(load_vms(&r)));
+        let _ = tx.send(Event::VmsLoaded {
+            generation,
+            res: load_vms(&r),
+        });
     });
 }
 
