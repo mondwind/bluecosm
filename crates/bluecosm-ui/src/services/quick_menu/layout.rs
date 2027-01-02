@@ -20,13 +20,17 @@ impl Cell {
     pub const ALL: [Self; 8] = [
         Self::Wifi,
         Self::Bluetooth,
-        Self::Keyboard,
-        Self::Microphone,
         Self::Quiet,
         Self::DarkMode,
+        Self::Microphone,
+        Self::Keyboard,
         Self::Airplane,
         Self::Screenshot,
     ];
+
+    pub const fn is_connectivity(self) -> bool {
+        matches!(self, Self::Wifi | Self::Bluetooth)
+    }
 
     pub fn label(self) -> String {
         match self {

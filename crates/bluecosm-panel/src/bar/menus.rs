@@ -6,12 +6,16 @@ use bluecosm_core::desktop::panel::{Applet, Edge};
 use bluecosm_core::hardware::power::{Battery, Flow, Mode};
 use bluecosm_core::locale::quiet;
 use bluecosm_shell::fl;
-use bluecosm_ui::kit::{Colors, End, Icon};
+use bluecosm_ui::kit::{Colors, Density, End, Icon};
 use bluecosm_ui::services::desk::Wish;
-use bluecosm_ui::services::quick_menu::{List, WIDTH};
+use bluecosm_ui::services::quick_menu::{self, List};
 use bluecosm_ui::services::sound::Direction;
 use bluecosm_ui::widgets::almanac::Month;
-use iced::{Element, widget::space};
+use bluecosm_ui::widgets::tile::Stadium;
+use iced::{
+    Alignment, Background, Color, Element, Length, Theme, border,
+    widget::{button, column, container, row, space, text},
+};
 use jiff::ToSpan as _;
 
 use super::{Bar, Message};
@@ -19,16 +23,73 @@ use super::{Bar, Message};
 /// Between a menu and the edge of its island
 const PAD: f32 = 6.0;
 
+#[derive(Debug, Clone, Copy)]
+struct SideMetrics {
+    left_width: f32,
+    notes_width: f32,
+    clips_width: f32,
+    pad: f32,
+    sec_gap: f32,
+    row_py: f32,
+    tile_w: f32,
+    tile_h: f32,
+    tile_icon: f32,
+}
+
+impl SideMetrics {
+    const fn of(density: Density) -> Self {
+        match density {
+            Density::Compact => Self {
+                left_width: 272.0,
+                notes_width: 324.0,
+                clips_width: 304.0,
+                pad: 12.0,
+                sec_gap: 10.0,
+                row_py: 4.0,
+                tile_w: 41.0,
+                tile_h: 28.0,
+                tile_icon: 14.5,
+            },
+            Density::Standard => Self {
+                left_width: 292.0,
+                notes_width: 344.0,
+                clips_width: 324.0,
+                pad: 14.0,
+                sec_gap: 14.0,
+                row_py: 6.0,
+                tile_w: 46.0,
+                tile_h: 32.0,
+                tile_icon: 15.0,
+            },
+            Density::Spacious => Self {
+                left_width: 318.0,
+                notes_width: 372.0,
+                clips_width: 352.0,
+                pad: 18.0,
+                sec_gap: 18.0,
+                row_py: 8.0,
+                tile_w: 52.0,
+                tile_h: 36.0,
+                tile_icon: 16.0,
+            },
+        }
+    }
+}
+
 impl Bar {
     /// The menu of an applet and how wide it is. None if it has none.
     pub fn menu(&self, applet: Applet) -> Option<(Element<'_, Message>, f32)> {
         let kit = self.menu_kit;
+        let m = SideMetrics::of(kit.density());
         let of_quick = |list| {
             let list = self.quick.only(kit, list)?.map(Message::Quick);
             Some((self.framed(kit, vec![list]), 300.0))
         };
         match applet {
-            Applet::QuickMenu => Some((self.quick.view(kit).map(Message::Quick), WIDTH)),
+            Applet::QuickMenu => Some((
+                self.quick.view(kit).map(Message::Quick),
+                quick_menu::width(kit),
+            )),
             // It has more than a menu, see `hub`
             Applet::Centre => None,
             Applet::DateTime => Some((self.calendar(kit), 300.0)),
@@ -49,7 +110,7 @@ impl Bar {
                 ))
             }
             Applet::StatusArea => Some((self.program_menu(), 280.0)),
-            Applet::Tiling => Some((self.tiling(), 300.0)),
+            Applet::Tiling => Some((self.tiling(m), m.left_width)),
             Applet::InputSource => {
                 let rows = self.sources.iter().enumerate().map(|(index, source)| {
                     let known = self.layouts.iter().find(|layout| layout.source == *source);
@@ -67,8 +128,8 @@ impl Bar {
                 );
                 Some((self.framed(kit, vec![list]), 260.0))
             }
-            Applet::Notifications => Some((self.notifications(), 340.0)),
-            Applet::Clipboard => Some((self.clipboard(), 320.0)),
+            Applet::Notifications => Some((self.notifications(), m.notes_width)),
+            Applet::Clipboard => Some((self.clipboard(), m.clips_width)),
             Applet::Battery => Some((self.battery(self.batteries.own.as_ref()?), 300.0)),
             Applet::Power => Some((self.power(), 240.0)),
             Applet::WindowName => {
@@ -77,33 +138,7 @@ impl Bar {
                 let rows = vec![kit.menu_row(Icon::Close, fl!("panel-close-window"), None, close)];
                 Some((self.framed(kit, rows), 240.0))
             }
-            Applet::SystemLoad => {
-                let load = &self.load;
-                let gigabytes = |bytes: u64| bytes as f64 / f64::from(1 << 30);
-                let used = self
-                    .formats
-                    .number((gigabytes(load.memory_used) * 10.0).round() as i64, 1);
-                let total = self
-                    .formats
-                    .number((gigabytes(load.memory_all) * 10.0).round() as i64, 1);
-                let memory = fl!(
-                    "panel-load-memory-value",
-                    used = used.as_str(),
-                    total = total.as_str()
-                );
-                let processor = format!(
-                    "{} %",
-                    self.formats
-                        .number((load.processor * 100.0).round() as i64, 0)
-                );
-                let rows = vec![
-                    kit.menu_told(Icon::Processor, fl!("panel-load-processor"), processor),
-                    kit.menu_part(load.processor),
-                    kit.menu_told(Icon::Memory, fl!("panel-load-memory"), memory),
-                    kit.menu_part(load.memory),
-                ];
-                Some((self.framed(kit, rows), 300.0))
-            }
+            Applet::SystemLoad => Some((self.system_load(m), m.left_width)),
             _ => None,
         }
     }
@@ -145,28 +180,179 @@ impl Bar {
         self.framed(kit, rows)
     }
 
-    fn tiling(&self) -> Element<'_, Message> {
+    fn system_load(&self, m: SideMetrics) -> Element<'_, Message> {
         let kit = self.menu_kit;
-        let mut rows = vec![kit.menu_title(fl!("panel-tiling-title"))];
-        for space in &self.desk.workspaces {
-            let tile = Message::Wish(Wish::Tile(space.id.clone(), !space.is_tiled));
-            let name = fl!("panel-workspace-name", name = space.name.as_str());
-            let icon = if space.is_tiled {
-                Icon::Tiled
+        let load = &self.load;
+        let gigabytes = |bytes: u64| bytes as f64 / f64::from(1 << 30);
+        let used = self
+            .formats
+            .number((gigabytes(load.memory_used) * 10.0).round() as i64, 1);
+        let total = self
+            .formats
+            .number((gigabytes(load.memory_all) * 10.0).round() as i64, 1);
+        let memory = fl!(
+            "panel-load-memory-value",
+            used = used.as_str(),
+            total = total.as_str()
+        );
+        let processor = format!(
+            "{} %",
+            self.formats
+                .number((load.processor * 100.0).round() as i64, 0)
+        );
+        let block = |icon: Icon, title: String, value: String, part: f32| {
+            let header = row![
+                kit.sized(icon, kit.text(), 15.0),
+                kit.words(title, 12.5, kit.text()),
+                space().width(Length::Fill),
+                kit.words(value, 12.0, kit.quiet_color()),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center);
+            column![header, kit.menu_meter(part)].spacing(8)
+        };
+        let content = column![
+            block(
+                Icon::Processor,
+                fl!("panel-load-processor"),
+                processor,
+                load.processor,
+            ),
+            block(Icon::Memory, fl!("panel-load-memory"), memory, load.memory),
+        ]
+        .spacing(m.sec_gap);
+        container(content).padding(m.pad).width(Length::Fill).into()
+    }
+
+    fn tiling(&self, m: SideMetrics) -> Element<'_, Message> {
+        let kit = self.menu_kit;
+        let spacious = kit.density() == Density::Spacious;
+        let mut ws_rows = column![].spacing(m.row_py);
+        for ws in &self.desk.workspaces {
+            let dot_color = if ws.is_active {
+                kit.accent_color()
             } else {
-                Icon::Window
+                Color::TRANSPARENT
             };
-            rows.push(kit.menu_row(icon, name, Some(kit.switch(space.is_tiled)), tile));
+            let dot =
+                container(space().width(6).height(6)).style(move |_: &Theme| container::Style {
+                    background: Some(Background::Color(dot_color)),
+                    border: border::rounded(3.0),
+                    ..container::Style::default()
+                });
+            let name = fl!("panel-workspace-name", name = ws.name.as_str());
+            let title = text(name)
+                .size(kit.text_size(12.5))
+                .font(if ws.is_active {
+                    kit.strong()
+                } else {
+                    kit.font()
+                })
+                .color(kit.text())
+                .wrapping(text::Wrapping::None);
+            let mut label_col = column![title].spacing(2);
+            if spacious {
+                let mut apps: Vec<&str> = Vec::new();
+                for window in self.desk.windows_on(&ws.id) {
+                    let app = window.app.trim();
+                    if !app.is_empty() && !apps.contains(&app) {
+                        apps.push(app);
+                        if apps.len() == 3 {
+                            break;
+                        }
+                    }
+                }
+                let subtitle = if apps.is_empty() {
+                    fl!("panel-workspace-empty")
+                } else {
+                    apps.join(", ")
+                };
+                let room = (m.left_width - m.pad * 2.0 - m.tile_w - 30.0).max(60.0);
+                let subtitle = kit.fit_in(&subtitle, 11.0, room, kit.font());
+                label_col = label_col.push(kit.words(subtitle, 11.0, kit.quiet_color()));
+            }
+            let go = button(row![dot, label_col].spacing(10).align_y(Alignment::Center))
+                .on_press(Message::Wish(Wish::Go(ws.id.clone())))
+                .padding([4, 4])
+                .width(Length::Fill)
+                .style(move |_: &Theme, status| button::Style {
+                    background: (status != button::Status::Active)
+                        .then(|| Background::Color(kit.hover_color())),
+                    border: border::rounded(8.0),
+                    text_color: kit.text(),
+                    ..button::Style::default()
+                });
+
+            let toggle = Stadium {
+                kit,
+                icon: if ws.is_tiled {
+                    Icon::Tiled
+                } else {
+                    Icon::Window
+                },
+                is_on: ws.is_tiled,
+                use_accent: true,
+                width: m.tile_w,
+                height: m.tile_h,
+                icon_size: m.tile_icon,
+                active_radius: 10.0,
+                label: None,
+                press: Message::Wish(Wish::Tile(ws.id.clone(), !ws.is_tiled)),
+                secondary: None,
+                removes: false,
+            };
+
+            ws_rows = ws_rows.push(row![go, toggle].spacing(10).align_y(Alignment::Center));
         }
-        self.framed(kit, rows)
+
+        let mut content = column![ws_rows].spacing((m.sec_gap - 4.0).max(8.0));
+        if self.desk.workspaces.len() > 1 {
+            let line = container(space().width(Length::Fill).height(1))
+                .style(move |_: &Theme| container::Style::default().background(kit.line_color()));
+            let action = |label: String, strong: bool, tiled: bool| {
+                let color = if strong {
+                    kit.text()
+                } else {
+                    kit.quiet_color()
+                };
+                button(kit.words(label, 12.0, color))
+                    .on_press(Message::TileAll(tiled))
+                    .padding([4, 6])
+                    .style(move |_: &Theme, status| button::Style {
+                        background: (status != button::Status::Active)
+                            .then(|| Background::Color(kit.hover_color())),
+                        border: border::rounded(6.0),
+                        text_color: color,
+                        ..button::Style::default()
+                    })
+            };
+            let footer = row![
+                action(fl!("panel-tiling-tile-all"), true, true),
+                space().width(Length::Fill),
+                action(fl!("panel-tiling-float-all"), false, false),
+            ]
+            .align_y(Alignment::Center);
+            content = content.push(line).push(footer);
+        }
+        container(content).padding(m.pad).width(Length::Fill).into()
     }
 
     fn notifications(&self) -> Element<'_, Message> {
         let kit = self.menu_kit;
         let is_on = self.quiet.is_on;
         let turn = Message::Quiet((!is_on).then_some(quiet::Length::Open));
-        let switch = Some(kit.switch(is_on));
-        let mut rows = vec![kit.menu_row(Icon::DoNotDisturb, fl!("panel-dnd"), switch, turn)];
+        let toggle_label = if is_on {
+            fl!("panel-dnd-on")
+        } else {
+            fl!("panel-dnd-off")
+        };
+        let pill = Some(kit.menu_pill_toggle(toggle_label, is_on, turn.clone()));
+        let icon = if is_on {
+            Icon::DoNotDisturb
+        } else {
+            Icon::Bell
+        };
+        let mut rows = vec![kit.menu_row(icon, fl!("panel-dnd"), pill, turn)];
         if is_on {
             let until = match self.quiet.until {
                 Some(until) => {

@@ -8,7 +8,7 @@ use std::env;
 use bluecosm_core::single;
 use bluecosm_core::watch;
 use bluecosm_ui::kit::{self, GlassTarget};
-use bluecosm_ui::services::quick_menu::{self, Menu, WIDTH};
+use bluecosm_ui::services::quick_menu::{self, Menu};
 use bluecosm_ui::widgets::blur::BlurFrame;
 use iced::{
     Color, Element, Length, Subscription, Task, Theme, keyboard,
@@ -92,7 +92,7 @@ fn view(menu: &Menu) -> Element<'_, Message> {
     let content = menu.view(kit).map(Message::Menu);
     let radius = kit.window_radius();
     let content = BlurFrame::new(
-        kit.surface(content, radius).width(WIDTH),
+        kit.surface(content, radius).width(quick_menu::width(kit)),
         radius,
         kit.is_glass(),
     );

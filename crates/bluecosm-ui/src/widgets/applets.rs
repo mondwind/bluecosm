@@ -367,6 +367,51 @@ impl Colors {
             .into()
     }
 
+    /// Full-width dotted meter for System Load and compact telemetry blocks.
+    pub fn menu_meter<'a, M: 'a>(self, part: f32) -> Element<'a, M> {
+        self.under_amount(part.clamp(0.0, 1.0))
+    }
+
+    /// Reactive pill ↔ rounded-rectangle text toggle (for Do Not Disturb, etc.).
+    pub fn menu_pill_toggle<'a, M: Clone + 'a>(
+        self,
+        label: impl text::IntoFragment<'a>,
+        is_on: bool,
+        message: M,
+    ) -> Element<'a, M> {
+        let (bg, fg) = if is_on {
+            (self.accent, self.on_accent())
+        } else {
+            (self.off, self.quiet)
+        };
+        let radius = if is_on { 9.0_f32.min(self.round) } else { 14.0 };
+        let font = if is_on { self.strong() } else { self.font };
+        let words = text(label)
+            .size(self.text_size(TINY))
+            .font(font)
+            .color(fg)
+            .wrapping(text::Wrapping::None);
+        button(container(words).center_y(Length::Fill))
+            .on_press(message)
+            .padding([0, 13])
+            .height(26)
+            .style(move |_: &Theme, status| button::Style {
+                background: Some(
+                    match status {
+                        button::Status::Active => bg,
+                        button::Status::Hovered => between(bg, self.text, 0.08),
+                        button::Status::Pressed => between(bg, Color::BLACK, 0.10),
+                        button::Status::Disabled => bg,
+                    }
+                    .into(),
+                ),
+                border: border::rounded(radius),
+                text_color: fg,
+                ..button::Style::default()
+            })
+            .into()
+    }
+
     fn under_amount<'a, M: 'a>(self, part: f32) -> Element<'a, M> {
         let filled = ((part * 1000.0) as u16).max(1);
         let rest = 1000 - filled.min(999);
@@ -574,9 +619,18 @@ impl Colors {
         copy: M,
         clear: M,
     ) -> Element<'a, M> {
-        const ROOM: f32 = 230.0;
+        const ROOM: f32 = 224.0;
+        let is_image = matches!(clip.picture, Some(Picture::Image(_)));
+        let (inv_bg, inv_fg) = self.inverted();
+        let (row_bg, fg, quiet_fg, mark_color) = if is_current && !is_image {
+            (Some(inv_bg), inv_fg, inv_fg.scale_alpha(0.72), inv_fg)
+        } else if is_current {
+            (Some(self.tint), self.text, self.quiet, self.accent)
+        } else {
+            (None, self.text, self.quiet, self.accent)
+        };
         let mark: Element<'a, M> = if is_current {
-            self.sized(Icon::Check, self.accent, CHECK)
+            self.sized(Icon::Check, mark_color, CHECK)
         } else {
             space().width(CHECK).into()
         };
@@ -585,19 +639,54 @@ impl Colors {
                 .height(48)
                 .border_radius(4)
                 .into(),
-            _ => self.words(self.fit(&clip.words, BODY, ROOM), BODY, self.text),
+            _ => self.words(self.fit(&clip.words, SMALL, ROOM), SMALL, fg),
         };
-        let clear = self
-            .press(self.sized(Icon::Close, self.quiet, 14.0), clear)
-            .padding(3);
-        let content = row![mark, container(content).width(ROOM), clear]
+        let clear = button(self.sized(Icon::Close, quiet_fg, 14.0))
+            .on_press(clear)
+            .padding(3)
+            .style(move |_: &Theme, status| button::Style {
+                background: (status != button::Status::Active).then(|| {
+                    if is_current && !is_image {
+                        inv_fg.scale_alpha(0.14).into()
+                    } else {
+                        self.hover.into()
+                    }
+                }),
+                border: border::rounded(6.0),
+                ..button::Style::default()
+            });
+        let content = row![mark, container(content).width(Length::Fill), clear]
             .spacing(10)
             .align_y(Alignment::Center);
-        let press = self
-            .press(content, copy)
-            .padding(iced::padding::all(7).left(8).right(4))
-            .width(Length::Fill);
-        container(press).padding([0, 8]).into()
+        let radius = if is_current {
+            10.0_f32.min(self.round)
+        } else {
+            self.radius
+        };
+        let press = button(content)
+            .on_press(copy)
+            .padding(iced::padding::all(7).left(10).right(6))
+            .width(Length::Fill)
+            .style(move |_: &Theme, status| button::Style {
+                background: match status {
+                    button::Status::Active => row_bg.map(iced::Background::Color),
+                    button::Status::Hovered => Some(
+                        row_bg
+                            .map_or(self.hover, |bg| between(bg, self.surface, 0.08))
+                            .into(),
+                    ),
+                    button::Status::Pressed => Some(
+                        row_bg
+                            .map_or(self.line, |bg| between(bg, Color::BLACK, 0.10))
+                            .into(),
+                    ),
+                    button::Status::Disabled => row_bg.map(iced::Background::Color),
+                },
+                border: border::rounded(radius),
+                text_color: fg,
+                ..button::Style::default()
+            });
+        container(press).padding([2, 8]).into()
     }
 
     /// A small remark in a menu, which can take several lines
