@@ -16,11 +16,10 @@ use iced::{
 };
 
 use crate::kit::{Colors, Icon};
-use crate::widgets::dots::{BAR, DOT, Dots, GAP, HEIGHT, Progress, STEP, pill, value_at};
+use crate::widgets::dots::{BAR, DOT, Dots, GAP, HEIGHT, STEP, SolidProgress, pill, value_at};
 use crate::widgets::drawing::Drawing;
 use crate::widgets::hands::at;
 use crate::widgets::page::{EDGE, MEDIUM, START};
-use bluecosm_core::attempt::Line;
 use bluecosm_core::hardware::banners::Place;
 
 const SCREEN: Size = Size::new(236.0, 132.0);
@@ -156,15 +155,11 @@ impl Colors {
             fade(self.text),
         );
         let left = banner.left.map(|left| {
-            let line = Progress {
-                line: Line {
-                    filled: left,
-                    shown,
-                    failed: false,
-                },
+            let line = SolidProgress {
+                filled: left,
+                shown,
                 full: self.accent,
                 empty: Color::TRANSPARENT,
-                high: None,
             };
             at(
                 [5.0, 17.5],

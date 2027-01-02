@@ -14,12 +14,31 @@ use iced::{
 /// The names of the page that scrolls, and of what opens on it
 pub(crate) const PAGE: Id = Id::new("page");
 pub(crate) const OPENING: Id = Id::new("opening");
+/// A setting row matched by search
+pub(crate) const HIGHLIGHT: Id = Id::new("highlight");
 /// What stays where it is on screen when something above it comes or goes
 pub(crate) const STAYING: Id = Id::new("staying");
 
 /// Scrolls just enough. Nothing happens if it can be seen already.
 pub fn reveal<M: Send + 'static>() -> Task<M> {
     operate(Reveal::default())
+}
+
+/// Scrolls the page so the first highlighted search match is comfortably in view, and reports
+/// whether a highlighted widget existed in the tree.
+pub fn reveal_highlight() -> Task<bool> {
+    operate(FindHighlight::default()).then(|action| match action {
+        HighlightAction::FoundVisible => Task::done(true),
+        HighlightAction::ScrollTo(y) => operate(scroll_to(
+            PAGE,
+            AbsoluteOffset {
+                x: None,
+                y: Some(y),
+            },
+        ))
+        .chain(Task::done(true)),
+        HighlightAction::Missing => Task::done(false),
+    })
 }
 
 /// Goes back to the start of the page, for another page.
@@ -109,6 +128,56 @@ impl<T: 'static> Operation<T> for Reveal {
         } else {
             Outcome::None
         }
+    }
+}
+
+enum HighlightAction {
+    FoundVisible,
+    ScrollTo(f32),
+    Missing,
+}
+
+#[derive(Default)]
+struct FindHighlight {
+    page: Option<(Rectangle, Vector)>,
+    target: Option<Rectangle>,
+}
+
+impl Operation<HighlightAction> for FindHighlight {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<HighlightAction>)) {
+        operate(self);
+    }
+
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        if id == Some(&HIGHLIGHT) {
+            self.target.get_or_insert(bounds);
+        }
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        _content: Rectangle,
+        translation: Vector,
+        _state: &mut dyn Scrollable,
+    ) {
+        if id == Some(&PAGE) {
+            self.page = Some((bounds, translation));
+        }
+    }
+
+    fn finish(&self) -> Outcome<HighlightAction> {
+        let (Some((page, scrolled)), Some(target)) = (self.page, self.target) else {
+            return Outcome::Some(HighlightAction::Missing);
+        };
+        let top = target.y - scrolled.y - page.y;
+        let bottom = top + target.height;
+        if top >= 24.0 && bottom <= page.height - 24.0 {
+            return Outcome::Some(HighlightAction::FoundVisible);
+        }
+        let wanted = (target.y - page.y - 72.0).max(0.0);
+        Outcome::Some(HighlightAction::ScrollTo(wanted))
     }
 }
 

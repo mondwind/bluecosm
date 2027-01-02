@@ -28,71 +28,49 @@ fn view_move_label(view_moves: ViewMoves) -> String {
 
 /// What the search looks through
 pub const SETTINGS: &[SearchItem] = &[
-    SearchItem {
-        page: Page::Accessibility,
-        en_name: "Magnifier",
-        localized: || crate::fl!("settings-a11y-magnifier"),
-    },
-    SearchItem {
-        page: Page::Accessibility,
-        en_name: "Shake pointer to find it",
-        localized: || crate::fl!("settings-a11y-shake"),
-    },
-    SearchItem {
-        page: Page::Accessibility,
-        en_name: "Pointer size",
-        localized: || crate::fl!("settings-a11y-pointer-size"),
-    },
-    SearchItem {
-        page: Page::Accessibility,
-        en_name: "Play stereo audio as mono",
-        localized: || crate::fl!("settings-a11y-mono"),
-    },
-    SearchItem {
-        page: Page::Accessibility,
-        en_name: "On-screen keyboard",
-        localized: || crate::fl!("settings-a11y-screen-keyboard"),
-    },
-    SearchItem {
-        page: Page::Magnifier,
-        en_name: "Zoom with Super + scroll",
-        localized: || crate::fl!("settings-a11y-zoom-scroll"),
-    },
-    SearchItem {
-        page: Page::Magnifier,
-        en_name: "Show the magnifier overlay",
-        localized: || crate::fl!("settings-a11y-zoom-overlay"),
-    },
-    SearchItem {
-        page: Page::Magnifier,
-        en_name: "Zoom increment",
-        localized: || crate::fl!("settings-a11y-zoom-increment"),
-    },
-    SearchItem {
-        page: Page::Magnifier,
-        en_name: "Start magnifier on sign in",
-        localized: || crate::fl!("settings-a11y-zoom-login"),
-    },
-    SearchItem {
-        page: Page::Magnifier,
-        en_name: "Zoomed view moves",
-        localized: || crate::fl!("settings-a11y-zoom-view"),
-    },
-    SearchItem {
-        page: Page::ScreenKeyboard,
-        en_name: "Always show the on-screen keyboard",
-        localized: || crate::fl!("settings-a11y-osk-always"),
-    },
-    SearchItem {
-        page: Page::ScreenKeyboard,
-        en_name: "Show it when you select a text field",
-        localized: || crate::fl!("settings-a11y-osk-text"),
-    },
-    SearchItem {
-        page: Page::ScreenKeyboard,
-        en_name: "Show it with a gamepad",
-        localized: || crate::fl!("settings-a11y-osk-gamepad"),
-    },
+    SearchItem::new(Page::Accessibility, "Magnifier", || {
+        crate::fl!("settings-a11y-magnifier")
+    }),
+    SearchItem::new(Page::Accessibility, "Shake pointer to find it", || {
+        crate::fl!("settings-a11y-shake")
+    }),
+    SearchItem::new(Page::Accessibility, "Pointer size", || {
+        crate::fl!("settings-a11y-pointer-size")
+    }),
+    SearchItem::new(Page::Accessibility, "Play stereo audio as mono", || {
+        crate::fl!("settings-a11y-mono")
+    }),
+    SearchItem::new(Page::Accessibility, "On-screen keyboard", || {
+        crate::fl!("settings-a11y-screen-keyboard")
+    }),
+    SearchItem::new(Page::Magnifier, "Zoom with Super + scroll", || {
+        crate::fl!("settings-a11y-zoom-scroll")
+    }),
+    SearchItem::new(Page::Magnifier, "Show the magnifier overlay", || {
+        crate::fl!("settings-a11y-zoom-overlay")
+    }),
+    SearchItem::new(Page::Magnifier, "Zoom increment", || {
+        crate::fl!("settings-a11y-zoom-increment")
+    }),
+    SearchItem::new(Page::Magnifier, "Start magnifier on sign in", || {
+        crate::fl!("settings-a11y-zoom-login")
+    }),
+    SearchItem::new(Page::Magnifier, "Zoomed view moves", || {
+        crate::fl!("settings-a11y-zoom-view")
+    }),
+    SearchItem::new(
+        Page::ScreenKeyboard,
+        "Always show the on-screen keyboard",
+        || crate::fl!("settings-a11y-osk-always"),
+    ),
+    SearchItem::new(
+        Page::ScreenKeyboard,
+        "Show it when you select a text field",
+        || crate::fl!("settings-a11y-osk-text"),
+    ),
+    SearchItem::new(Page::ScreenKeyboard, "Show it with a gamepad", || {
+        crate::fl!("settings-a11y-osk-gamepad")
+    }),
 ];
 
 #[derive(Debug, Clone, Copy)]

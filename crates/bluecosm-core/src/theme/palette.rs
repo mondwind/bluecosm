@@ -21,6 +21,13 @@ use serde::{Deserialize, Serialize};
 use crate::{config::Setting, mix};
 
 pub const DEFAULT_FONT: &str = "Adwaita Sans";
+/// Choices for the interface text size multiplier.
+pub const TEXT_SCALES: [f32; 4] = [0.85, 1.0, 1.15, 1.3];
+pub const TEXT_SCALE: Setting<f32> = Setting::new("io.github.mondwind.Bluecosm", "text_scale", 1.0);
+
+pub fn text_scale() -> f32 {
+    TEXT_SCALE.read().clamp(0.75, 1.5)
+}
 
 const TOOLKIT: &str = "com.system76.CosmicTk";
 pub const DENSITY: Setting<Density> = Setting::new(TOOLKIT, "interface_density", Density::Standard);
@@ -155,6 +162,7 @@ pub struct Palette {
     pub glass: f32,
     pub frosted: Frosted,
     pub font_name: String,
+    pub text_scale: f32,
     pub window_radius: f32,
     pub radius: f32,
     pub round: f32,
@@ -183,11 +191,12 @@ impl Palette {
             glass: 1.0,
             frosted: Frosted::default(),
             font_name: DEFAULT_FONT.to_owned(),
+            text_scale: 1.0,
             window_radius: 14.0,
             radius: 8.0,
             round: 16.0,
-            side_row: 31.0,
-            row: 44.0,
+            side_row: 37.0,
+            row: 48.0,
             is_narrow: false,
         }
     }
@@ -352,10 +361,13 @@ pub fn palette_of(theme: &Theme, sidebar: Option<Rgba>) -> Palette {
             Roundness::SlightlyRound => [8.0, 5.0, 8.0],
             Roundness::Square => [2.0, 2.0, 2.0],
         };
+    let scale = text_scale();
+    palette.text_scale = scale;
+    let grow = scale.max(1.0);
     [palette.side_row, palette.row] = match Density::from(theme.spacing) {
-        Density::Compact => [28.0, 38.0],
-        Density::Standard => [31.0, 44.0],
-        Density::Spacious => [35.0, 52.0],
+        Density::Compact => [28.0 * grow, 38.0 * grow],
+        Density::Standard => [37.0 * grow, 48.0 * grow],
+        Density::Spacious => [46.0 * grow, 56.0 * grow],
     };
     if theme.font.family != stock.font.family {
         palette.font_name = theme.font.family.clone();
@@ -439,8 +451,11 @@ pub fn folders() -> Vec<PathBuf> {
         ("com.system76.CosmicTheme.Mode", 1),
     ];
     let root = crate::config::user_folder().join("cosmic");
-    ids.map(|(id, version)| root.join(id).join(format!("v{version}")))
-        .into()
+    let mut folders: Vec<PathBuf> = ids
+        .map(|(id, version)| root.join(id).join(format!("v{version}")))
+        .into();
+    folders.push(TEXT_SCALE.folder());
+    folders
 }
 
 pub fn changed() -> Vec<Option<SystemTime>> {
@@ -629,6 +644,7 @@ pub struct Looks {
     pub dark_theme: ThemeInUse,
     pub light_theme: ThemeInUse,
     pub density: Density,
+    pub text_scale: f32,
     pub gnome_apps: bool,
     pub corners: Corners,
 }
@@ -642,6 +658,7 @@ impl Looks {
             dark_theme: ThemeInUse::read(Mode::Dark)?,
             light_theme: ThemeInUse::read(Mode::Light)?,
             density: DENSITY.read(),
+            text_scale: text_scale(),
             gnome_apps: super::gnome::is_on(),
             corners: CORNERS.read(),
         })
@@ -688,6 +705,9 @@ impl Looks {
             TITLE_BAR.write(self.density)?;
             space_panels(self.density);
         }
+        if (text_scale() - self.text_scale).abs() > 0.001 {
+            TEXT_SCALE.write(self.text_scale)?;
+        }
         if super::gnome::is_on() != self.gnome_apps {
             super::gnome::turn(self.gnome_apps)?;
         }
@@ -701,6 +721,23 @@ impl Looks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spacious_and_comfortable_densities_scale_cleanly() {
+        let with_density = |density: Density| {
+            let mut theme = Theme::dark_default();
+            theme.spacing = density.into();
+            palette_of(&theme, None)
+        };
+        let compact = with_density(Density::Compact);
+        let comfortable = with_density(Density::Standard);
+        let spacious = with_density(Density::Spacious);
+        assert!(compact.side_row < comfortable.side_row);
+        assert!(comfortable.side_row < spacious.side_row);
+        assert!(spacious.side_row >= 46.0);
+        assert!(compact.row < comfortable.row);
+        assert!(comfortable.row < spacious.row);
+    }
 
     #[test]
     fn palette_propagates_all_frosted_surface_flags() {

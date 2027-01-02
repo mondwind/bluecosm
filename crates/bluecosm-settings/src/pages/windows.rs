@@ -44,101 +44,72 @@ const SPACES: Page = Page::Windows(Tab::Workspaces);
 const WINDOWS: Page = Page::Windows(Tab::Windows);
 const TITLE_BARS: Page = Page::Windows(Tab::TitleBars);
 pub const SETTINGS: &[SearchItem] = &[
-    SearchItem {
-        page: SPACES,
-        en_name: "Action on typing in the workspaces overview",
-        localized: || crate::fl!("settings-windows-search-typing"),
-    },
-    SearchItem {
-        page: SPACES,
-        en_name: "Workspaces span displays",
-        localized: || crate::fl!("settings-windows-span"),
-    },
-    SearchItem {
-        page: SPACES,
-        en_name: "Displays have separate workspaces",
-        localized: || crate::fl!("settings-windows-separate"),
-    },
-    SearchItem {
-        page: SPACES,
-        en_name: "Workspaces orientation",
-        localized: || crate::fl!("settings-windows-search-orientation"),
-    },
-    SearchItem {
-        page: SPACES,
-        en_name: "Go from the last workspace to the first",
-        localized: || crate::fl!("settings-windows-wrap"),
-    },
-    SearchItem {
-        page: WINDOWS,
-        en_name: "Super key action",
-        localized: || crate::fl!("settings-windows-super"),
-    },
-    SearchItem {
-        page: WINDOWS,
-        en_name: "Floating windows gravitate to nearby edges",
-        localized: || crate::fl!("settings-windows-pull"),
-    },
-    SearchItem {
-        page: WINDOWS,
-        en_name: "Show active window hint",
-        localized: || crate::fl!("settings-windows-hint"),
-    },
-    SearchItem {
-        page: WINDOWS,
-        en_name: "Focus follows cursor",
-        localized: || crate::fl!("settings-windows-follows"),
-    },
-    SearchItem {
-        page: WINDOWS,
-        en_name: "Cursor follows focus",
-        localized: || crate::fl!("settings-windows-goes-along"),
-    },
-    SearchItem {
-        page: TITLE_BARS,
-        en_name: "Buttons of windows",
-        localized: || crate::fl!("settings-windows-search-buttons"),
-    },
-    SearchItem {
-        page: TITLE_BARS,
-        en_name: "Side of the window buttons",
-        localized: || crate::fl!("settings-windows-search-side"),
-    },
-    SearchItem {
-        page: TITLE_BARS,
-        en_name: "Show minimize button",
-        localized: || crate::fl!("settings-windows-minimize"),
-    },
-    SearchItem {
-        page: TITLE_BARS,
-        en_name: "Show maximize button",
-        localized: || crate::fl!("settings-windows-maximize"),
-    },
-    SearchItem {
-        page: TITLE_BARS,
-        en_name: "Height of title bars",
-        localized: || crate::fl!("settings-windows-search-height"),
-    },
-    SearchItem {
-        page: TITLE_BARS,
-        en_name: "Tint the active window",
-        localized: || crate::fl!("settings-windows-tint"),
-    },
-    SearchItem {
-        page: TITLE_BARS,
-        en_name: "Title in title bars",
-        localized: || crate::fl!("settings-windows-search-title"),
-    },
-    SearchItem {
-        page: TITLE_BARS,
-        en_name: "Show app icon",
-        localized: || crate::fl!("settings-windows-app-icon"),
-    },
-    SearchItem {
-        page: TITLE_BARS,
-        en_name: "Use system title bars when possible",
-        localized: || crate::fl!("settings-windows-system-headers"),
-    },
+    SearchItem::new(
+        SPACES,
+        "Action on typing in the workspaces overview",
+        || crate::fl!("settings-windows-search-typing"),
+    )
+    .with_highlight(|| crate::fl!("settings-windows-typing")),
+    SearchItem::new(SPACES, "Workspaces span displays", || {
+        crate::fl!("settings-windows-span")
+    }),
+    SearchItem::new(SPACES, "Displays have separate workspaces", || {
+        crate::fl!("settings-windows-separate")
+    }),
+    SearchItem::new(SPACES, "Workspaces orientation", || {
+        crate::fl!("settings-windows-search-orientation")
+    }),
+    SearchItem::new(SPACES, "Go from the last workspace to the first", || {
+        crate::fl!("settings-windows-wrap")
+    }),
+    SearchItem::new(WINDOWS, "Super key action", || {
+        crate::fl!("settings-windows-super")
+    }),
+    SearchItem::new(
+        WINDOWS,
+        "Floating windows gravitate to nearby edges",
+        || crate::fl!("settings-windows-pull"),
+    ),
+    SearchItem::new(WINDOWS, "Show active window hint", || {
+        crate::fl!("settings-windows-hint")
+    }),
+    SearchItem::new(WINDOWS, "Focus follows cursor", || {
+        crate::fl!("settings-windows-follows")
+    }),
+    SearchItem::new(WINDOWS, "Cursor follows focus", || {
+        crate::fl!("settings-windows-goes-along")
+    }),
+    SearchItem::new(TITLE_BARS, "Buttons of windows", || {
+        crate::fl!("settings-windows-search-buttons")
+    })
+    .with_highlight(|| crate::fl!("settings-windows-group-buttons")),
+    SearchItem::new(TITLE_BARS, "Side of the window buttons", || {
+        crate::fl!("settings-windows-search-side")
+    })
+    .with_highlight(|| crate::fl!("settings-windows-side")),
+    SearchItem::new(TITLE_BARS, "Show minimize button", || {
+        crate::fl!("settings-windows-minimize")
+    }),
+    SearchItem::new(TITLE_BARS, "Show maximize button", || {
+        crate::fl!("settings-windows-maximize")
+    }),
+    SearchItem::new(TITLE_BARS, "Height of title bars", || {
+        crate::fl!("settings-windows-search-height")
+    })
+    .with_highlight(|| crate::fl!("settings-windows-height")),
+    SearchItem::new(TITLE_BARS, "Tint the active window", || {
+        crate::fl!("settings-windows-tint")
+    }),
+    SearchItem::new(TITLE_BARS, "Title in title bars", || {
+        crate::fl!("settings-windows-search-title")
+    })
+    .with_highlight(|| crate::fl!("settings-windows-title-label")),
+    SearchItem::new(TITLE_BARS, "Show app icon", || {
+        crate::fl!("settings-windows-app-icon")
+    }),
+    SearchItem::new(TITLE_BARS, "Use system title bars when possible", || {
+        crate::fl!("settings-windows-system-headers")
+    }),
 ];
 
 fn typing_label(action: OnTyping) -> String {
@@ -168,7 +139,7 @@ fn style_label(style: Style) -> String {
 }
 
 /// The parts of the page
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tab {
     Workspaces,
     Windows,
@@ -588,7 +559,7 @@ impl State {
 
     // What shows
 
-    pub fn tabs(&self, kit: Colors) -> Element<'_, crate::Message> {
+    pub fn tabs(&self) -> Vec<(String, bool, crate::Message)> {
         let tabs = [
             (
                 Tab::Workspaces,
@@ -600,10 +571,15 @@ impl State {
                 crate::fl!("settings-windows-tab-title-bars"),
             ),
         ];
-        kit.tabs(tabs.map(|(tab, name)| {
-            let go = crate::Message::Go(Page::Windows(tab));
-            (name, self.tab == Some(tab), go)
-        }))
+        tabs.into_iter()
+            .map(|(tab, name)| {
+                (
+                    name,
+                    self.tab == Some(tab),
+                    crate::Message::Go(Page::Windows(tab)),
+                )
+            })
+            .collect()
     }
 
     pub fn picture(

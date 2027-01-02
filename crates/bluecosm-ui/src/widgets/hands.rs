@@ -18,7 +18,10 @@ use bluecosm_core::desktop::pointing::{SCROLL_SPEED, Setup};
 const HEIGHT: f32 = 108.0;
 /// The room that the picture gets above its words
 const SCENE: f32 = 116.0;
+/// Room for the enlarged mouse illustration
+const MOUSE_SCENE: f32 = 158.0;
 const PAD: f32 = 190.0;
+const MOUSE_PAD: f32 = 214.0;
 const SIDE: f32 = 150.0;
 
 /// What the pointer is on, which the picture then shows
@@ -491,13 +494,14 @@ impl Colors {
         };
         // With little room only the pages next to it are there, since what they show matters
         let (side, gap) = match hands.beside() {
-            _ if !self.is_narrow => (SIDE, 40.0),
+            _ if !self.is_narrow => (SIDE, if hands.is_mouse() { 32.0 } else { 40.0 }),
             Beside::Page | Beside::Workspaces => (92.0, 14.0),
             Beside::Nothing | Beside::Chart => (0.0, 0.0),
         };
         let beside = container(beside).center_x(side).clip(true);
-        let picture = row![device, beside].spacing(gap);
-        self.scene((picture, SCENE), hands.caption(), width)
+        let picture = row![device, beside].spacing(gap).align_y(Alignment::Center);
+        let scene = if hands.is_mouse() { MOUSE_SCENE } else { SCENE };
+        self.scene((picture, scene), hands.caption(), width)
     }
 
     /// A picture that stays above the settings, with what it shows
@@ -508,7 +512,7 @@ impl Colors {
         width: f32,
     ) -> Element<'a, M> {
         let caption = text(caption)
-            .size(SMALL)
+            .size(self.text_size(SMALL))
             .font(self.font)
             .color(self.quiet)
             .center()
@@ -535,30 +539,30 @@ impl Colors {
             bottom_right: 0.0,
             bottom_left: 0.0,
         };
-        let mut picture = Drawing::new(70.0, 106.0)
+        let mut picture = Drawing::new(98.0, 148.0)
             .shape(
-                [0.0, 48.0, 70.0, 58.0],
-                border::radius(0).bottom(35),
+                [0.0, 67.0, 98.0, 81.0],
+                border::radius(0).bottom(49),
                 fade(self.off),
             )
             .shape(
-                [0.0, 0.0, 34.0, 46.0],
-                corner(34.0, 0.0),
+                [0.0, 0.0, 47.5, 64.0],
+                corner(47.5, 0.0),
                 button(1.0 - hands.right),
             )
             .shape(
-                [36.0, 0.0, 34.0, 46.0],
-                corner(0.0, 34.0),
+                [50.5, 0.0, 47.5, 64.0],
+                corner(0.0, 47.5),
                 button(hands.right),
             )
-            .shape([29.0, 10.0, 12.0, 26.0], 6, gap);
+            .shape([41.0, 14.0, 16.0, 36.0], 8, gap);
         let (y, wheel) = if is_rolling {
-            let (y, seen) = swipe(hands.time(hands.turn()), 6.0);
+            let (y, seen) = swipe(hands.time(hands.turn()), 8.5);
             (y, self.accent.scale_alpha(seen))
         } else {
             (0.0, self.dots)
         };
-        picture = picture.shape([33.0, 19.0 + y, 4.0, 8.0], 2, fade(wheel));
+        picture = picture.shape([46.0, 26.0 + y, 6.0, 12.0], 3, fade(wheel));
         let is_left_handed = hands.setup.is_left_handed();
         let word = |is_first: bool, share: f32| {
             let words = if is_first {
@@ -568,7 +572,7 @@ impl Colors {
             };
             self.words(words, 11.5, fade(between(self.quiet, self.accent, share)))
         };
-        let words_at = iced::padding::top(14);
+        let words_at = iced::padding::top(20);
         row![
             container(word(!is_left_handed, 1.0 - hands.right))
                 .align_right(46)
@@ -578,8 +582,8 @@ impl Colors {
                 .width(46)
                 .padding(words_at),
         ]
-        .spacing(10)
-        .width(PAD)
+        .spacing(12)
+        .width(MOUSE_PAD)
         .into()
     }
 

@@ -21,46 +21,32 @@ use crate::{Page, SearchItem};
 
 /// What the search finds
 pub const SETTINGS: &[SearchItem] = &[
-    SearchItem {
-        page: Page::Sound,
-        en_name: "Output volume",
-        localized: || crate::fl!("settings-sound-output-volume"),
-    },
-    SearchItem {
-        page: Page::Sound,
-        en_name: "Output device",
-        localized: || crate::fl!("settings-sound-output-device"),
-    },
-    SearchItem {
-        page: Page::Sound,
-        en_name: "Balance",
-        localized: || crate::fl!("settings-sound-balance"),
-    },
-    SearchItem {
-        page: Page::Sound,
-        en_name: "Input volume",
-        localized: || crate::fl!("settings-sound-input-volume"),
-    },
-    SearchItem {
-        page: Page::Sound,
-        en_name: "Input device",
-        localized: || crate::fl!("settings-sound-input-device"),
-    },
-    SearchItem {
-        page: Page::Sound,
-        en_name: "Amplification",
-        localized: || crate::fl!("settings-sound-amplification"),
-    },
-    SearchItem {
-        page: Page::SoundApps,
-        en_name: "Volume of applications",
-        localized: || crate::fl!("settings-sound-apps-volume"),
-    },
-    SearchItem {
-        page: Page::SoundCards,
-        en_name: "Profiles of sound cards",
-        localized: || crate::fl!("settings-sound-cards-profiles"),
-    },
+    SearchItem::new(Page::Sound, "Output volume", || {
+        crate::fl!("settings-sound-output-volume")
+    }),
+    SearchItem::new(Page::Sound, "Output device", || {
+        crate::fl!("settings-sound-output-device")
+    }),
+    SearchItem::new(Page::Sound, "Balance", || {
+        crate::fl!("settings-sound-balance")
+    }),
+    SearchItem::new(Page::Sound, "Input volume", || {
+        crate::fl!("settings-sound-input-volume")
+    }),
+    SearchItem::new(Page::Sound, "Input device", || {
+        crate::fl!("settings-sound-input-device")
+    }),
+    SearchItem::new(Page::Sound, "Amplification", || {
+        crate::fl!("settings-sound-amplification")
+    }),
+    SearchItem::new(Page::SoundApps, "Volume of applications", || {
+        crate::fl!("settings-sound-apps-volume")
+    })
+    .no_highlight(),
+    SearchItem::new(Page::SoundCards, "Profiles of sound cards", || {
+        crate::fl!("settings-sound-cards-profiles")
+    })
+    .no_highlight(),
 ];
 /// How long the sound may take to settle after something is plugged in
 const SETTLE: Duration = Duration::from_millis(400);

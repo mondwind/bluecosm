@@ -11,7 +11,7 @@ pub use cosmic_theme::{Density, Roundness, ThemeBuilder};
 pub use cosmic_theme_bundle_config::Mode;
 
 pub use bluecosm_core::theme::palette::{
-    Corners, Glass, Looks, ThemeInUse, changed, folders, reset_all, say, store,
+    Corners, Glass, Looks, TEXT_SCALES, ThemeInUse, changed, folders, reset_all, say, store,
 };
 
 use crate::{kit::Colors, look};

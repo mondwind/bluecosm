@@ -12,16 +12,13 @@ use iced::{Element, Task};
 use crate::{Page, SearchItem};
 
 pub const SETTINGS: &[SearchItem] = &[
-    SearchItem {
-        page: Page::Extras,
-        en_name: "Optional apps",
-        localized: || crate::fl!("settings-extras-title"),
-    },
-    SearchItem {
-        page: Page::Extras,
-        en_name: "Run virtual machines",
-        localized: || crate::fl!("settings-extras-vms-run"),
-    },
+    SearchItem::new(Page::Extras, "Optional apps", || {
+        crate::fl!("settings-extras-title")
+    })
+    .no_highlight(),
+    SearchItem::new(Page::Extras, "Run virtual machines", || {
+        crate::fl!("settings-extras-vms-run")
+    }),
 ];
 
 fn app_description(app: &extras::App) -> String {

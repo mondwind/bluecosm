@@ -14,27 +14,26 @@ use iced::{
 };
 
 use crate::kit::{CHECK, Colors, Icon};
-use crate::motion::Slide;
+use crate::motion::{Slide, mix};
 use crate::title_bar::{Buttons, Side};
 use crate::widgets::charge::LOW;
 use crate::widgets::columns::Columns;
-use crate::widgets::dots::Progress;
+use crate::widgets::dots::{Progress, SolidProgress};
 use crate::widgets::live::Link;
-use crate::widgets::reveal::{OPENING, PAGE};
+use crate::widgets::reveal::{HIGHLIGHT, OPENING, PAGE};
 use crate::widgets::switch::{Switch, between};
 use bluecosm_core::attempt::Line;
 
 pub(crate) const TEXT: f32 = 13.5;
 pub(crate) const MEDIUM: f32 = 12.5;
 pub(crate) const SMALL: f32 = 12.0;
-/// How wide a page gets, and the room next to it when the window is narrow
-const USUAL: f32 = 540.0;
-/// The most, for one list and for two columns
-const WIDEST: [f32; 2] = [860.0, 1600.0];
-const MARGIN: f32 = 24.0;
+/// Maximum readable width of a settings page (always a single scrollable column)
+const MAX_WIDTH: f32 = 760.0;
+const MARGIN: f32 = 10.0;
 /// Where a row starts, and where its words start
-pub(crate) const EDGE: f32 = 10.0;
-pub(crate) const START: f32 = EDGE + CHECK + 10.0;
+pub(crate) const EDGE: f32 = 8.0;
+const CHECK_GAP: f32 = 6.0;
+pub(crate) const START: f32 = EDGE + CHECK + CHECK_GAP;
 /// How long the name of a switch can be for one line where there is little room
 const SHORT: f32 = 190.0;
 /// How long a name and what is next to it can be together there
@@ -64,6 +63,7 @@ pub enum Pill {
 pub struct NetworkRow<'a, M> {
     pub name: &'a str,
     pub secured: bool,
+    pub security_note: Cow<'a, str>,
     pub arcs: usize,
     pub state: RowState<M>,
     /// Shows the code to share it. Only for networks that this computer knows.
@@ -151,20 +151,10 @@ fn filled(color: Option<Color>, radius: f32) -> container::Style {
     }
 }
 
-/// How wide a page is where there is this much room. It grows with the window, but slower, so that
-/// the end of a row stays near its start. With enough room, a page with several groups has them
-/// next to each other.
-pub fn page_width(room: f32, is_list: bool) -> f32 {
-    /// The room in a window that has its usual size
-    const ROOM: f32 = 667.0;
-    /// The least room for two columns
-    const COLUMNS: f32 = 1240.0;
-    let width = if room < COLUMNS || is_list {
-        (USUAL + (room - ROOM) * 0.55).clamp(USUAL, WIDEST[0])
-    } else {
-        (room * 0.86).min(WIDEST[1])
-    };
-    width.min(room - MARGIN * 2.0).max(0.0)
+/// How wide a page is where there is this much room: fills narrow windows cleanly while capping at
+/// a comfortable single-column reading width even when fullscreened.
+pub fn page_width(room: f32) -> f32 {
+    MAX_WIDTH.min(room - MARGIN * 2.0).max(0.0)
 }
 
 impl Colors {
@@ -214,17 +204,24 @@ impl Colors {
             .into()
     }
 
-    /// The sidebar, which can have a colour of its own
+    /// The sidebar, which can have a colour of its own. `full_window` rounds all corners when it
+    /// fills a narrow window by itself.
     pub fn side<'a, M: 'a>(
         self,
         content: impl Into<Element<'a, M>>,
         maximized: bool,
+        full_window: bool,
     ) -> container::Container<'a, M> {
         // It fits into the corners of the window
         let radius = if maximized {
             0.0
         } else {
             (self.window_radius - 1.0).max(0.0)
+        };
+        let corners = if full_window {
+            border::rounded(radius)
+        } else {
+            border::rounded(border::left(radius))
         };
         let color = self
             .sidebar
@@ -233,38 +230,9 @@ impl Colors {
             .height(Length::Fill)
             .style(move |_: &Theme| container::Style {
                 background: color,
-                border: border::rounded(border::left(radius)),
+                border: corners,
                 ..container::Style::default()
             })
-    }
-
-    /// The sidebar over a page, which is darker meanwhile. A press next to it closes it.
-    pub fn over<'a, M: Clone + 'a>(
-        self,
-        side: impl Into<Element<'a, M>>,
-        maximized: bool,
-        shown: f32,
-        close: M,
-    ) -> Element<'a, M> {
-        let radius = if maximized {
-            0.0
-        } else {
-            (self.window_radius - 1.0).max(0.0)
-        };
-        let corners = border::radius(0).left(radius);
-        let side = container(row![side.into(), self.divider()]).style(move |_: &Theme| {
-            container::Style::default()
-                .background(self.surface)
-                .border(border::rounded(corners))
-        });
-        let shade =
-            container(space().width(Length::Fill).height(Length::Fill)).style(move |_: &Theme| {
-                container::Style::default()
-                    .background(Color::BLACK.scale_alpha(0.35 * shown))
-                    .border(border::rounded(border::radius(0).right(radius)))
-            });
-        let shade = mouse_area(shade).on_press(close);
-        opaque(row![side, shade])
     }
 
     /// A question over the whole window, which has to be answered before the line has run out.
@@ -277,15 +245,11 @@ impl Colors {
         maximized: bool,
         shown: f32,
     ) -> Element<'a, M> {
-        let line = Progress {
-            line: Line {
-                filled: left,
-                shown: 1.0,
-                failed: false,
-            },
+        let line = SolidProgress {
+            filled: left,
+            shown: 1.0,
             full: self.accent,
             empty: self.off,
-            high: None,
         };
         let [other, main] = answers.map(|(words, message)| (words, Some(message)));
         let answers = vec![
@@ -293,7 +257,10 @@ impl Colors {
             self.pill(main.0, Pill::Main, main.1),
         ];
         let content = column![
-            text(question).size(15).font(self.strong()).color(self.text),
+            text(question)
+                .size(self.text_size(15.0))
+                .font(self.strong())
+                .color(self.text),
             self.explain(words),
             line,
             container(self.answers(answers)).padding(iced::padding::top(4)),
@@ -339,17 +306,98 @@ impl Colors {
 
     /// Between groups in the sidebar
     pub fn side_line<'a, M: 'a>(self) -> Element<'a, M> {
+        let vertical = if self.side_row >= 42.0 {
+            8.0
+        } else if self.side_row >= 34.0 {
+            6.0
+        } else {
+            5.0
+        };
         container(self.hairline(Length::Fill, 1))
-            .padding([5, 10])
+            .padding([vertical, 10.0])
             .into()
     }
 
-    /// A page in the sidebar. `elsewhere` marks one that opens another program.
+    /// Wraps a settings row or group heading in an accent highlight frame when it matches the
+    /// active search target/query.
+    pub(crate) fn mark_highlight<'a, M: 'a>(
+        self,
+        element: impl Into<Element<'a, M>>,
+        label: &str,
+    ) -> Element<'a, M> {
+        let element = element.into();
+        if !self.is_highlighted(label) {
+            return element;
+        }
+        let accent = self.accent.scale_alpha(0.65);
+        container(element)
+            .id(HIGHLIGHT)
+            .width(Length::Fill)
+            .style(move |_: &Theme| container::Style {
+                background: Some(self.tint.into()),
+                border: Border {
+                    color: accent,
+                    width: 1.5,
+                    radius: self.radius.into(),
+                },
+                ..container::Style::default()
+            })
+            .into()
+    }
+
+    /// A search hit shown in the sidebar (GNOME-style card with setting title and breadcrumb).
+    /// Hovering previews the target page when `on_hover` is provided; clicking commits and closes
+    /// search.
+    pub fn search_hit<'a, M: Clone + 'a>(
+        self,
+        icon: Icon,
+        title: impl Into<Cow<'a, str>>,
+        place: impl Into<Cow<'a, str>>,
+        selected: bool,
+        on_hover: Option<M>,
+        on_press: M,
+    ) -> Element<'a, M> {
+        let title: Cow<'a, str> = title.into();
+        let place: Cow<'a, str> = place.into();
+        let inks = if selected {
+            (self.accent, self.accent)
+        } else {
+            (self.quiet, self.text)
+        };
+        let link = Link::default();
+        let title_font = if selected { self.strong() } else { self.font };
+        let title_text = text(title)
+            .size(self.text_size(13.0))
+            .font(title_font)
+            .color(self.text);
+        let subtitle = (!place.is_empty()).then(|| {
+            text(place)
+                .size(self.text_size(11.5))
+                .font(self.font)
+                .color(self.quiet)
+        });
+        let words = column![title_text]
+            .push(subtitle)
+            .spacing(2)
+            .width(Length::Fill);
+        let icon = container(self.glyph(icon, inks, 16.0, &link)).padding(iced::padding::top(1));
+        let content = row![icon, words].spacing(10).align_y(Alignment::Start);
+        let button = self
+            .plain_button(content, on_press)
+            .padding([7, 10])
+            .width(Length::Fill);
+        let hit = self.live(button, self.radius, selected.then_some(self.tint), link);
+        match on_hover {
+            Some(hover) => mouse_area(hit).on_enter(hover).into(),
+            None => hit,
+        }
+    }
+
+    /// A page in the sidebar
     pub fn side_row<'a, M: Clone + 'a>(
         self,
         (icon, name): (Icon, impl Into<Cow<'a, str>>),
         here: bool,
-        names: bool,
         message: M,
     ) -> Element<'a, M> {
         let name: Cow<'a, str> = name.into();
@@ -359,30 +407,32 @@ impl Colors {
             (self.quiet, self.text)
         };
         let link = Link::default();
-        let mut content = row![self.glyph(icon, inks, 16.0, &link)]
-            .spacing(10)
-            .align_y(Alignment::Center);
-        if names {
-            content = content
-                .push(self.words(name.clone(), 13.0, self.text))
-                .push(space().width(Length::Fill));
-        }
+        let spacious = self.side_row >= 42.0;
+        let gap = if spacious { 12.0 } else { 10.0 };
+        let horizontal = if spacious { 12.0 } else { 10.0 };
+        let content = row![
+            self.glyph(icon, inks, 16.0, &link),
+            self.words(name, 13.0, self.text),
+            space().width(Length::Fill),
+        ]
+        .spacing(gap)
+        .align_y(Alignment::Center);
         let button = self
             .plain_button(container(content).center_y(Length::Fill), message)
-            .padding([0, 10])
+            .padding([0.0, horizontal])
             .width(Length::Fill)
             .height(self.side_row);
-        let row = self.live(button, self.radius, here.then_some(self.tint), link);
-        if names {
-            row
-        } else {
-            self.named(row, name, tooltip::Position::Right)
-        }
+        self.live(button, self.radius, here.then_some(self.tint), link)
     }
 
     pub fn title<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
-        crate::widgets::short::Short::new(words.into_fragment(), 19.0, self.strong(), self.text)
-            .into()
+        crate::widgets::short::Short::new(
+            words.into_fragment(),
+            self.text_size(19.0),
+            self.strong(),
+            self.text,
+        )
+        .into()
     }
 
     /// The top of a page: its title in line with what is below, and the buttons of the window in the
@@ -394,7 +444,7 @@ impl Colors {
         title: impl Into<Element<'a, M>>,
         (buttons, corner): (Buttons<M>, Side),
     ) -> Element<'a, M> {
-        const HEIGHT: f32 = 36.0;
+        let height = 38.0 * self.text_scale.max(1.0);
         let side = ((room - width) / 2.0).max(MARGIN);
         let beside = side.max(EDGE + buttons.whole_width() + 8.0);
         let (left, right) = match corner {
@@ -402,11 +452,11 @@ impl Colors {
             Side::Right => (side, beside),
         };
         let title = container(title)
-            .center_y(HEIGHT)
+            .center_y(height)
             .width(Length::Fill)
             .padding(iced::padding::left(left).right(right));
         let buttons = container(buttons)
-            .center_y(HEIGHT)
+            .center_y(height)
             .width(Length::Fill)
             .padding([0.0, EDGE]);
         let buttons = match corner {
@@ -446,7 +496,7 @@ impl Colors {
         let content = container(content).max_width(width).width(Length::Fill);
         let content = container(content)
             .center_x(Length::Fill)
-            .padding(iced::padding::top(16).right(MARGIN).bottom(24).left(MARGIN));
+            .padding(iced::padding::top(12).right(MARGIN).bottom(24).left(MARGIN));
         self.bar(content).id(PAGE).into()
     }
 
@@ -458,31 +508,127 @@ impl Colors {
             .into()
     }
 
-    /// Parts of a page to choose from, next to its title
-    pub fn tabs<'a, M: Clone + 'a>(
+    /// Worst-case width needed for `title_tabs` on one line (with the widest tab selected), so
+    /// callers can wrap cleanly on tiny windows without jitter during tab transitions.
+    pub fn title_tabs_width<M>(self, tabs: &[(String, bool, M)]) -> f32 {
+        const GAP: f32 = 6.0;
+        const PAD_X: f32 = 16.0;
+        const ACTIVE: f32 = 19.5;
+        const IDLE: f32 = 14.0;
+        let strong = self.strong();
+        let idle_sum: f32 = tabs
+            .iter()
+            .map(|(name, ..)| self.width_in(name, IDLE, self.font) + PAD_X)
+            .sum();
+        let max_growth = tabs
+            .iter()
+            .map(|(name, ..)| {
+                (self.width_in(name, ACTIVE, strong) - self.width_in(name, IDLE, self.font))
+                    .max(0.0)
+            })
+            .fold(0.0_f32, f32::max);
+        let gaps = tabs.len().saturating_sub(1) as f32 * GAP;
+        idle_sum + max_growth + gaps
+    }
+
+    /// Sub-menus rendered as reactive title tabs: the active one grows to full title size with a
+    /// rounded accent indicator underneath, while unselected ones sit cleanly on the same baseline
+    /// at a smaller, muted scale and brighten on hover. Each item carries its animation level
+    /// (`0.0` = unselected, `1.0` = selected).
+    pub fn title_tabs<'a, M: Clone + 'a>(
         self,
-        tabs: impl IntoIterator<Item = (impl text::IntoFragment<'a>, bool, M)>,
+        tabs: impl IntoIterator<Item = (String, f32, M)>,
     ) -> Element<'a, M> {
-        let tabs = tabs.into_iter().map(|(name, on, message)| {
-            button(container(self.words(name, 13.0, self.text)).center_y(Length::Fill))
+        const ACTIVE: f32 = 19.5;
+        const IDLE: f32 = 14.0;
+        let strong = self.strong();
+        let regular = self.font;
+        let muted = between(self.surface, self.text, 0.45);
+        let tabs = tabs.into_iter().map(|(name, level, message)| {
+            let level = level.clamp(0.0, 1.0);
+            let is_active = level >= 0.5;
+            let size = self.text_size(mix(IDLE, ACTIVE, level));
+            let font = if is_active { strong } else { regular };
+            let ink = between(muted, self.text, level);
+            let text_width = self.width_in(&name, mix(IDLE, ACTIVE, level), font);
+            let bar_width = (text_width * level).max(0.0);
+            let bar_color = self.accent.scale_alpha(level);
+            let indicator =
+                container(space().width(bar_width).height(2.5)).style(move |_: &Theme| {
+                    container::Style {
+                        background: (bar_color.a > 0.01).then_some(bar_color.into()),
+                        border: border::rounded(1.25),
+                        ..container::Style::default()
+                    }
+                });
+            let label = text(name)
+                .size(size)
+                .font(font)
+                .wrapping(text::Wrapping::None);
+            let content = column![label, indicator]
+                .spacing(3)
+                .align_x(Alignment::Center);
+            button(content)
                 .on_press(message)
-                .padding([0, 14])
-                .height(30)
+                .padding(iced::padding::horizontal(8).top(2).bottom(1))
+                .style(move |_: &Theme, status| {
+                    let hovered = matches!(status, button::Status::Hovered);
+                    let pressed = matches!(status, button::Status::Pressed);
+                    button::Style {
+                        background: if !is_active && pressed {
+                            Some(self.line.into())
+                        } else if !is_active && hovered {
+                            Some(self.hover.into())
+                        } else {
+                            None
+                        },
+                        text_color: if hovered || pressed { self.text } else { ink },
+                        border: border::rounded(self.radius),
+                        ..button::Style::default()
+                    }
+                })
+                .into()
+        });
+        row(tabs).spacing(6).align_y(Alignment::End).into()
+    }
+
+    /// Secondary row for other sub-menus when the window is too narrow for all tabs to sit on the
+    /// title line.
+    pub fn sub_tabs<'a, M: Clone + 'a>(
+        self,
+        tabs: impl IntoIterator<Item = (String, M)>,
+    ) -> Element<'a, M> {
+        let size = self.text_size(14.0);
+        let muted = between(self.surface, self.text, 0.45);
+        let tabs = tabs.into_iter().map(|(name, message)| {
+            let label = text(name)
+                .size(size)
+                .font(self.font)
+                .wrapping(text::Wrapping::None);
+            button(container(label).center_y(Length::Fill))
+                .on_press(message)
+                .padding([2, 8])
+                .height(26)
                 .style(move |_: &Theme, status| button::Style {
                     background: match status {
-                        _ if on => Some(self.tint.into()),
                         button::Status::Hovered => Some(self.hover.into()),
                         button::Status::Pressed => Some(self.line.into()),
                         _ => None,
                     },
-                    border: border::rounded(self.round.min(15.0)),
+                    text_color: if matches!(
+                        status,
+                        button::Status::Hovered | button::Status::Pressed
+                    ) {
+                        self.text
+                    } else {
+                        muted
+                    },
+                    border: border::rounded(self.radius),
                     ..button::Style::default()
                 })
                 .into()
         });
-        container(row(tabs).spacing(2))
-            .padding(iced::padding::right(EDGE))
-            .into()
+        row(tabs).spacing(6).align_y(Alignment::Center).into()
     }
 
     /// Cards next to each other, two by two if there is little room
@@ -566,14 +712,21 @@ impl Colors {
         } else {
             (self.row - 30.0) / 2.0
         };
-        let note = note.map(|note| text(note).size(SMALL).font(self.font).color(self.quiet));
+        let name = name.into_fragment();
+        let label = name.to_string();
+        let note = note.map(|note| {
+            text(note)
+                .size(self.text_size(SMALL))
+                .font(self.font)
+                .color(self.quiet)
+        });
         let words = column![self.words(name, TEXT, self.text)]
             .push(note)
             .spacing(2)
             .width(Length::Fill);
-        container(row![words, choices].spacing(10).align_y(Alignment::Center))
-            .padding(iced::padding::vertical(above).left(START).right(EDGE))
-            .into()
+        let row = container(row![words, choices].spacing(10).align_y(Alignment::Center))
+            .padding(iced::padding::vertical(above).left(START).right(EDGE));
+        self.mark_highlight(row, &label)
     }
 
     pub fn scroll_with_bar<'a, M: 'a>(self, content: impl Into<Element<'a, M>>) -> Element<'a, M> {
@@ -609,27 +762,28 @@ impl Colors {
             })
     }
 
-    /// Everything on a page, with a line between the groups. A wide window has them next to each
-    /// other.
+    /// Everything on a page, stacked in one scrollable column with thin lines between groups.
     pub fn groups<'a, M: 'a>(
         self,
         groups: impl IntoIterator<Item = Group<'a, M>>,
     ) -> Element<'a, M> {
-        let mut names = Vec::new();
-        let groups = groups.into_iter().map(|group| {
-            names.push(group.title.as_ref().map(ToString::to_string));
-            let title = group.title.map(|title| {
-                let padding = iced::padding::top(4).right(EDGE).bottom(6).left(START);
-                container(self.words(title, SMALL, self.quiet)).padding(padding)
-            });
-            column![]
-                .push(title)
-                .extend(group.rows)
-                .width(Length::Fill)
-                .into()
-        });
-        let groups = groups.collect();
-        Columns::new(groups, names, self.line).into()
+        let groups = groups
+            .into_iter()
+            .map(|group| {
+                let title = group.title.map(|title| {
+                    let padding = iced::padding::top(4).right(EDGE).bottom(6).left(START);
+                    let heading =
+                        container(self.words(title.clone(), SMALL, self.quiet)).padding(padding);
+                    self.mark_highlight(heading, &title)
+                });
+                column![]
+                    .push(title)
+                    .extend(group.rows)
+                    .width(Length::Fill)
+                    .into()
+            })
+            .collect();
+        Columns::new(groups, self.line).into()
     }
 
     pub fn switch<'a, M: 'a>(self, on: bool) -> Element<'a, M> {
@@ -701,23 +855,39 @@ impl Colors {
         message: M,
     ) -> Element<'a, M> {
         let name = name.into_fragment();
-        let Some(note) = note else {
-            if self.is_narrow && self.width(&name, TEXT) > SHORT {
-                let name = text(name).size(TEXT).font(self.font).color(self.text);
-                return self.page_row(name, end, self.row + 8.0, message);
+        let label = name.to_string();
+        let row = match note {
+            None => {
+                if self.is_narrow && self.width(&name, TEXT) > SHORT {
+                    let name = text(name)
+                        .size(self.text_size(TEXT))
+                        .font(self.font)
+                        .color(self.text);
+                    self.page_row(name, end, self.row + 8.0, message)
+                } else {
+                    self.page_row(self.words(name, TEXT, self.text), end, self.row, message)
+                }
             }
-            return self.page_row(self.words(name, TEXT, self.text), end, self.row, message);
+            Some(note) => {
+                let name = text(name)
+                    .size(self.text_size(TEXT))
+                    .font(self.font)
+                    .color(self.text);
+                // The note takes more lines in a narrow window, and the row grows with it
+                let note = text(note)
+                    .size(self.text_size(SMALL))
+                    .font(self.font)
+                    .color(self.quiet);
+                let words = column![name, note].spacing(2).width(Length::Fill);
+                let content = row![words, end].spacing(16).align_y(Alignment::Center);
+                let button = self
+                    .plain_button(content, message)
+                    .padding(iced::padding::vertical(8).left(START).right(EDGE))
+                    .width(Length::Fill);
+                self.live(button, self.radius, None, Link::default())
+            }
         };
-        let name = text(name).size(TEXT).font(self.font).color(self.text);
-        // The note takes more lines in a narrow window, and the row grows with it
-        let note = text(note).size(SMALL).font(self.font).color(self.quiet);
-        let words = column![name, note].spacing(2).width(Length::Fill);
-        let content = row![words, end].spacing(16).align_y(Alignment::Center);
-        let button = self
-            .plain_button(content, message)
-            .padding(iced::padding::vertical(8).left(START).right(EDGE))
-            .width(Length::Fill);
-        self.live(button, self.radius, None, Link::default())
+        self.mark_highlight(row, &label)
     }
 
     /// A row that opens a page inside this one, with how things are there
@@ -728,6 +898,7 @@ impl Colors {
         message: M,
     ) -> Element<'a, M> {
         let name = name.into_fragment();
+        let label = name.to_string();
         let value = value.into_fragment();
         let taken = self.width(&name, TEXT) + self.width(&value, MEDIUM);
         let link = Link::default();
@@ -737,17 +908,22 @@ impl Colors {
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-        if self.is_narrow && taken > BESIDE {
-            let name = text(name).size(TEXT).font(self.font).color(self.text);
-            return self.linked_row(name, end, self.row + 8.0, message, link);
-        }
-        self.linked_row(
-            self.words(name, TEXT, self.text),
-            end,
-            self.row,
-            message,
-            link,
-        )
+        let row = if self.is_narrow && taken > BESIDE {
+            let name = text(name)
+                .size(self.text_size(TEXT))
+                .font(self.font)
+                .color(self.text);
+            self.linked_row(name, end, self.row + 8.0, message, link)
+        } else {
+            self.linked_row(
+                self.words(name, TEXT, self.text),
+                end,
+                self.row,
+                message,
+                link,
+            )
+        };
+        self.mark_highlight(row, &label)
     }
 
     /// A row that only tells something
@@ -756,16 +932,18 @@ impl Colors {
         name: impl text::IntoFragment<'a>,
         value: impl text::IntoFragment<'a>,
     ) -> Element<'a, M> {
+        let name = name.into_fragment();
+        let label = name.to_string();
         let content = row![
             container(self.words(name, TEXT, self.text)).width(Length::Fill),
             self.words(value, MEDIUM, self.quiet)
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-        container(content)
+        let row = container(content)
             .center_y(self.row)
-            .padding(iced::padding::left(START).right(EDGE))
-            .into()
+            .padding(iced::padding::left(START).right(EDGE));
+        self.mark_highlight(row, &label)
     }
 
     /// A row that tells something which can be long, such as the name of a processor. That takes
@@ -775,8 +953,13 @@ impl Colors {
         name: impl text::IntoFragment<'a>,
         value: String,
     ) -> Element<'a, M> {
+        let name = name.into_fragment();
+        let label = name.to_string();
         let name = self.words(name, TEXT, self.text);
-        let value = text(value).size(MEDIUM).font(self.font).color(self.quiet);
+        let value = text(value)
+            .size(self.text_size(MEDIUM))
+            .font(self.font)
+            .color(self.quiet);
         let content: Element<'a, M> = if self.is_narrow {
             column![name, value].spacing(2).into()
         } else {
@@ -786,9 +969,8 @@ impl Colors {
                 .align_y(Alignment::Center)
                 .into()
         };
-        container(content)
-            .padding(iced::padding::vertical(9).left(START).right(EDGE))
-            .into()
+        let row = container(content).padding(iced::padding::vertical(9).left(START).right(EDGE));
+        self.mark_highlight(row, &label)
     }
 
     /// A field with its name and a note in front of it. What is wrong shows instead of the note, and
@@ -800,7 +982,12 @@ impl Colors {
         wrong: Option<Cow<'a, str>>,
         field: Field<'a, M>,
     ) -> Element<'a, M> {
-        let small = |words: Cow<'a, str>, ink| text(words).size(SMALL).font(self.font).color(ink);
+        let small = |words: Cow<'a, str>, ink| {
+            text(words)
+                .size(self.text_size(SMALL))
+                .font(self.font)
+                .color(ink)
+        };
         let ink = if wrong.is_some() {
             Color::TRANSPARENT
         } else {
@@ -808,6 +995,8 @@ impl Colors {
         };
         let note =
             stack![small(note.into_fragment(), ink)].push(wrong.map(|wrong| small(wrong, LOW)));
+        let name = name.into_fragment();
+        let label = name.to_string();
         let words = column![self.words(name, TEXT, self.text), note].spacing(2);
         let content: Element<'a, M> = if self.is_narrow {
             column![words, field].spacing(8).into()
@@ -817,9 +1006,8 @@ impl Colors {
                 .align_y(Alignment::Center)
                 .into()
         };
-        container(content)
-            .padding(iced::padding::vertical(6).left(START).right(EDGE))
-            .into()
+        let row = container(content).padding(iced::padding::vertical(6).left(START).right(EDGE));
+        self.mark_highlight(row, &label)
     }
 
     /// A name with a line after it, which goes under the name where there is little room. `start`
@@ -831,8 +1019,10 @@ impl Colors {
         line: Row<'a, M>,
         height: f32,
     ) -> Element<'a, M> {
+        let name = name.into_fragment();
+        let label = name.to_string();
         let name = text(name)
-            .size(TEXT)
+            .size(self.text_size(TEXT))
             .font(self.font)
             .color(self.text)
             .wrapping(text::Wrapping::Word);
@@ -850,7 +1040,7 @@ impl Colors {
             (content.into(), height)
         };
         let vertical = ((height - 24.0) / 2.0).max(6.0);
-        container(content)
+        let row = container(content)
             .align_y(Alignment::Center)
             .width(Length::Fill)
             .padding(
@@ -858,8 +1048,8 @@ impl Colors {
                     .bottom(vertical)
                     .left(left)
                     .right(EDGE),
-            )
-            .into()
+            );
+        self.mark_highlight(row, &label)
     }
 
     /// Something to know about the whole page, above its groups
@@ -875,7 +1065,10 @@ impl Colors {
         words: impl text::IntoFragment<'a>,
         button: Option<Element<'a, M>>,
     ) -> Element<'a, M> {
-        let words = text(words).size(TEXT).font(self.font).color(self.text);
+        let words = text(words)
+            .size(self.text_size(TEXT))
+            .font(self.font)
+            .color(self.text);
         let content = row![container(words).width(Length::Fill)]
             .push(button)
             .spacing(12)
@@ -912,8 +1105,11 @@ impl Colors {
         name: impl text::IntoFragment<'a>,
         message: M,
     ) -> Element<'a, M> {
+        let name = name.into_fragment();
+        let label = name.to_string();
         let icon = self.sized(Icon::Elsewhere, self.quiet, 14.0);
-        self.page_row(self.words(name, TEXT, self.quiet), icon, 36.0, message)
+        let row = self.page_row(self.words(name, TEXT, self.quiet), icon, 36.0, message);
+        self.mark_highlight(row, &label)
     }
 
     /// A row with the value in use, whose choices open under it
@@ -924,13 +1120,16 @@ impl Colors {
         open: f32,
         message: M,
     ) -> Element<'a, M> {
+        let name = name.into_fragment();
+        let label = name.to_string();
         let end = row![
             self.words(value, MEDIUM, self.quiet),
             self.arrow(Icon::ChevronDown, 14.0, open * std::f32::consts::PI)
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-        self.page_row(self.words(name, TEXT, self.text), end, self.row, message)
+        let row = self.page_row(self.words(name, TEXT, self.text), end, self.row, message);
+        self.mark_highlight(row, &label)
     }
 
     /// One of several choices, with a check mark in front of the one in use
@@ -940,15 +1139,22 @@ impl Colors {
         on: bool,
         message: M,
     ) -> Element<'a, M> {
+        let name = name.into_fragment();
+        let label = name.to_string();
         // A long name takes more lines in a narrow window, and the row grows with it
-        let name = text(name).size(TEXT).font(self.font).color(self.text);
+        let name = text(name)
+            .size(self.text_size(TEXT))
+            .font(self.font)
+            .color(self.text);
         let content = row![self.check(on), name]
-            .spacing(10)
+            .spacing(CHECK_GAP)
             .align_y(Alignment::Center);
-        self.press(content, message)
-            .padding([9.2, EDGE])
-            .width(Length::Fill)
-            .into()
+        let vertical = ((self.row - 24.0) / 2.0).max(8.0);
+        let row = self
+            .press(content, message)
+            .padding([vertical, EDGE])
+            .width(Length::Fill);
+        self.mark_highlight(row, &label)
     }
 
     fn check<'a, M: 'a>(self, on: bool) -> Element<'a, M> {
@@ -983,6 +1189,8 @@ impl Colors {
         note: &'a str,
         choices: impl IntoIterator<Item = (String, bool, M)>,
     ) -> Element<'a, M> {
+        let name = name.into_fragment();
+        let label = name.to_string();
         let note = (!note.is_empty()).then(|| self.words(note, SMALL, self.quiet));
         let words = column![self.words(name, TEXT, self.text)]
             .push(note)
@@ -994,30 +1202,33 @@ impl Colors {
             } else {
                 (Color::TRANSPARENT, self.quiet, self.font)
             };
-            button(container(text(label).size(SMALL).font(font).color(fg)).center_x(Length::Shrink))
-                .on_press(message)
-                .padding([5, 10])
-                .style(move |_: &Theme, status| button::Style {
-                    background: Some(
-                        if on {
-                            bg
-                        } else if status == button::Status::Hovered {
-                            self.hover
-                        } else {
-                            Color::TRANSPARENT
-                        }
-                        .into(),
-                    ),
-                    border: border::rounded(self.round.min(8.0)),
-                    ..button::Style::default()
-                })
-                .into()
+            button(
+                container(text(label).size(self.text_size(SMALL)).font(font).color(fg))
+                    .center_x(Length::Shrink),
+            )
+            .on_press(message)
+            .padding([5, 10])
+            .style(move |_: &Theme, status| button::Style {
+                background: Some(
+                    if on {
+                        bg
+                    } else if status == button::Status::Hovered {
+                        self.hover
+                    } else {
+                        Color::TRANSPARENT
+                    }
+                    .into(),
+                ),
+                border: border::rounded(self.round.min(8.0)),
+                ..button::Style::default()
+            })
+            .into()
         });
-        row![words, row(choices).spacing(4)]
+        let row = row![words, row(choices).spacing(4)]
             .spacing(10)
             .align_y(Alignment::Center)
-            .padding(iced::padding::vertical(4).left(START).right(EDGE))
-            .into()
+            .padding(iced::padding::vertical(4).left(START).right(EDGE));
+        self.mark_highlight(row, &label)
     }
 
     /// A setting with a few choices on a line. The note can be empty.
@@ -1027,6 +1238,8 @@ impl Colors {
         note: impl text::IntoFragment<'a>,
         choices: impl IntoIterator<Item = (impl text::IntoFragment<'a>, bool, M)>,
     ) -> Element<'a, M> {
+        let name = name.into_fragment();
+        let label = name.to_string();
         let note = note.into_fragment();
         let note = (!note.is_empty()).then(|| self.words(note, SMALL, self.quiet));
         let words = column![self.words(name, TEXT, self.text)]
@@ -1036,11 +1249,11 @@ impl Colors {
         let choices = choices
             .into_iter()
             .map(|(name, on, message)| self.step(name, on, message));
-        row![words, row(choices).spacing(4)]
+        let row = row![words, row(choices).spacing(4)]
             .spacing(10)
             .align_y(Alignment::Center)
-            .padding(iced::padding::vertical(4).left(START).right(EDGE))
-            .into()
+            .padding(iced::padding::vertical(4).left(START).right(EDGE));
+        self.mark_highlight(row, &label)
     }
 
     /// Pointers in several sizes on a line, to choose one
@@ -1049,6 +1262,8 @@ impl Colors {
         name: impl text::IntoFragment<'a>,
         choices: impl IntoIterator<Item = (f32, bool, M)>,
     ) -> Element<'a, M> {
+        let name = name.into_fragment();
+        let label = name.to_string();
         let choices = choices.into_iter().map(|(size, on, message)| {
             let tint = if on { self.text } else { self.quiet };
             let content =
@@ -1061,14 +1276,14 @@ impl Colors {
                 .style(|_: &Theme, _| button::Style::default())
                 .into()
         });
-        row![
+        let row = row![
             container(self.words(name, TEXT, self.text)).width(LABEL),
             row(choices).spacing(4)
         ]
         .spacing(10)
         .align_y(Alignment::Center)
-        .padding(iced::padding::top(6).bottom(6).left(START).right(EDGE))
-        .into()
+        .padding(iced::padding::top(6).bottom(6).left(START).right(EDGE));
+        self.mark_highlight(row, &label)
     }
 
     fn pointer<'a, M: 'a>(self, size: f32, tint: Color) -> Element<'a, M> {
@@ -1081,20 +1296,37 @@ impl Colors {
             .into()
     }
 
-    /// The field that searches all settings, or a long list
+    /// The field that searches all settings, or a long list. Shows a clear button when non-empty.
     pub fn search<'a, M: Clone + 'a>(
         self,
         hint: &str,
         words: &'a str,
         on_change: impl Fn(String) -> M + 'a,
     ) -> Element<'a, M> {
+        let clear = (!words.is_empty()).then(|| {
+            let msg = on_change(String::new());
+            let icon = self.clear_icon();
+            button(container(icon).center(22))
+                .on_press(msg)
+                .padding(0)
+                .style(move |_: &Theme, status| button::Style {
+                    background: match status {
+                        button::Status::Hovered => Some(self.hover.into()),
+                        button::Status::Pressed => Some(self.line.into()),
+                        _ => None,
+                    },
+                    border: border::rounded(6),
+                    ..button::Style::default()
+                })
+        });
         let field = self.input(hint, words).on_input(on_change).padding(0);
         let content = row![self.sized(Icon::Search, self.quiet, 15.0), field]
+            .push(clear)
             .spacing(8)
             .align_y(Alignment::Center);
         container(content)
             .center_y(34)
-            .padding([0, 10])
+            .padding(iced::padding::left(10).right(6))
             .style(move |_: &Theme| container::Style {
                 border: Border {
                     color: self.line,
@@ -1106,13 +1338,25 @@ impl Colors {
             .into()
     }
 
+    /// Backspace/delete tag icon like GNOME's search entry clear button.
+    fn clear_icon<'a, M: 'a>(self) -> Element<'a, M> {
+        const SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><path d="m12 9 6 6"/><path d="m18 9-6 6"/></svg>"#;
+        svg(svg::Handle::from_memory(SVG))
+            .width(15)
+            .height(15)
+            .style(move |_: &Theme, _| svg::Style {
+                color: Some(self.quiet),
+            })
+            .into()
+    }
+
     pub fn input<'a, M: Clone + 'a>(
         self,
         hint: &str,
         words: &'a str,
     ) -> text_input::TextInput<'a, M> {
         text_input(hint, words)
-            .size(13)
+            .size(self.text_size(13.0))
             .font(self.font)
             .style(move |_: &Theme, _| self.input_style(Border::default()))
     }
@@ -1209,7 +1453,7 @@ impl Colors {
     /// A question under a row
     pub fn question<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
         text(words)
-            .size(TEXT)
+            .size(self.text_size(TEXT))
             .font(self.strong())
             .color(self.text)
             .into()
@@ -1218,7 +1462,7 @@ impl Colors {
     /// Something that went wrong, in what is open under a row
     pub fn complaint<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
         text(words)
-            .size(MEDIUM)
+            .size(self.text_size(MEDIUM))
             .font(self.font)
             .line_height(1.5)
             .color(self.danger)
@@ -1228,7 +1472,7 @@ impl Colors {
     /// An explanation, which may take several lines
     pub fn explain<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
         text(words)
-            .size(MEDIUM)
+            .size(self.text_size(MEDIUM))
             .font(self.font)
             .line_height(1.5)
             .color(self.quiet)
@@ -1237,7 +1481,7 @@ impl Colors {
 
     pub fn plain<'a, M: 'a>(self, words: impl text::IntoFragment<'a>) -> Element<'a, M> {
         text(words)
-            .size(13)
+            .size(self.text_size(13.0))
             .font(self.font)
             .color(self.text)
             .wrapping(text::Wrapping::WordOrGlyph)
@@ -1290,15 +1534,14 @@ impl Colors {
         let state = network.state;
         let behind = self.behind(&state);
         let ink = self.ink(&state);
+        let signal = self.signal_tooltip(
+            self.signal(network.arcs, network.secured, ink, behind),
+            network.security_note,
+        );
         let content = row![
-            self.signal(network.arcs, ink, behind),
+            signal,
             self.words(self.fit(network.name, TEXT, 250.0), TEXT, self.text),
         ]
-        .push(
-            network
-                .secured
-                .then(|| self.sized(Icon::Lock, self.quiet, 12.0)),
-        )
         .spacing(10)
         .align_y(Alignment::Center);
         let code: Element<'a, M> = match network.code {
@@ -1323,7 +1566,8 @@ impl Colors {
             None => space().width(30).into(),
         };
         let end = row![code, self.options_button(network.options)];
-        self.connectable(state, content, 42.0, end.into())
+        let row = self.connectable(state, content, self.row, end.into());
+        self.mark_highlight(row, network.name)
     }
 
     pub fn device<'a, M: Clone + 'a>(self, device: DeviceRow<'a, M>) -> Element<'a, M> {
@@ -1336,7 +1580,8 @@ impl Colors {
         .spacing(10)
         .align_y(Alignment::Center);
         let end = self.options_button(device.options);
-        self.connectable(device.state, content, self.row, end)
+        let row = self.connectable(device.state, content, self.row, end);
+        self.mark_highlight(row, device.name)
     }
 
     pub fn connection<'a, M: Clone + 'a>(self, connection: ConnectionRow<'a, M>) -> Element<'a, M> {
@@ -1347,9 +1592,9 @@ impl Colors {
             self.ink(&state)
         };
         let height = if connection.address.is_some() {
-            50.0
+            self.row + 8.0
         } else {
-            42.0
+            self.row
         };
         let address = connection
             .address
@@ -1362,7 +1607,8 @@ impl Colors {
         .spacing(10)
         .align_y(Alignment::Center);
         let end = self.options_button(Some(connection.options));
-        self.connectable(state, content, height, end)
+        let row = self.connectable(state, content, height, end);
+        self.mark_highlight(row, connection.name)
     }
 
     /// An address under a name. Under the pointer it shows that a click copies it.
@@ -1444,7 +1690,7 @@ impl Colors {
         let behind = self.behind(&state);
         let background = (state.pointed > 0.0).then_some(self.hover);
         let content = row![self.check(state.is_connected()), content.into()]
-            .spacing(10)
+            .spacing(CHECK_GAP)
             .align_y(Alignment::Center);
         let main = button(container(content).center_y(Length::Fill))
             .on_press_maybe(state.press)
@@ -1580,29 +1826,74 @@ impl Colors {
             .into()
     }
 
-    /// How strong a network is: lit arcs in front of faint ones
-    fn signal<'a, M: 'a>(self, arcs: usize, ink: Color, behind: Color) -> Element<'a, M> {
+    /// Shows how a Wi-Fi network is protected when hovering over its signal icon.
+    fn signal_tooltip<'a, M: 'a>(self, icon: Element<'a, M>, note: Cow<'a, str>) -> Element<'a, M> {
+        let words = container(self.words(note, SMALL, self.text)).padding([5, 9]);
+        let words = words.style(move |_: &Theme| container::Style {
+            background: Some(self.opaque().surface.into()),
+            border: Border {
+                color: self.line,
+                width: 1.0,
+                radius: 8.0.into(),
+            },
+            ..container::Style::default()
+        });
+        tooltip(icon, words, tooltip::Position::Top)
+            .gap(6)
+            .delay(std::time::Duration::from_millis(250))
+            .into()
+    }
+
+    fn signal_svg(self, arcs: usize, secured: bool, ink: Color, behind: Color) -> String {
         const DOT: &str = "M12 20h.01";
         const ARCS: [&str; 3] = [
             "M8.5 16.429a5 5 0 0 1 7 0",
             "M5 12.859a10 10 0 0 1 14 0",
             "M2 8.82a15 15 0 0 1 20 0",
         ];
-        let lines = |color: Color, paths: String| {
+        let hex = |color: Color| {
             let [red, green, blue, _] = color.into_rgba8();
-            format!(r##"<path stroke="#{red:02x}{green:02x}{blue:02x}" d="{paths}"/>"##)
+            format!("#{red:02x}{green:02x}{blue:02x}")
+        };
+        let lines = |color: Color, paths: String| {
+            if paths.is_empty() {
+                String::new()
+            } else {
+                format!(r#"<path stroke="{}" d="{paths}"/>"#, hex(color))
+            }
         };
         let faint = lines(
             between(behind, self.dots, 0.4),
             ARCS[arcs.min(3)..].join(" "),
         );
         let lit = lines(ink, [&[DOT], &ARCS[..arcs.min(3)]].concat().join(" "));
-        let drawing = format!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">{faint}{lit}</svg>"#
-        );
+        if secured {
+            let lock_hex = hex(ink);
+            // Cut out the bottom-right corner of the arcs cleanly with a mask so the lock badge
+            // stays crisp on any background (default, hover, or frosted glass).
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="26" height="24" viewBox="0 0 26 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><defs><mask id="w"><rect width="26" height="24" fill="white"/><rect x="15.8" y="12.2" width="10.2" height="11.8" rx="2.6" fill="black"/></mask></defs><g mask="url(#w)">{faint}{lit}</g><path stroke="{lock_hex}" stroke-width="1.8" d="M18.7 17.1v-1.7a2.1 2.1 0 0 1 4.2 0v1.7"/><rect x="17.3" y="16.9" width="7.0" height="5.5" rx="1.3" fill="{lock_hex}" stroke="none"/></svg>"#
+            )
+        } else {
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="26" height="24" viewBox="0 0 26 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">{faint}{lit}</svg>"#
+            )
+        }
+    }
+
+    /// How strong a network is: lit arcs in front of faint ones, with an integrated padlock badge
+    /// in the bottom-right corner when the network requires a password.
+    fn signal<'a, M: 'a>(
+        self,
+        arcs: usize,
+        secured: bool,
+        ink: Color,
+        behind: Color,
+    ) -> Element<'a, M> {
+        let drawing = self.signal_svg(arcs, secured, ink, behind);
         svg(svg::Handle::from_memory(drawing.into_bytes()))
-            .width(16)
-            .height(16)
+            .width(20)
+            .height(18.5)
             .into()
     }
 
@@ -1689,14 +1980,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_page_grows_with_its_window() {
-        assert_eq!(page_width(667.0, false), USUAL);
-        assert_eq!(page_width(400.0, false), 352.0);
-        let widths: Vec<f32> = (300..4000)
-            .map(|room| page_width(room as f32, false))
-            .collect();
+    fn a_page_grows_with_its_window_up_to_readable_cap() {
+        assert_eq!(page_width(400.0), 380.0);
+        assert_eq!(page_width(667.0), 647.0);
+        assert_eq!(page_width(900.0), MAX_WIDTH);
+        let widths: Vec<f32> = (300..4000).map(|room| page_width(room as f32)).collect();
         assert!(widths.is_sorted());
-        assert_eq!(page_width(4000.0, false), WIDEST[1]);
-        assert_eq!(page_width(4000.0, true), WIDEST[0]);
+        assert_eq!(page_width(4000.0), MAX_WIDTH);
+    }
+
+    #[test]
+    fn locked_and_open_wifi_signal_svgs_parse_cleanly() {
+        let kit = crate::kit::colors(true);
+        let opts = resvg::usvg::Options::default();
+        for secured in [false, true] {
+            for arcs in 0..=3 {
+                let drawing = kit.signal_svg(arcs, secured, kit.text, kit.surface);
+                assert!(
+                    resvg::usvg::Tree::from_str(&drawing, &opts).is_ok(),
+                    "failed to parse signal svg (arcs={arcs}, secured={secured}): {drawing}"
+                );
+                assert_eq!(drawing.contains("<mask "), secured);
+            }
+        }
+    }
+
+    #[test]
+    fn text_scale_grows_fonts_and_rows_without_shrinking_below_default() {
+        let base = crate::kit::colors(true);
+        let large = base.with_text_scale(1.3);
+        assert!(large.text_size(13.5) > base.text_size(13.5));
+        assert!(large.side_row > base.side_row);
+        assert!(large.row > base.row);
+        let small = base.with_text_scale(0.85);
+        assert!(small.text_size(13.5) < base.text_size(13.5));
+        assert_eq!(small.side_row, base.side_row);
+        assert_eq!(small.row, base.row);
+    }
+
+    #[test]
+    fn title_tabs_width_grows_with_tab_count() {
+        let kit = crate::kit::colors(true);
+        let one = vec![("Panel".to_owned(), true, ())];
+        let three = vec![
+            ("Panel".to_owned(), true, ()),
+            ("Hub".to_owned(), false, ()),
+            ("Dock".to_owned(), false, ()),
+        ];
+        assert!(kit.title_tabs_width(&three) > kit.title_tabs_width(&one));
     }
 }

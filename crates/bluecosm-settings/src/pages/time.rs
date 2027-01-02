@@ -19,58 +19,45 @@ use jiff::{Timestamp, ToSpan as _, ZonedDateTime, civil::DateTime, tz::TimeZone}
 use crate::{Page, SearchItem};
 
 const SETTINGS: &[SearchItem] = &[
-    SearchItem {
-        page: Page::Time(Tab::Date),
-        en_name: "Set date and time automatically",
-        localized: || crate::fl!("settings-time-auto"),
-    },
-    SearchItem {
-        page: Page::Time(Tab::Date),
-        en_name: "Time zone",
-        localized: || crate::fl!("settings-time-zone"),
-    },
-    SearchItem {
-        page: Page::Time(Tab::Date),
-        en_name: "Automatic time zone",
-        localized: || crate::fl!("settings-time-auto-zone"),
-    },
-    SearchItem {
-        page: Page::Time(Tab::Date),
-        en_name: "Time in other places",
-        localized: || crate::fl!("settings-time-other-places"),
-    },
-    SearchItem {
-        page: Page::Time(Tab::Date),
-        en_name: "24-hour time",
-        localized: || crate::fl!("settings-time-24h"),
-    },
-    SearchItem {
-        page: Page::Time(Tab::Date),
-        en_name: "First day of week",
-        localized: || crate::fl!("settings-time-first-day"),
-    },
-    SearchItem {
-        page: Page::Time(Tab::Date),
-        en_name: "Date & time applet settings",
-        localized: || crate::fl!("settings-time-applet"),
-    },
-    SearchItem {
-        page: Page::Time(Tab::Region),
-        en_name: "Preferred languages",
-        localized: || crate::fl!("settings-time-languages"),
-    },
-    SearchItem {
-        page: Page::Time(Tab::Region),
-        en_name: "Region and formats",
-        localized: || crate::fl!("settings-time-region-formats"),
-    },
+    SearchItem::new(
+        Page::Time(Tab::Date),
+        "Set date and time automatically",
+        || crate::fl!("settings-time-auto"),
+    )
+    .with_highlight(|| crate::fl!("settings-time-auto-short")),
+    SearchItem::new(Page::Time(Tab::Date), "Time zone", || {
+        crate::fl!("settings-time-zone")
+    }),
+    SearchItem::new(Page::Time(Tab::Date), "Automatic time zone", || {
+        crate::fl!("settings-time-auto-zone")
+    }),
+    SearchItem::new(Page::Time(Tab::Date), "Time in other places", || {
+        crate::fl!("settings-time-other-places")
+    })
+    .with_highlight(|| crate::fl!("settings-time-other-places-group")),
+    SearchItem::new(Page::Time(Tab::Date), "24-hour time", || {
+        crate::fl!("settings-time-24h")
+    }),
+    SearchItem::new(Page::Time(Tab::Date), "First day of week", || {
+        crate::fl!("settings-time-first-day")
+    }),
+    SearchItem::new(Page::Time(Tab::Date), "Date & time applet settings", || {
+        crate::fl!("settings-time-applet")
+    }),
+    SearchItem::new(Page::Time(Tab::Region), "Preferred languages", || {
+        crate::fl!("settings-time-languages")
+    }),
+    SearchItem::new(Page::Time(Tab::Region), "Region and formats", || {
+        crate::fl!("settings-time-region-formats")
+    })
+    .with_highlight(|| crate::fl!("settings-time-region")),
 ];
 const PILL: Duration = Duration::from_secs(7);
 /// How long the clock waits for more changes before it moves
 const REST: Duration = Duration::from_millis(900);
 const SEARCH: &str = "time-search";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tab {
     Date,
     Region,
@@ -606,15 +593,21 @@ impl State {
 
     // What shows
 
-    pub fn tabs(&self, kit: Colors) -> Element<'_, crate::Message> {
+    pub fn tabs(&self) -> Vec<(String, bool, crate::Message)> {
         let names = [
             (Tab::Date, crate::fl!("settings-time-tab-date")),
             (Tab::Region, crate::fl!("settings-time-tab-region")),
         ];
-        kit.tabs(names.map(|(tab, name)| {
-            let go = crate::Message::Go(Page::Time(tab));
-            (name, self.tab == Some(tab), go)
-        }))
+        names
+            .into_iter()
+            .map(|(tab, name)| {
+                (
+                    name,
+                    self.tab == Some(tab),
+                    crate::Message::Go(Page::Time(tab)),
+                )
+            })
+            .collect()
     }
 
     /// The picture above the settings

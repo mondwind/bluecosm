@@ -65,51 +65,33 @@ fn numlock_label(state: Numlock) -> String {
 const NUMLOCKS: [Numlock; 3] = [Numlock::BootOff, Numlock::BootOn, Numlock::LastBoot];
 /// What the search finds. It finds the shortcuts too.
 pub const SETTINGS: &[SearchItem] = &[
-    SearchItem {
-        page: Page::Keyboard,
-        en_name: "Input Sources",
-        localized: || crate::fl!("settings-kbd-input-sources"),
-    },
-    SearchItem {
-        page: Page::Keyboard,
-        en_name: "Add input source",
-        localized: || crate::fl!("settings-kbd-add-source"),
-    },
-    SearchItem {
-        page: Page::Keyboard,
-        en_name: "Alternate characters key",
-        localized: || crate::fl!("settings-kbd-level"),
-    },
-    SearchItem {
-        page: Page::Keyboard,
-        en_name: "Compose key",
-        localized: || crate::fl!("settings-kbd-compose"),
-    },
-    SearchItem {
-        page: Page::Keyboard,
-        en_name: "Caps Lock key",
-        localized: || crate::fl!("settings-kbd-caps"),
-    },
-    SearchItem {
-        page: Page::Keyboard,
-        en_name: "Repeat delay",
-        localized: || crate::fl!("settings-kbd-repeat-delay"),
-    },
-    SearchItem {
-        page: Page::Keyboard,
-        en_name: "Repeat rate",
-        localized: || crate::fl!("settings-kbd-repeat-rate"),
-    },
-    SearchItem {
-        page: Page::Keyboard,
-        en_name: "Numlock",
-        localized: || crate::fl!("settings-kbd-numlock"),
-    },
-    SearchItem {
-        page: Page::Shortcuts,
-        en_name: "Keyboard shortcuts",
-        localized: || crate::fl!("settings-kbd-shortcuts"),
-    },
+    SearchItem::new(Page::Keyboard, "Input Sources", || {
+        crate::fl!("settings-kbd-input-sources")
+    }),
+    SearchItem::new(Page::Keyboard, "Add input source", || {
+        crate::fl!("settings-kbd-add-source")
+    }),
+    SearchItem::new(Page::Keyboard, "Alternate characters key", || {
+        crate::fl!("settings-kbd-level")
+    }),
+    SearchItem::new(Page::Keyboard, "Compose key", || {
+        crate::fl!("settings-kbd-compose")
+    }),
+    SearchItem::new(Page::Keyboard, "Caps Lock key", || {
+        crate::fl!("settings-kbd-caps")
+    }),
+    SearchItem::new(Page::Keyboard, "Repeat delay", || {
+        crate::fl!("settings-kbd-repeat-delay")
+    }),
+    SearchItem::new(Page::Keyboard, "Repeat rate", || {
+        crate::fl!("settings-kbd-repeat-rate")
+    }),
+    SearchItem::new(Page::Keyboard, "Numlock", || {
+        crate::fl!("settings-kbd-numlock")
+    }),
+    SearchItem::new(Page::Shortcuts, "Keyboard shortcuts", || {
+        crate::fl!("settings-kbd-shortcuts")
+    }),
 ];
 const SEARCH: &str = "shortcut-search";
 /// Nothing has this name, so focusing it takes the cursor out of every field

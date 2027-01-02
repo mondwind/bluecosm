@@ -18,56 +18,36 @@ const PILL: Duration = Duration::from_secs(6);
 const LOOK: Duration = Duration::from_millis(300);
 
 pub const SETTINGS: &[SearchItem] = &[
-    SearchItem {
-        page: Page::About,
-        en_name: "Device name",
-        localized: || crate::fl!("settings-about-device-name"),
-    },
-    SearchItem {
-        page: Page::About,
-        en_name: "Hardware model",
-        localized: || crate::fl!("settings-about-model"),
-    },
-    SearchItem {
-        page: Page::About,
-        en_name: "Memory",
-        localized: || crate::fl!("settings-about-memory"),
-    },
-    SearchItem {
-        page: Page::About,
-        en_name: "Processor",
-        localized: || crate::fl!("settings-about-processor"),
-    },
-    SearchItem {
-        page: Page::About,
-        en_name: "Graphics",
-        localized: || crate::fl!("settings-about-graphics"),
-    },
-    SearchItem {
-        page: Page::About,
-        en_name: "Disk capacity",
-        localized: || crate::fl!("settings-about-disk"),
-    },
-    SearchItem {
-        page: Page::About,
-        en_name: "Operating system",
-        localized: || crate::fl!("settings-about-os"),
-    },
-    SearchItem {
-        page: Page::About,
-        en_name: "Kernel version",
-        localized: || crate::fl!("settings-about-kernel"),
-    },
-    SearchItem {
-        page: Page::About,
-        en_name: "Desktop environment",
-        localized: || crate::fl!("settings-about-desktop"),
-    },
-    SearchItem {
-        page: Page::About,
-        en_name: "Windowing system",
-        localized: || crate::fl!("settings-about-windowing"),
-    },
+    SearchItem::new(Page::About, "Device name", || {
+        crate::fl!("settings-about-device-name")
+    }),
+    SearchItem::new(Page::About, "Hardware model", || {
+        crate::fl!("settings-about-model")
+    }),
+    SearchItem::new(Page::About, "Memory", || {
+        crate::fl!("settings-about-memory")
+    }),
+    SearchItem::new(Page::About, "Processor", || {
+        crate::fl!("settings-about-processor")
+    }),
+    SearchItem::new(Page::About, "Graphics", || {
+        crate::fl!("settings-about-graphics")
+    }),
+    SearchItem::new(Page::About, "Disk capacity", || {
+        crate::fl!("settings-about-disk")
+    }),
+    SearchItem::new(Page::About, "Operating system", || {
+        crate::fl!("settings-about-os")
+    }),
+    SearchItem::new(Page::About, "Kernel version", || {
+        crate::fl!("settings-about-kernel")
+    }),
+    SearchItem::new(Page::About, "Desktop environment", || {
+        crate::fl!("settings-about-desktop")
+    }),
+    SearchItem::new(Page::About, "Windowing system", || {
+        crate::fl!("settings-about-windowing")
+    }),
 ];
 
 #[derive(Debug, Clone)]

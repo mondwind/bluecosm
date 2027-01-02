@@ -11,13 +11,12 @@ use iced::{
 };
 
 use crate::kit::{Colors, Icon};
-use crate::widgets::dots::{Dots, Progress, hsl};
+use crate::widgets::dots::{Dots, SolidProgress, hsl};
 use crate::widgets::drawing::Drawing;
 use crate::widgets::page::{EDGE, MEDIUM, Pill, SMALL, START, TEXT, Tint};
 use crate::widgets::reveal::STAYING;
 use crate::widgets::screen::{Layer, Screen, Thumb, Tile};
 use crate::widgets::switch::between;
-use bluecosm_core::attempt::Line;
 use bluecosm_core::locale::day::Day;
 
 /// A picture to choose
@@ -346,14 +345,17 @@ impl Colors {
         name: impl text::IntoFragment<'a>,
         message: M,
     ) -> Element<'a, M> {
-        self.press(
-            container(self.words(name, TEXT, self.quiet)).center_y(Length::Fill),
-            message,
-        )
-        .padding(iced::padding::left(START).right(EDGE))
-        .width(Length::Fill)
-        .height(36)
-        .into()
+        let name = name.into_fragment();
+        let label = name.to_string();
+        let row = self
+            .press(
+                container(self.words(name, TEXT, self.quiet)).center_y(Length::Fill),
+                message,
+            )
+            .padding(iced::padding::left(START).right(EDGE))
+            .width(Length::Fill)
+            .height(36);
+        self.mark_highlight(row, &label)
     }
 
     /// The file that is chosen, or a way to choose one
@@ -491,6 +493,8 @@ impl Colors {
         less: Option<M>,
         more: Option<M>,
     ) -> Element<'a, M> {
+        let name = name.into_fragment();
+        let label = name.to_string();
         let step = |icon, message: Option<M>| -> Element<'a, M> {
             match message {
                 Some(message) => self.round_button(icon, 28.0, Tint::Quiet, message),
@@ -507,10 +511,10 @@ impl Colors {
         ]
         .spacing(6)
         .align_y(Alignment::Center);
-        container(content)
+        let row = container(content)
             .center_y(self.row)
-            .padding(iced::padding::left(START).right(EDGE))
-            .into()
+            .padding(iced::padding::left(START).right(EDGE));
+        self.mark_highlight(row, &label)
     }
 
     /// A line from less to more
@@ -632,15 +636,11 @@ impl Colors {
             .center_y(40)
             .padding(iced::padding::left(18).right(8));
         let line = offer.left.map(|left| {
-            let line = Progress {
-                line: Line {
-                    filled: left,
-                    shown,
-                    failed: false,
-                },
+            let line = SolidProgress {
+                filled: left,
+                shown,
                 full: self.accent,
                 empty: self.track,
-                high: None,
             };
             container(line)
                 .align_bottom(40)
@@ -740,15 +740,11 @@ impl Colors {
         ]
         .height(28)
         .align_y(Alignment::Center);
-        let line = Progress {
-            line: Line {
-                filled: left,
-                shown: 1.0,
-                failed: false,
-            },
+        let line = SolidProgress {
+            filled: left,
+            shown: 1.0,
             full: self.accent,
-            empty: self.dots,
-            high: None,
+            empty: self.off,
         };
         container(container(column![top, line].spacing(3)).max_width(326))
             .center_x(Length::Fill)
@@ -867,6 +863,8 @@ impl Colors {
         layer: Layer,
         message: M,
     ) -> Element<'a, M> {
+        let name = name.into_fragment();
+        let label = name.to_string();
         let picture = Thumb {
             layer,
             radius: self.radius,
@@ -879,10 +877,11 @@ impl Colors {
         ]
         .spacing(12)
         .align_y(Alignment::Center);
-        self.press(content, message)
+        let row = self
+            .press(content, message)
             .padding(iced::padding::vertical(6).left(START).right(EDGE))
-            .width(Length::Fill)
-            .into()
+            .width(Length::Fill);
+        self.mark_highlight(row, &label)
     }
 }
 

@@ -16,26 +16,20 @@ use iced::{Element, Task};
 use crate::{Page, SearchItem};
 
 pub const SETTINGS: &[SearchItem] = &[
-    SearchItem {
-        page: Page::Updates,
-        en_name: "Update now",
-        localized: || crate::fl!("settings-updates-update-now"),
-    },
-    SearchItem {
-        page: Page::Updates,
-        en_name: "Automatic updates",
-        localized: || crate::fl!("settings-updates-automatic"),
-    },
-    SearchItem {
-        page: Page::Previous,
-        en_name: "Go back to the previous version",
-        localized: || crate::fl!("settings-updates-previous-action"),
-    },
-    SearchItem {
-        page: Page::Space,
-        en_name: "Remove what isn’t used",
-        localized: || crate::fl!("settings-updates-remove-unused"),
-    },
+    SearchItem::new(Page::Updates, "Update now", || {
+        crate::fl!("settings-updates-update-now")
+    }),
+    SearchItem::new(Page::Updates, "Automatic updates", || {
+        crate::fl!("settings-updates-automatic")
+    }),
+    SearchItem::new(Page::Previous, "Go back to the previous version", || {
+        crate::fl!("settings-updates-previous-action")
+    })
+    .with_highlight(|| crate::fl!("settings-updates-previous-group")),
+    SearchItem::new(Page::Space, "Remove what isn’t used", || {
+        crate::fl!("settings-updates-remove-unused")
+    })
+    .no_highlight(),
 ];
 
 /// How things stand, unless that can’t be read. It is large for a message.

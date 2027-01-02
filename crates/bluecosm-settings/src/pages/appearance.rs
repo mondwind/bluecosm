@@ -70,92 +70,64 @@ fn accent_name(index: usize) -> String {
 }
 
 /// The settings here, for the search
-pub const SETTINGS: [SearchItem; 17] = [
-    SearchItem {
-        page: Page::Appearance,
-        en_name: "Light or dark mode",
-        localized: || crate::fl!("settings-appearance-search-mode"),
-    },
-    SearchItem {
-        page: Page::Appearance,
-        en_name: "Dark theme",
-        localized: || crate::fl!("settings-appearance-search-dark-theme"),
-    },
-    SearchItem {
-        page: Page::Appearance,
-        en_name: "Light theme",
-        localized: || crate::fl!("settings-appearance-search-light-theme"),
-    },
-    SearchItem {
-        page: Page::Appearance,
-        en_name: "Import theme",
-        localized: || crate::fl!("settings-appearance-search-import"),
-    },
-    SearchItem {
-        page: Page::Appearance,
-        en_name: "Interface density",
-        localized: || crate::fl!("settings-appearance-search-density"),
-    },
-    SearchItem {
-        page: Page::Appearance,
-        en_name: "Frosted glass",
-        localized: || crate::fl!("settings-appearance-search-glass"),
-    },
-    SearchItem {
-        page: Page::Appearance,
-        en_name: "Active window hint size",
-        localized: || crate::fl!("settings-appearance-search-hint-size"),
-    },
-    SearchItem {
-        page: Page::Appearance,
-        en_name: "Gaps around tiled windows",
-        localized: || crate::fl!("settings-appearance-search-gaps"),
-    },
-    SearchItem {
-        page: Page::Appearance,
-        en_name: "Window shadow and corners",
-        localized: || crate::fl!("settings-appearance-search-corners"),
-    },
-    SearchItem {
-        page: Page::Appearance,
-        en_name: "GNOME apps look like Bluecosm",
-        localized: || crate::fl!("settings-appearance-search-gnome"),
-    },
-    SearchItem {
-        page: Page::DarkTheme,
-        en_name: "Accent colour",
-        localized: || crate::fl!("settings-appearance-search-accent"),
-    },
-    SearchItem {
-        page: Page::DarkTheme,
-        en_name: "Window background",
-        localized: || crate::fl!("settings-appearance-search-window-bg"),
-    },
-    SearchItem {
-        page: Page::LightTheme,
-        en_name: "Accent colour",
-        localized: || crate::fl!("settings-appearance-search-accent"),
-    },
-    SearchItem {
-        page: Page::LightTheme,
-        en_name: "Window background",
-        localized: || crate::fl!("settings-appearance-search-window-bg"),
-    },
-    SearchItem {
-        page: Page::DarkTheme,
-        en_name: "System font",
-        localized: || crate::fl!("settings-appearance-search-font"),
-    },
-    SearchItem {
-        page: Page::DarkTheme,
-        en_name: "Icons theme",
-        localized: || crate::fl!("settings-appearance-search-icons"),
-    },
-    SearchItem {
-        page: Page::DarkTheme,
-        en_name: "Cursor theme",
-        localized: || crate::fl!("settings-appearance-search-cursor"),
-    },
+pub const SETTINGS: [SearchItem; 18] = [
+    SearchItem::new(Page::Appearance, "Light or dark mode", || {
+        crate::fl!("settings-appearance-search-mode")
+    })
+    .no_highlight(),
+    SearchItem::new(Page::Appearance, "Dark theme", || {
+        crate::fl!("settings-appearance-search-dark-theme")
+    })
+    .with_highlight(|| crate::fl!("settings-page-dark-theme")),
+    SearchItem::new(Page::Appearance, "Light theme", || {
+        crate::fl!("settings-appearance-search-light-theme")
+    })
+    .with_highlight(|| crate::fl!("settings-page-light-theme")),
+    SearchItem::new(Page::Appearance, "Import theme", || {
+        crate::fl!("settings-appearance-search-import")
+    }),
+    SearchItem::new(Page::Appearance, "Interface density", || {
+        crate::fl!("settings-appearance-search-density")
+    }),
+    SearchItem::new(Page::Appearance, "Text size", || {
+        crate::fl!("settings-appearance-search-text-size")
+    }),
+    SearchItem::new(Page::Appearance, "Frosted glass", || {
+        crate::fl!("settings-appearance-search-glass")
+    }),
+    SearchItem::new(Page::Appearance, "Active window hint size", || {
+        crate::fl!("settings-appearance-search-hint-size")
+    }),
+    SearchItem::new(Page::Appearance, "Gaps around tiled windows", || {
+        crate::fl!("settings-appearance-search-gaps")
+    }),
+    SearchItem::new(Page::Appearance, "Window shadow and corners", || {
+        crate::fl!("settings-appearance-search-corners")
+    }),
+    SearchItem::new(Page::Appearance, "GNOME apps look like Bluecosm", || {
+        crate::fl!("settings-appearance-search-gnome")
+    }),
+    SearchItem::new(Page::DarkTheme, "Accent colour", || {
+        crate::fl!("settings-appearance-search-accent")
+    }),
+    SearchItem::new(Page::DarkTheme, "Window background", || {
+        crate::fl!("settings-appearance-search-window-bg")
+    }),
+    SearchItem::new(Page::LightTheme, "Accent colour", || {
+        crate::fl!("settings-appearance-search-accent")
+    }),
+    SearchItem::new(Page::LightTheme, "Window background", || {
+        crate::fl!("settings-appearance-search-window-bg")
+    }),
+    SearchItem::new(Page::DarkTheme, "System font", || {
+        crate::fl!("settings-appearance-search-font")
+    }),
+    SearchItem::new(Page::DarkTheme, "Icons theme", || {
+        crate::fl!("settings-appearance-search-icons")
+    }),
+    SearchItem::new(Page::DarkTheme, "Cursor theme", || {
+        crate::fl!("settings-appearance-search-cursor")
+    }),
 ];
 
 #[derive(Debug, Clone)]
@@ -275,6 +247,7 @@ pub enum Edit {
     Style(Style),
     Pick(List, String),
     Density(Density),
+    TextScale(f32),
     Glass(Glass),
     /// The same, from the lines for a glass of your own
     OwnGlass(Glass),
@@ -486,20 +459,22 @@ impl State {
                 .filter(|card| !card.in_use)
                 .map(|card| card.look)
         };
-        if let Some(look) = self.chosen.as_ref().and_then(card) {
-            return look;
-        }
-        let tried = |change: &dyn Fn(&mut ThemeBuilder)| {
-            let mut theme = looks.theme(mode).clone();
-            change(&mut theme.parts);
-            bluecosm_ui::themes::theme_look(&theme)
+        let shown = if let Some(look) = self.chosen.as_ref().and_then(card) {
+            look
+        } else {
+            let tried = |change: &dyn Fn(&mut ThemeBuilder)| {
+                let mut theme = looks.theme(mode).clone();
+                change(&mut theme.parts);
+                bluecosm_ui::themes::theme_look(&theme)
+            };
+            match &self.trial {
+                Some(Trial::Accent(color)) => tried(&|parts| parts.accent = Some(srgb(*color))),
+                Some(Trial::Style(style)) => tried(&|parts| style.put_in(parts)),
+                Some(Trial::Theme(mode, id)) => card(&(*mode, id.clone())).unwrap_or(used),
+                None => used,
+            }
         };
-        match &self.trial {
-            Some(Trial::Accent(color)) => tried(&|parts| parts.accent = Some(srgb(*color))),
-            Some(Trial::Style(style)) => tried(&|parts| style.put_in(parts)),
-            Some(Trial::Theme(mode, id)) => card(&(*mode, id.clone())).unwrap_or(used),
-            None => used,
-        }
+        shown.with_text_scale(looks.text_scale)
     }
 
     /// The look of the theme that a mode uses
@@ -510,8 +485,9 @@ impl State {
     /// Takes on the look that things have now. It glides there, unless a circle shows the change.
     fn show(&mut self, glides: bool, now: Instant) {
         if let Some(looks) = &self.looks {
-            self.looks_in_use = [Mode::Dark, Mode::Light]
-                .map(|mode| bluecosm_ui::themes::theme_look(looks.theme(mode)));
+            self.looks_in_use = [Mode::Dark, Mode::Light].map(|mode| {
+                bluecosm_ui::themes::theme_look(looks.theme(mode)).with_text_scale(looks.text_scale)
+            });
         }
         let look = self.shown();
         if look == self.look {
@@ -840,6 +816,7 @@ impl State {
                 looks.density = density;
                 looks.both(|parts| parts.spacing = density.into());
             }
+            Edit::TextScale(scale) => looks.text_scale = scale,
             Edit::Glass(glass) | Edit::OwnGlass(glass) => looks.both(|parts| glass.put_in(parts)),
             Edit::Frost(place, on) => looks.both(|parts| *place.part(parts) = on),
             // The line around the active window is inside the gap
@@ -989,6 +966,7 @@ impl State {
                 looks.theme_mut(mode).parts = before.theme(mode).parts.clone();
             }
             looks.density = before.density;
+            looks.text_scale = before.text_scale;
             looks.gnome_apps = before.gnome_apps;
             looks.corners = before.corners;
         }
@@ -1134,6 +1112,33 @@ impl State {
             let set = Message::Set(Edit::Density(density));
             kit.pick(name, looks.density == density, set)
         });
+        let nearest_scale = themes::TEXT_SCALES
+            .into_iter()
+            .min_by(|a, b| {
+                (a - looks.text_scale)
+                    .abs()
+                    .total_cmp(&(b - looks.text_scale).abs())
+            })
+            .unwrap_or(1.0);
+        let text_scales = themes::TEXT_SCALES.into_iter().map(|scale| {
+            let percent = (scale * 100.0).round() as i64;
+            let value = self.formats.number(percent, 0);
+            let label = crate::fl!("settings-percent", value = value.as_str());
+            (
+                label,
+                (scale - nearest_scale).abs() < 0.001,
+                Message::Set(Edit::TextScale(scale)),
+            )
+        });
+        let default_scale_note = crate::fl!(
+            "settings-appearance-text-size-default",
+            percent = self.formats.number(100, 0)
+        );
+        let text_size = kit.steps(
+            crate::fl!("settings-appearance-search-text-size"),
+            default_scale_note,
+            text_scales,
+        );
         let gnome = kit.toggle(
             crate::fl!("settings-appearance-search-gnome"),
             Some(crate::fl!("settings-appearance-gnome-note").into()),
@@ -1151,6 +1156,7 @@ impl State {
                 Some(crate::fl!("settings-appearance-search-density")),
                 densities.into(),
             ),
+            (None, vec![text_size]),
             (
                 Some(crate::fl!("settings-appearance-search-glass")),
                 self.glass_rows(kit, looks),
@@ -1810,6 +1816,7 @@ impl Edit {
             Self::Style(_) => crate::fl!("settings-appearance-group-style"),
             Self::Pick(list, _) => list.name(),
             Self::Density(_) => crate::fl!("settings-appearance-density"),
+            Self::TextScale(_) => crate::fl!("settings-appearance-search-text-size"),
             Self::Glass(_) | Self::OwnGlass(_) => crate::fl!("settings-appearance-search-glass"),
             Self::Frost(place, _) => place.name(),
             Self::Hint(_) => crate::fl!("settings-appearance-search-hint-size"),
