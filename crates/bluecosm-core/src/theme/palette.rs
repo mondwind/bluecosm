@@ -9,9 +9,10 @@ use std::{
 };
 
 use cosmic_config::{Config, ConfigGet as _, ConfigSet as _, CosmicConfigEntry};
+pub use cosmic_theme::Density;
 use cosmic_theme::{
-    AlphaMap, BlurStrength, DARK_THEME_ID, Density, LIGHT_THEME_ID, Roundness, Spacing, Theme,
-    ThemeBuilder, ThemeMode,
+    AlphaMap, BlurStrength, DARK_THEME_ID, LIGHT_THEME_ID, Roundness, Spacing, Theme, ThemeBuilder,
+    ThemeMode,
     palette::{FromColor as _, Oklch, Srgb, Srgba},
 };
 pub use cosmic_theme_bundle_config::Mode;
@@ -162,6 +163,7 @@ pub struct Palette {
     pub glass: f32,
     pub frosted: Frosted,
     pub font_name: String,
+    pub density: Density,
     pub text_scale: f32,
     pub window_radius: f32,
     pub radius: f32,
@@ -191,6 +193,7 @@ impl Palette {
             glass: 1.0,
             frosted: Frosted::default(),
             font_name: DEFAULT_FONT.to_owned(),
+            density: Density::Standard,
             text_scale: 1.0,
             window_radius: 14.0,
             radius: 8.0,
@@ -364,7 +367,9 @@ pub fn palette_of(theme: &Theme, sidebar: Option<Rgba>) -> Palette {
     let scale = text_scale();
     palette.text_scale = scale;
     let grow = scale.max(1.0);
-    [palette.side_row, palette.row] = match Density::from(theme.spacing) {
+    let density = Density::from(theme.spacing);
+    palette.density = density;
+    [palette.side_row, palette.row] = match density {
         Density::Compact => [28.0 * grow, 38.0 * grow],
         Density::Standard => [37.0 * grow, 48.0 * grow],
         Density::Spacious => [46.0 * grow, 56.0 * grow],

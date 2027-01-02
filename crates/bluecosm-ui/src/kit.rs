@@ -20,7 +20,7 @@ use iced::{
 };
 
 pub use bluecosm_core::icon::Icon;
-pub use bluecosm_core::theme::palette::Frosted;
+pub use bluecosm_core::theme::palette::{Density, Frosted};
 
 /// Which kind of surface asks for frosted glass, matching Appearance → Frosted glass toggles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,7 +60,7 @@ const INSET: f32 = 16.0;
 
 /// Between two tiles, and the corners of what opens under them
 const TILE_GAP: f32 = 6.0;
-const TILE_ROUND: f32 = 14.0;
+const TILE_ROUND: f32 = 12.0;
 /// The amount at the end of a line
 const AMOUNT: f32 = 48.0;
 
@@ -94,6 +94,8 @@ pub struct Colors {
     /// Per-surface frosted glass toggles and shared glass alpha from the active theme.
     pub(crate) frosted: Frosted,
     pub(crate) font: Font,
+    /// Interface spacing density (Compact, Standard, Spacious)
+    pub(crate) density: Density,
     /// Interface font size multiplier (1.0 is default)
     pub(crate) text_scale: f32,
     /// The corners of windows, of rows and fields, and of buttons that are round
@@ -133,6 +135,7 @@ const LIGHT: Colors = Colors {
         windows: false,
     },
     font: FONT,
+    density: Density::Standard,
     text_scale: 1.0,
     window_radius: 14.0,
     radius: 8.0,
@@ -385,6 +388,7 @@ impl From<bluecosm_core::theme::palette::Palette> for Colors {
             } else {
                 font(&p.font_name)
             },
+            density: p.density,
             text_scale: p.text_scale,
             window_radius: p.window_radius,
             radius: p.radius,
@@ -671,6 +675,35 @@ impl Colors {
 
     pub fn text(self) -> Color {
         self.text
+    }
+
+    pub fn density(self) -> Density {
+        self.density
+    }
+
+    pub fn danger_tint_color(self) -> Color {
+        self.danger_tint
+    }
+
+    /// Subtle recessed well behind inactive capsule icons and expandable inline drawers.
+    pub fn well_color(self) -> Color {
+        let is_dark = self.surface.relative_luminance() < 0.2;
+        if self.is_glass() {
+            if is_dark {
+                Color::BLACK.scale_alpha(0.28)
+            } else {
+                self.text.scale_alpha(0.055)
+            }
+        } else if is_dark {
+            between(self.surface, Color::BLACK, 0.20)
+        } else {
+            between(self.surface, self.text, 0.055)
+        }
+    }
+
+    /// High-contrast inverted surface & ink pair for active neutral toggles and icons.
+    pub fn inverted(self) -> (Color, Color) {
+        (self.text, self.opaque().surface)
     }
 
     pub fn icon<'a, M: 'a>(self, icon: Icon) -> Element<'a, M> {
@@ -997,12 +1030,12 @@ impl Colors {
             .into()
     }
 
-    /// The colours for a surface that lies on this one
+    /// The colours for a surface that lies on this one (such as an inline expandable drawer)
     pub fn inset(self) -> Self {
         Self {
-            surface: self.hover,
-            hover: between(self.hover, self.text, 0.07),
-            line: between(self.hover, self.text, 0.12),
+            surface: self.well_color(),
+            hover: self.hover,
+            line: self.line,
             ..self
         }
     }

@@ -198,6 +198,7 @@ enum Message {
     DisplayGone(String),
     Desk(desk::Update),
     Wish(Wish),
+    TileAll(bool),
     /// To the next workspace of this window's display, or the one before
     Turn(window::Id, f32),
     Quick(quick_menu::Message),
@@ -630,11 +631,19 @@ impl Bar {
                 return self.find_pictures();
             }
             Message::Wish(wish) => {
+                let keep_open = matches!(wish, Wish::Tile(..));
                 if let Some(asking) = &self.asking {
                     asking.ask(&wish);
                 }
-                if self.has_open_menu() {
+                if !keep_open && self.has_open_menu() {
                     self.close();
+                }
+            }
+            Message::TileAll(tiled) => {
+                if let Some(asking) = &self.asking {
+                    for space in &self.desk.workspaces {
+                        asking.ask(&Wish::Tile(space.id.clone(), tiled));
+                    }
                 }
             }
             Message::Turn(window, by) => self.turn(window, by),

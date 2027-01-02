@@ -1,9 +1,11 @@
-//! A setting in the quick menu, in two halves: the icon switches it, and its name opens what belongs to
-//! it. Under the pointer each half says what a click does. A setting without a list is in one piece.
+//! Kinetic Compact controls: symmetric pill-to-rounded-rectangle morphing widgets.
 //!
-//! What the pointer does stays in here, so moving it over a menu sends no messages.
+//! - [`Capsule`]: single-line split connectivity capsule (icon button on the left, label + chevron
+//!   on the right) whose outer frame and inner icon morph cleanly between a full pill when off and
+//!   a crisp rounded rectangle when on.
+//! - [`Stadium`]: oblong Soft Stadium toggle (~1.4:1) that morphs symmetrically between a full pill
+//!   when off and a machined rounded rectangle when on, with optional centered caption underneath.
 
-use crate::kit::IconExt as _;
 use std::time::Instant;
 
 use iced::{
@@ -20,170 +22,125 @@ use iced::{
     touch, window,
 };
 
-use crate::kit::{Colors, Icon};
+use crate::kit::{Colors, Icon, IconExt as _};
 use crate::motion::{Motion, mix};
 use crate::widgets::switch::between;
 
-pub const HEIGHT: f32 = 44.0;
-/// The half with the icon, and the gap to the other one
-const SWITCH: f32 = 42.0;
-const GAP: f32 = 2.0;
-const ICON: f32 = 20.0;
-/// The corners. A setting that is off is a pill. One that is on is a leaf: two corners opposite each
-/// other are round, and the other two sharp.
-const ROUND: f32 = HEIGHT / 2.0;
-const SHARP: f32 = 4.0;
-/// Beside the name
-const INSET: f32 = 9.0;
-const NAME: f32 = 12.5;
-const STATUS: f32 = 11.5;
-/// How long something takes to fade into something else, in milliseconds
-const FADE: u64 = 150;
-/// How long the pill takes to turn into the leaf
-const TURN: u64 = 280;
-/// The minus on a setting that can be taken away
-const MINUS: f32 = 18.0;
+/// Duration of color and hover transitions, in milliseconds.
+const FADE: u64 = 180;
+/// Duration of the pill ↔ rounded-rectangle corner morph, in milliseconds.
+const MORPH: u64 = 260;
 
-pub struct Tile<M> {
+/// Inner padding around the left icon square/circle inside a [`Capsule`].
+const CAPSULE_INSET: f32 = 4.0;
+const CAPSULE_LABEL: f32 = 12.5;
+const CAPSULE_CHEVRON: f32 = 13.0;
+const CAPSULE_OUTER_ON_RADIUS: f32 = 12.0;
+const CAPSULE_INNER_ON_RADIUS: f32 = 9.0;
+
+/// Caption typography and spacing below a [`Stadium`] button.
+const STADIUM_LABEL: f32 = 11.5;
+const STADIUM_LABEL_GAP: f32 = 6.0;
+const STADIUM_LABEL_HEIGHT: f32 = 15.0;
+const REMOVE_BADGE: f32 = 15.0;
+
+/// Symmetric corner radius morphing smoothly from a full pill (`morph = 0.0`) to a crisp rounded
+/// rectangle (`morph = 1.0`).
+pub(crate) fn morph_corners(height: f32, active_radius: f32, max_round: f32, morph: f32) -> Radius {
+    let pill = height / 2.0;
+    let rect = active_radius.min(max_round).min(pill);
+    Radius::new(mix(pill, rect, morph.clamp(0.0, 1.0)))
+}
+
+// =============================================================================
+// Capsule — Single-Line Split Connectivity Control (Wi-Fi / Bluetooth)
+// =============================================================================
+
+pub struct Capsule<M> {
     pub kit: Colors,
-    /// What it shows now, and after a click
-    pub icons: [Icon; 2],
+    pub icon: Icon,
     pub is_on: bool,
-    pub name: String,
-    pub status: String,
-    /// What a click on the icon does, in words
-    pub result: String,
+    pub label: String,
+    pub is_open: bool,
+    pub height: f32,
     pub switch: M,
-    pub list: Option<List<M>>,
-    /// Whether a click takes it away
+    pub open: Option<M>,
     pub removes: bool,
 }
 
-/// What the other half opens
-pub struct List<M> {
-    /// What is in it, in words
-    pub holds: String,
-    pub is_open: bool,
-    pub show: M,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Half {
+enum Part {
     Icon,
-    Name,
+    Body,
 }
 
-struct State {
-    pointed: Option<Half>,
-    pressed: Option<Half>,
-    /// Clicked, and the pointer hasn't left since. It shows what it is then, not what comes next.
-    is_done: bool,
-    /// How far each half shows what a click does
-    hints: [Motion; 2],
+struct CapsuleState {
+    pointed: Option<Part>,
+    pressed: Option<Part>,
+    morph: Motion,
     on: Motion,
-    /// How far it is a leaf. Pointing at it doesn't change that.
-    leaf: Motion,
+    hover_icon: Motion,
+    hover_body: Motion,
     now: Instant,
 }
 
-impl State {
+impl CapsuleState {
     fn is_moving(&self, now: Instant) -> bool {
-        let [icon, name] = self.hints;
-        let motions = [icon, name, self.on, self.leaf];
-        motions.iter().any(|it| it.is_moving(now))
+        [self.morph, self.on, self.hover_icon, self.hover_body]
+            .into_iter()
+            .any(|m| m.is_moving(now))
     }
 }
 
-/// The colours that only tiles use, between those of the kit
-struct Paint {
-    fill: Color,
-    fill_pointed: Color,
-    tint: Color,
-    tint_pointed: Color,
-    ink: Color,
-    /// For what a click does. Off and on, since the accent colour is hard to read on some fills.
-    hints: [Color; 2],
-}
-
-/// The colour itself, or as much closer to `ink` as it takes to be read on this
-fn legible(color: Color, on: Color, ink: Color) -> Color {
-    /// What the web's guidelines ask for small words
-    const CONTRAST: f32 = 4.5;
-    let steps = (0..=20).map(|step| between(color, ink, step as f32 / 20.0));
-    let mut readable = steps.filter(|color| color.relative_contrast(on) >= CONTRAST);
-    readable.next().unwrap_or(ink)
-}
-
-impl Paint {
-    fn new(kit: Colors) -> Self {
-        let fill_pointed = between(kit.off, kit.text, 0.06);
-        let tint_pointed = between(kit.tint, kit.accent, 0.12);
-        let hint = |on| legible(kit.accent, on, kit.text);
-        Self {
-            fill: kit.off,
-            fill_pointed,
-            tint: kit.tint,
-            tint_pointed,
-            ink: kit.on_accent(),
-            hints: [fill_pointed, tint_pointed].map(hint),
-        }
-    }
-}
-
-/// The corners of a whole tile on its way from the pill to the leaf
-fn corners(leaf: f32) -> Radius {
-    let turning = mix(ROUND, SHARP, leaf);
-    Radius::new(ROUND).top_right(turning).bottom_left(turning)
-}
-
-impl<M> Tile<M> {
-    /// The half at this place, and its area
-    fn half(&self, bounds: Rectangle, half: Half) -> Rectangle {
-        let width = if self.list.is_some() {
-            SWITCH
-        } else {
-            bounds.width
-        };
-        match half {
-            Half::Icon => Rectangle { width, ..bounds },
-            Half::Name => Rectangle {
-                x: bounds.x + SWITCH + GAP,
-                width: (bounds.width - SWITCH - GAP).max(0.0),
-                ..bounds
-            },
+impl<M> Capsule<M> {
+    fn icon_box(&self, bounds: Rectangle) -> Rectangle {
+        let size = (self.height - CAPSULE_INSET * 2.0).max(16.0);
+        Rectangle {
+            x: bounds.x + CAPSULE_INSET,
+            y: bounds.y + (bounds.height - size) / 2.0,
+            width: size,
+            height: size,
         }
     }
 
-    fn half_at(&self, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Half> {
+    fn part_at(&self, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Part> {
         let at = cursor.position_in(bounds)?;
-        let is_name = self.list.is_some() && at.x > SWITCH;
-        Some(if is_name { Half::Name } else { Half::Icon })
+        if self.removes || self.open.is_none() {
+            return Some(Part::Icon);
+        }
+        let split = CAPSULE_INSET + (self.height - CAPSULE_INSET * 2.0) + 4.0;
+        Some(if at.x <= split {
+            Part::Icon
+        } else {
+            Part::Body
+        })
     }
 }
 
-impl<M: Clone> Widget<M, Theme, Renderer> for Tile<M> {
+impl<M: Clone> Widget<M, Theme, Renderer> for Capsule<M> {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<State>()
+        tree::Tag::of::<CapsuleState>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(State {
+        let initial = f32::from(u8::from(self.is_on));
+        tree::State::new(CapsuleState {
             pointed: None,
             pressed: None,
-            is_done: false,
-            hints: [Motion::new(0.0, FADE); 2],
-            on: Motion::new(f32::from(u8::from(self.is_on)), FADE),
-            leaf: Motion::new(f32::from(u8::from(self.is_on)), TURN),
+            morph: Motion::new(initial, MORPH),
+            on: Motion::new(initial, FADE),
+            hover_icon: Motion::new(0.0, FADE),
+            hover_body: Motion::new(0.0, FADE),
             now: Instant::now(),
         })
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(Length::Fill, Length::Fixed(HEIGHT))
+        Size::new(Length::Fill, Length::Fixed(self.height))
     }
 
     fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
-        layout::atomic(limits, Length::Fill, HEIGHT)
+        layout::atomic(limits, Length::Fill, self.height)
     }
 
     fn update(
@@ -197,17 +154,20 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tile<M> {
         shell: &mut Shell<'_, M>,
         _: &Rectangle,
     ) {
-        let state = tree.state.downcast_mut::<State>();
-        let half = self.half_at(layout.bounds(), cursor);
+        let state = tree.state.downcast_mut::<CapsuleState>();
+        let part = self.part_at(layout.bounds(), cursor);
         match event {
             Event::Window(window::Event::RedrawRequested(now)) => {
                 state.now = *now;
-                let shown = state.pointed.filter(|_| !state.is_done);
-                for (hint, half) in state.hints.iter_mut().zip([Half::Icon, Half::Name]) {
-                    hint.go(f32::from(u8::from(shown == Some(half))), *now);
-                }
-                state.on.go(f32::from(u8::from(self.is_on)), *now);
-                state.leaf.go(f32::from(u8::from(self.is_on)), *now);
+                let on = f32::from(u8::from(self.is_on));
+                state.morph.go(on, *now);
+                state.on.go(on, *now);
+                state
+                    .hover_icon
+                    .go(f32::from(u8::from(state.pointed == Some(Part::Icon))), *now);
+                state
+                    .hover_body
+                    .go(f32::from(u8::from(state.pointed == Some(Part::Body))), *now);
                 if state.is_moving(*now) {
                     shell.request_redraw();
                 }
@@ -215,15 +175,17 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tile<M> {
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
             | Event::Touch(touch::Event::FingerPressed { .. })
-                if half.is_some() =>
+                if part.is_some() =>
             {
-                state.pressed = half;
+                state.pressed = part;
                 shell.capture_event();
                 shell.request_redraw();
             }
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if half.is_some() => {
-                if let Some(list) = &self.list {
-                    shell.publish(list.show.clone());
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if part.is_some() => {
+                if !self.removes
+                    && let Some(open) = &self.open
+                {
+                    shell.publish(open.clone());
                     shell.capture_event();
                 }
             }
@@ -231,12 +193,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tile<M> {
             | Event::Touch(touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. }) => {
                 let is_lost = matches!(event, Event::Touch(touch::Event::FingerLost { .. }));
                 if let Some(pressed) = state.pressed.take() {
-                    if half == Some(pressed) && !is_lost {
-                        shell.publish(match (&self.list, pressed) {
-                            (Some(list), Half::Name) => list.show.clone(),
+                    if part == Some(pressed) && !is_lost {
+                        let message = match (&self.open, pressed) {
+                            (Some(open), Part::Body) if !self.removes => open.clone(),
                             _ => self.switch.clone(),
-                        });
-                        state.is_done = pressed == Half::Icon;
+                        };
+                        shell.publish(message);
                         shell.capture_event();
                     }
                     shell.request_redraw();
@@ -244,11 +206,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tile<M> {
             }
             _ => {}
         }
-        // A finger points at nothing once it is lifted
-        let pointed = half.filter(|_| !matches!(event, Event::Touch(_)));
+        let pointed = part.filter(|_| !matches!(event, Event::Touch(_)));
         if state.pointed != pointed {
             state.pointed = pointed;
-            state.is_done = false;
             shell.request_redraw();
         }
     }
@@ -267,101 +227,114 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tile<M> {
         let Some(visible) = bounds.intersection(viewport) else {
             return;
         };
-        let state = tree.state.downcast_ref::<State>();
+        let state = tree.state.downcast_ref::<CapsuleState>();
         let kit = self.kit;
-        let paint = Paint::new(kit);
+        let morph = state.morph.at(state.now);
         let on = state.on.at(state.now);
-        let [next, inside] = state.hints.map(|hint| hint.at(state.now));
+        let hover_icon = state.hover_icon.at(state.now);
+        let hover_body = state.hover_body.at(state.now);
 
-        // The icon already takes the colours of what comes next, only quieter
-        let (quiet, quiet_ink) = if self.is_on {
-            (paint.fill_pointed, kit.text)
+        // Outer capsule background
+        let rest_bg = if self.is_open {
+            between(kit.off, kit.text, 0.05)
         } else {
-            (paint.tint_pointed, kit.accent)
+            kit.off
         };
-        let press = |color, half| {
-            if state.pressed == Some(half) {
-                between(color, Color::BLACK, 0.1)
-            } else {
-                color
-            }
-        };
-        let switch = between(between(paint.fill, kit.accent, on), quiet, next);
-        let ink = between(between(kit.text, paint.ink, on), quiet_ink, next);
-        let icon_area = self.half(bounds, Half::Icon);
-        let corners = corners(state.leaf.at(state.now));
-        let icon_corners = if self.list.is_some() {
-            corners.right(SHARP)
+        let hovered_bg = between(kit.off, kit.text, 0.07);
+        let outer_hover = if self.removes {
+            hover_icon.max(hover_body)
         } else {
-            corners
+            hover_body
         };
-        let mut fill = |bounds, radius, color, line: Option<Color>| {
-            let quad = Quad {
+        let mut outer_bg = between(rest_bg, hovered_bg, outer_hover);
+        if state.pressed == Some(Part::Body) || (self.removes && state.pressed.is_some()) {
+            outer_bg = between(outer_bg, Color::BLACK, 0.08);
+        }
+        let outer_radius = morph_corners(bounds.height, CAPSULE_OUTER_ON_RADIUS, kit.round, morph);
+        renderer.fill_quad(
+            Quad {
                 bounds,
-                border: border::rounded(radius)
-                    .color(line.unwrap_or(Color::TRANSPARENT))
-                    .width(if line.is_some() { 1.5 } else { 0.0 }),
+                border: border::rounded(outer_radius),
                 ..Quad::default()
-            };
-            renderer.fill_quad(quad, color);
+            },
+            outer_bg,
+        );
+
+        // Inner left icon chip (high-contrast inverted when ON, recessed well when OFF)
+        let (inv_bg, inv_fg) = kit.inverted();
+        let icon_rest = between(kit.well_color(), inv_bg, on);
+        let icon_hover_target = if self.is_on {
+            between(inv_bg, kit.surface, 0.10)
+        } else {
+            between(kit.well_color(), kit.text, 0.10)
         };
-        fill(icon_area, icon_corners, press(switch, Half::Icon), None);
-        if let Some(list) = &self.list {
-            let rest = between(paint.fill, paint.tint, on);
-            let pointed = between(paint.fill_pointed, paint.tint_pointed, on);
-            let color = press(between(rest, pointed, inside), Half::Name);
-            let line = list.is_open.then_some(kit.accent);
-            fill(
-                self.half(bounds, Half::Name),
-                corners.left(SHARP),
-                color,
-                line,
+        let mut icon_bg = between(icon_rest, icon_hover_target, hover_icon);
+        let mut icon_box = self.icon_box(bounds);
+        if state.pressed == Some(Part::Icon) && !self.removes {
+            icon_bg = between(icon_bg, Color::BLACK, 0.10);
+            icon_box = icon_box.shrink(1.0);
+        }
+        let icon_radius = morph_corners(icon_box.height, CAPSULE_INNER_ON_RADIUS, kit.round, morph);
+        renderer.fill_quad(
+            Quad {
+                bounds: icon_box,
+                border: border::rounded(icon_radius),
+                ..Quad::default()
+            },
+            icon_bg,
+        );
+
+        let glyph_size = if self.height >= 48.0 { 17.0 } else { 16.0 };
+        let glyph_color = between(kit.quiet, inv_fg, on);
+        let glyph_place = Rectangle {
+            x: icon_box.center_x() - glyph_size / 2.0,
+            y: icon_box.center_y() - glyph_size / 2.0,
+            width: glyph_size,
+            height: glyph_size,
+        };
+        renderer.draw_svg(
+            Svg::new(svg::Handle::from_memory(self.icon.bytes())).color(glyph_color),
+            glyph_place,
+            visible,
+        );
+
+        // Right chevron or remove minus
+        let right_pad = 10.0;
+        let has_tail = self.removes || self.open.is_some();
+        let tail_space = if has_tail { CAPSULE_CHEVRON + 6.0 } else { 0.0 };
+        if has_tail {
+            let (tail_icon, tail_color) = if self.removes {
+                (
+                    Icon::Minus,
+                    between(kit.quiet, kit.danger, outer_hover.max(0.6)),
+                )
+            } else if self.is_open {
+                (Icon::ChevronDown, kit.accent)
+            } else {
+                (Icon::ChevronRight, between(kit.quiet, kit.text, hover_body))
+            };
+            let tail_place = Rectangle {
+                x: bounds.x + bounds.width - right_pad - CAPSULE_CHEVRON,
+                y: bounds.center_y() - CAPSULE_CHEVRON / 2.0,
+                width: CAPSULE_CHEVRON,
+                height: CAPSULE_CHEVRON,
+            };
+            renderer.draw_svg(
+                Svg::new(svg::Handle::from_memory(tail_icon.bytes())).color(tail_color),
+                tail_place,
+                visible,
             );
         }
 
-        let icon_place = Rectangle {
-            x: bounds.x + (SWITCH - ICON) / 2.0,
-            y: bounds.y + (HEIGHT - ICON) / 2.0,
-            width: ICON,
-            height: ICON,
-        };
-        let [now, after] = self.icons;
-        let mut icon = |icon: Icon, color: Color, opacity: f32, place| {
-            if opacity > 0.0 {
-                let icon = Svg::new(svg::Handle::from_memory(icon.bytes()))
-                    .color(color)
-                    .opacity(opacity);
-                renderer.draw_svg(icon, place, visible);
-            }
-        };
-        if now == after {
-            icon(now, ink, 1.0, icon_place);
-        } else {
-            icon(now, ink, 1.0 - next, icon_place);
-            icon(after, ink, next, icon_place);
-        }
-
-        let is_split = self.list.is_some();
-        let left = SWITCH + if is_split { GAP + INSET } else { 0.0 };
-        let mut room = bounds.width - left - INSET;
-        if self.removes {
-            let place = Rectangle {
-                x: bounds.x + bounds.width - MINUS - INSET,
-                y: bounds.center_y() - MINUS / 2.0,
-                width: MINUS,
-                height: MINUS,
-            };
-            icon(Icon::Minus, ink, 1.0, place.shrink(2.0));
-            room -= MINUS;
-        }
-        // In one piece the words lie on the same colour as the icon
-        let words = if is_split { kit.text } else { ink };
-        let mut write = |words: &str, size: f32, font, top: f32, color: Color| {
-            if color.a <= 0.0 {
-                return;
-            }
+        // Single-line label
+        let text_left = icon_box.x + icon_box.width + 8.0;
+        let room = (bounds.x + bounds.width - right_pad - tail_space - text_left).max(0.0);
+        if room > 4.0 {
+            let font = if self.is_on { kit.strong() } else { kit.font };
+            let size = kit.text_size(CAPSULE_LABEL);
+            let color = between(kit.quiet, kit.text, on);
             let text = Text {
-                content: kit.fit_in(words, size, room, font),
+                content: kit.fit_in(&self.label, CAPSULE_LABEL, room, font),
                 bounds: Size::new(room, size * 1.4),
                 size: Pixels(size),
                 line_height: text::LineHeight::default(),
@@ -373,41 +346,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tile<M> {
             };
             renderer.fill_text(
                 text,
-                Point::new(bounds.x + left, bounds.y + top),
+                Point::new(text_left, bounds.center_y()),
                 color,
                 visible,
             );
-        };
-        write(&self.name, NAME, kit.strong(), 14.5, words);
-        // Quieter than the name, unless it lies on the accent colour
-        let status = if is_split { 0.9 } else { mix(0.9, 1.0, on) };
-        let status = mix(status, 0.0, next.max(inside));
-        write(
-            &self.status,
-            STATUS,
-            kit.font,
-            30.0,
-            words.scale_alpha(status),
-        );
-        // The name lies on the tint while the setting is on. In one piece, the tile already takes the
-        // colour of what comes next.
-        let hint = |is_tinted| paint.hints[usize::from(is_tinted)];
-        write(
-            &self.result,
-            STATUS,
-            kit.font,
-            30.0,
-            hint(self.is_on == is_split).scale_alpha(next),
-        );
-        if let Some(list) = &self.list {
-            let fold_away = crate::fl!("common-tile-fold-away");
-            let holds = if list.is_open {
-                fold_away.as_str()
-            } else {
-                &list.holds
-            };
-            let color = hint(self.is_on).scale_alpha(inside);
-            write(holds, STATUS, kit.font, 30.0, color);
         }
     }
 
@@ -427,9 +369,322 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Tile<M> {
     }
 }
 
-impl<'a, M: Clone + 'a> From<Tile<M>> for Element<'a, M> {
-    fn from(tile: Tile<M>) -> Self {
-        Element::new(tile)
+impl<'a, M: Clone + 'a> From<Capsule<M>> for Element<'a, M> {
+    fn from(capsule: Capsule<M>) -> Self {
+        Element::new(capsule)
+    }
+}
+
+// =============================================================================
+// Stadium — Soft Stadium (~1.4:1) Reactive Morph Toggle
+// =============================================================================
+
+pub struct Stadium<M> {
+    pub kit: Colors,
+    pub icon: Icon,
+    pub is_on: bool,
+    /// When `true`, active state uses `kit.accent` + `on_accent()`.
+    /// When `false`, active state uses high-contrast inverted `kit.inverted()`.
+    pub use_accent: bool,
+    pub width: f32,
+    pub height: f32,
+    pub icon_size: f32,
+    pub active_radius: f32,
+    pub label: Option<String>,
+    pub press: M,
+    pub secondary: Option<M>,
+    pub removes: bool,
+}
+
+struct StadiumState {
+    hovered: bool,
+    pressed: bool,
+    morph: Motion,
+    on: Motion,
+    hover: Motion,
+    now: Instant,
+}
+
+impl StadiumState {
+    fn is_moving(&self, now: Instant) -> bool {
+        [self.morph, self.on, self.hover]
+            .into_iter()
+            .any(|m| m.is_moving(now))
+    }
+}
+
+impl<M> Stadium<M> {
+    fn button_bounds(&self, bounds: Rectangle) -> Rectangle {
+        let w = self.width.min(bounds.width);
+        Rectangle {
+            x: bounds.x + (bounds.width - w) / 2.0,
+            y: bounds.y,
+            width: w,
+            height: self.height,
+        }
+    }
+
+    fn total_height(&self) -> f32 {
+        if self.label.is_some() {
+            self.height + STADIUM_LABEL_GAP + self.kit.text_size(STADIUM_LABEL_HEIGHT)
+        } else {
+            self.height
+        }
+    }
+}
+
+impl<M: Clone> Widget<M, Theme, Renderer> for Stadium<M> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<StadiumState>()
+    }
+
+    fn state(&self) -> tree::State {
+        let initial = f32::from(u8::from(self.is_on));
+        tree::State::new(StadiumState {
+            hovered: false,
+            pressed: false,
+            morph: Motion::new(initial, MORPH),
+            on: Motion::new(initial, FADE),
+            hover: Motion::new(0.0, FADE),
+            now: Instant::now(),
+        })
+    }
+
+    fn size(&self) -> Size<Length> {
+        let width = if self.label.is_some() {
+            Length::Fill
+        } else {
+            Length::Fixed(self.width)
+        };
+        Size::new(width, Length::Fixed(self.total_height()))
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+        let width = if self.label.is_some() {
+            Length::Fill
+        } else {
+            Length::Fixed(self.width)
+        };
+        layout::atomic(limits, width, self.total_height())
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _: &Renderer,
+        _: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        _: &Rectangle,
+    ) {
+        let state = tree.state.downcast_mut::<StadiumState>();
+        let bounds = layout.bounds();
+        let over = if self.label.is_some() {
+            cursor.is_over(bounds)
+        } else {
+            cursor.is_over(self.button_bounds(bounds))
+        };
+        match event {
+            Event::Window(window::Event::RedrawRequested(now)) => {
+                state.now = *now;
+                let on = f32::from(u8::from(self.is_on));
+                state.morph.go(on, *now);
+                state.on.go(on, *now);
+                state.hover.go(f32::from(u8::from(state.hovered)), *now);
+                if state.is_moving(*now) {
+                    shell.request_redraw();
+                }
+                return;
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            | Event::Touch(touch::Event::FingerPressed { .. })
+                if over =>
+            {
+                state.pressed = true;
+                shell.capture_event();
+                shell.request_redraw();
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if over => {
+                if !self.removes
+                    && let Some(secondary) = &self.secondary
+                {
+                    shell.publish(secondary.clone());
+                    shell.capture_event();
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | Event::Touch(touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. }) => {
+                let is_lost = matches!(event, Event::Touch(touch::Event::FingerLost { .. }));
+                if state.pressed {
+                    state.pressed = false;
+                    if over && !is_lost {
+                        shell.publish(self.press.clone());
+                        shell.capture_event();
+                    }
+                    shell.request_redraw();
+                }
+            }
+            _ => {}
+        }
+        let hovered = over && !matches!(event, Event::Touch(_));
+        if state.hovered != hovered {
+            state.hovered = hovered;
+            shell.request_redraw();
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        _: &Theme,
+        _: &Style,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        let Some(visible) = bounds.intersection(viewport) else {
+            return;
+        };
+        let state = tree.state.downcast_ref::<StadiumState>();
+        let kit = self.kit;
+        let morph = state.morph.at(state.now);
+        let on = state.on.at(state.now);
+        let hover = state.hover.at(state.now);
+
+        let (active_bg, active_fg) = if self.use_accent {
+            (kit.accent, kit.on_accent())
+        } else {
+            kit.inverted()
+        };
+        let rest_fg = if self.label.is_some() {
+            kit.text
+        } else {
+            kit.quiet
+        };
+        let base_bg = between(kit.off, active_bg, on);
+        let hover_bg = if self.is_on {
+            between(base_bg, kit.surface, 0.08)
+        } else {
+            between(kit.off, kit.text, 0.08)
+        };
+        let mut bg = between(base_bg, hover_bg, hover);
+        let fg = between(rest_fg, active_fg, on);
+
+        let mut btn = self.button_bounds(bounds);
+        if state.pressed {
+            bg = between(bg, Color::BLACK, 0.10);
+            btn = btn.shrink(1.0);
+        }
+
+        let radius = morph_corners(btn.height, self.active_radius, kit.round, morph);
+        renderer.fill_quad(
+            Quad {
+                bounds: btn,
+                border: border::rounded(radius),
+                ..Quad::default()
+            },
+            bg,
+        );
+
+        let glyph = Rectangle {
+            x: btn.center_x() - self.icon_size / 2.0,
+            y: btn.center_y() - self.icon_size / 2.0,
+            width: self.icon_size,
+            height: self.icon_size,
+        };
+        renderer.draw_svg(
+            Svg::new(svg::Handle::from_memory(self.icon.bytes())).color(fg),
+            glyph,
+            visible,
+        );
+
+        if self.removes {
+            let badge = Rectangle {
+                x: btn.x + btn.width - REMOVE_BADGE + 3.0,
+                y: btn.y - 3.0,
+                width: REMOVE_BADGE,
+                height: REMOVE_BADGE,
+            };
+            renderer.fill_quad(
+                Quad {
+                    bounds: badge,
+                    border: border::rounded(REMOVE_BADGE / 2.0),
+                    ..Quad::default()
+                },
+                kit.danger,
+            );
+            let minus_size = 9.0;
+            let minus = Rectangle {
+                x: badge.center_x() - minus_size / 2.0,
+                y: badge.center_y() - minus_size / 2.0,
+                width: minus_size,
+                height: minus_size,
+            };
+            renderer.draw_svg(
+                Svg::new(svg::Handle::from_memory(Icon::Minus.bytes()))
+                    .color(kit.ink_on(kit.danger)),
+                minus,
+                visible,
+            );
+        }
+
+        if let Some(label) = &self.label {
+            let font = if self.is_on { kit.strong() } else { kit.font };
+            let size = kit.text_size(STADIUM_LABEL);
+            let label_h = kit.text_size(STADIUM_LABEL_HEIGHT);
+            let color = between(kit.quiet, kit.text, on);
+            let text = Text {
+                content: kit.fit_in(label, STADIUM_LABEL, bounds.width, font),
+                bounds: Size::new(bounds.width, label_h),
+                size: Pixels(size),
+                line_height: text::LineHeight::default(),
+                font,
+                align_x: text::Alignment::Center,
+                align_y: alignment::Vertical::Center,
+                shaping: text::Shaping::Advanced,
+                wrapping: text::Wrapping::None,
+            };
+            renderer.fill_text(
+                text,
+                Point::new(
+                    bounds.center_x(),
+                    bounds.y + self.height + STADIUM_LABEL_GAP + label_h / 2.0,
+                ),
+                color,
+                visible,
+            );
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        _: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _: &Rectangle,
+        _: &Renderer,
+    ) -> mouse::Interaction {
+        let bounds = layout.bounds();
+        let over = if self.label.is_some() {
+            cursor.is_over(bounds)
+        } else {
+            cursor.is_over(self.button_bounds(bounds))
+        };
+        if over {
+            mouse::Interaction::Pointer
+        } else {
+            mouse::Interaction::None
+        }
+    }
+}
+
+impl<'a, M: Clone + 'a> From<Stadium<M>> for Element<'a, M> {
+    fn from(stadium: Stadium<M>) -> Self {
+        Element::new(stadium)
     }
 }
 
@@ -438,27 +693,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hints_can_be_read() {
-        for dark in [false, true] {
-            let kit = crate::kit::colors(dark);
-            let paint = Paint::new(kit);
-            for (hint, fill) in paint
-                .hints
-                .into_iter()
-                .zip([paint.fill_pointed, paint.tint_pointed])
-            {
-                assert!(hint.relative_contrast(fill) >= 4.5, "dark: {dark}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_pill_turns_into_a_leaf() {
-        assert_eq!(<[f32; 4]>::from(corners(0.0)), [22.0; 4]);
-        assert_eq!(<[f32; 4]>::from(corners(1.0)), [22.0, 4.0, 22.0, 4.0]);
-        let icon = corners(1.0).right(SHARP);
-        assert_eq!(<[f32; 4]>::from(icon), [22.0, 4.0, 4.0, 4.0]);
-        let name = corners(1.0).left(SHARP);
-        assert_eq!(<[f32; 4]>::from(name), [4.0, 4.0, 22.0, 4.0]);
+    fn pill_morphs_symmetrically_to_rounded_rect() {
+        let off = <[f32; 4]>::from(morph_corners(40.0, 11.0, 16.0, 0.0));
+        assert_eq!(off, [20.0; 4]);
+        let mid = <[f32; 4]>::from(morph_corners(40.0, 11.0, 16.0, 0.5));
+        assert_eq!(mid, [15.5; 4]);
+        let on = <[f32; 4]>::from(morph_corners(40.0, 11.0, 16.0, 1.0));
+        assert_eq!(on, [11.0; 4]);
+        // Square theme clamps active corners cleanly without breaking symmetry
+        let square = <[f32; 4]>::from(morph_corners(40.0, 11.0, 2.0, 1.0));
+        assert_eq!(square, [2.0; 4]);
     }
 }

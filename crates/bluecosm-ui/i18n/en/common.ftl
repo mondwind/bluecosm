@@ -19,7 +19,6 @@ common-auto = Auto
 common-disconnect = Disconnect
 common-connect = Connect
 common-connected = Connected
-common-not-connected = Not connected
 common-didnt-connect = Didn’t connect
 common-try-again = Try again
 common-copied = Copied
@@ -40,10 +39,6 @@ common-lock = Lock
 common-log-out = Log out
 common-shut-down = Shut down
 common-not-yet = Not yet
-common-turn-on = Turn on
-common-turn-off = Turn off
-common-go-online = Go online
-common-go-offline = Go offline
 
 # Quick menu
 common-quick-wifi = Wi-Fi
@@ -56,32 +51,13 @@ common-quick-airplane = Airplane mode
 common-quick-screenshot = Screenshot
 common-quick-spare-title = Not in this menu
 common-quick-vpn-on = { $name } VPN is on
-common-quick-edit = Add or remove settings
-common-quick-take-screenshot = Take a screenshot
-common-quick-mute = Mute
-common-quick-unmute = Unmute
-common-quick-banners-wait = Banners wait
-common-quick-banners-allow = Let banners in
-common-quick-banners-hold = Hold banners back
-common-quick-turn-light = Turn light
-common-quick-turn-dark = Turn dark
-common-quick-of-screen = Of the screen
-common-quick-take-one = Take one
-common-quick-take-out = Take out
-common-quick-networks = Networks
-common-quick-networks-count = { $count ->
-    [one] 1 network
-   *[other] { $count } networks
-}
-common-quick-devices-count = { $count ->
-    [one] 1 device
-   *[other] { $count } devices
-}
-common-quick-inputs-count = { $count ->
-    [one] 1 input
-   *[other] { $count } inputs
-}
-common-quick-brightness = Brightness
+common-quick-edit-short = Edit
+common-quick-quiet-short = Quiet
+common-quick-dark-short = Dark
+common-quick-light-short = Light
+common-quick-mic-short = Mic
+common-quick-kbd-short = Light
+common-quick-airplane-short = Airplane
 common-quick-kbd-settings = Keyboard settings
 common-quick-sound-settings = Sound settings
 common-quick-wifi-settings = Wi-Fi settings
@@ -358,4 +334,3 @@ common-shelf-x11-app = X11 app
 common-shelf-mouse = Mouse
 
 # Tile
-common-tile-fold-away = Fold away

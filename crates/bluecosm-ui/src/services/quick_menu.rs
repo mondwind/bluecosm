@@ -10,12 +10,12 @@ use std::{
     time::Instant,
 };
 
-use crate::kit::{Colors, End, Icon, SymbolEvents};
-use crate::motion::{Pull, Slide, Spring};
+use crate::kit::{Colors, Density, End, Icon};
+use crate::motion::{Slide, Spring};
 use crate::services::sound::{self, Direction, Sound};
 use crate::themes;
 use crate::widgets::symbol::Symbol;
-use crate::widgets::tile::{self, Tile};
+use crate::widgets::tile::{Capsule, Stadium};
 use bluecosm_core::config::{DARK_MODE, DO_NOT_DISTURB, Setting};
 use bluecosm_core::hardware::bluetooth::Bluetooth;
 use bluecosm_core::hardware::network::ActiveVpn;
@@ -25,20 +25,82 @@ use bluecosm_core::hardware::wifi::Wifi;
 use bluecosm_core::watch;
 
 use iced::{
-    Element, Length, Subscription, Task, Theme,
-    widget::{column, container, mouse_area, opaque, row, space, stack, tooltip},
+    Alignment, Background, Element, Length, Subscription, Task, Theme, border,
+    widget::{button, column, container, mouse_area, row, space, svg, tooltip},
     window,
 };
 
 use layout::{Cell, Hidden};
 
-pub const WIDTH: f32 = 400.0;
-/// The buttons beside the tiles
-const BUTTON: f32 = 36.0;
-/// Above and below everything
-const PAD: f32 = 10.0;
+/// Default menu width at standard density.
+pub const WIDTH: f32 = 368.0;
 /// Lists show this many networks or devices. The settings have the rest.
 const MOST: usize = 6;
+/// Active corner radius of the Soft Stadium quick toggles.
+const STADIUM_ACTIVE_RADIUS: f32 = 11.0;
+
+/// Density-scaled layout metrics for the Kinetic Compact quick menu.
+#[derive(Debug, Clone, Copy)]
+struct Metrics {
+    width: f32,
+    pad: f32,
+    sec_gap: f32,
+    grid_gap: f32,
+    conn_h: f32,
+    stadium_w: f32,
+    stadium_h: f32,
+    stadium_icon: f32,
+    slider_gap: f32,
+    util_btn: f32,
+}
+
+impl Metrics {
+    const fn of(density: Density) -> Self {
+        match density {
+            Density::Compact => Self {
+                width: 344.0,
+                pad: 12.0,
+                sec_gap: 10.0,
+                grid_gap: 6.0,
+                conn_h: 40.0,
+                stadium_w: 54.0,
+                stadium_h: 36.0,
+                stadium_icon: 16.0,
+                slider_gap: 4.0,
+                util_btn: 26.0,
+            },
+            Density::Standard => Self {
+                width: WIDTH,
+                pad: 14.0,
+                sec_gap: 14.0,
+                grid_gap: 8.0,
+                conn_h: 44.0,
+                stadium_w: 60.0,
+                stadium_h: 40.0,
+                stadium_icon: 17.0,
+                slider_gap: 6.0,
+                util_btn: 28.0,
+            },
+            Density::Spacious => Self {
+                width: 400.0,
+                pad: 18.0,
+                sec_gap: 18.0,
+                grid_gap: 10.0,
+                conn_h: 50.0,
+                stadium_w: 68.0,
+                stadium_h: 46.0,
+                stadium_icon: 19.0,
+                slider_gap: 8.0,
+                util_btn: 30.0,
+            },
+        }
+    }
+}
+
+/// Width of the quick menu for the active interface density.
+pub fn width(kit: Colors) -> f32 {
+    Metrics::of(kit.density()).width
+}
 
 pub struct Menu {
     dark: bool,
@@ -51,9 +113,6 @@ pub struct Menu {
     /// How far each list has slid open. The one before it folds away meanwhile.
     folds: Vec<(List, Spring)>,
     symbol: Symbol,
-    /// Whether the short list under the menu symbol shows
-    options: bool,
-    options_shown: Spring,
     /// How far the settings that aren't in the grid have slid open
     spare_shown: Spring,
     /// The moment that movements are drawn for
@@ -64,17 +123,6 @@ pub struct Menu {
     /// Counts the changes of each part, so that an answer from before the last one can't undo it on
     /// screen
     changes: HashMap<Part, u64>,
-}
-
-/// What is on a tile
-struct State {
-    is_on: bool,
-    /// What it shows now, and after a click
-    icons: [Icon; 2],
-    status: String,
-    /// What a click does, in words
-    result: String,
-    switch: Message,
 }
 
 const SCREENSHOT: Message = Message::Open(&["cosmic-screenshot"]);
@@ -98,11 +146,10 @@ pub enum Message {
     Mute(Direction),
     Device(u32),
     Show(List),
-    /// The menu symbol: the pointer is on it, or holds it down, and lets go
+    /// Hover / press states for the top-left Edit symbol button
     Point(bool),
     Hold,
     Release,
-    CloseOptions,
     Edit,
     /// Time to draw the next step of a movement
     Frame,
@@ -136,8 +183,6 @@ impl Menu {
             editing: false,
             folds: Vec::new(),
             symbol: Symbol::default(),
-            options: false,
-            options_shown: Spring::new(0.0, Pull::firm(0.24)),
             spare_shown: Spring::fold(0.0),
             now: Instant::now(),
             system: System::default(),
@@ -219,8 +264,6 @@ impl Menu {
         if self.editing {
             self.edit(false);
         }
-        self.options = false;
-        self.options_shown.jump(0.0);
         self.spare_shown.jump(0.0);
     }
 
@@ -246,16 +289,7 @@ impl Menu {
             Message::Release if self.symbol.pressed => {
                 self.now = Instant::now();
                 self.symbol.press(false, self.now);
-                if self.editing {
-                    self.edit(false);
-                } else {
-                    self.show_options(true);
-                    self.unfold(None);
-                }
-            }
-            Message::CloseOptions => {
-                self.now = Instant::now();
-                self.show_options(false);
+                self.edit(!self.editing);
             }
             Message::Edit => self.edit(true),
             Message::Frame => self.now = Instant::now(),
@@ -354,17 +388,11 @@ impl Menu {
         }
     }
 
-    fn show_options(&mut self, on: bool) {
-        self.options = on;
-        self.options_shown.go(f32::from(u8::from(on)), self.now);
-    }
-
     fn edit(&mut self, on: bool) {
         self.now = Instant::now();
         self.symbol.edit(on, self.now);
         self.editing = on;
         self.spare_shown.go(f32::from(u8::from(on)), self.now);
-        self.show_options(false);
         self.unfold(None);
     }
 
@@ -372,11 +400,10 @@ impl Menu {
         // Asks about the moment on screen, so the end of a movement gets drawn too
         let vpns = self.vpns.iter().map(|(_, shown)| shown);
         let folds = self.folds.iter().map(|(_, shown)| shown);
-        let others = [&self.options_shown, &self.spare_shown];
         self.symbol.is_moving(self.now)
             || vpns
                 .chain(folds)
-                .chain(others)
+                .chain([&self.spare_shown])
                 .any(|shown| shown.is_moving(self.now))
     }
 
@@ -387,150 +414,223 @@ impl Menu {
         (self.open == Some(list) || shown > 0.0).then_some(shown.clamp(0.0, 1.0))
     }
 
-    /// All of it, without a surface behind it. Such a list is `WIDTH` wide.
+    /// All of it, without a surface behind it. Width matches [`width`].
     pub fn view(&self, kit: Colors) -> Element<'_, Message> {
-        let mut groups: Vec<Element<Message>> = Vec::new();
+        let m = Metrics::of(kit.density());
+        let mut sections: Vec<Element<Message>> = Vec::new();
 
+        // 1. Top utility row: Edit on the left, Settings / Lock / Power on the right
+        sections.push(self.top_row(kit, m));
+
+        // 2. Partition available cells into connectivity capsules, Soft Stadium toggles, and spare
         let available = Cell::ALL.into_iter().filter(|cell| self.has(*cell));
         let (hidden, shown): (Vec<_>, Vec<_>) =
             available.partition(|cell| self.hidden.contains(*cell));
-        if !shown.is_empty() {
-            let tiles = shown.into_iter().map(|cell| self.tile(kit, cell));
-            groups.push(kit.halves(tiles.collect()));
-        }
-        // They belong to the grid, so there is no line between them
-        let vpns = self.vpns.iter().map(|(vpn, shown)| {
-            let off = Message::Change(Change::VpnOff(vpn.active.clone()));
-            kit.vpn(&vpn.name, off, shown.at(self.now))
-        });
-        if let Some(grid) = groups.pop() {
-            groups.push(column![grid].extend(vpns).into());
-        } else if !self.vpns.is_empty() {
-            groups.push(column(vpns).into());
-        }
-        let spare_shown = self.spare_shown.at(self.now).clamp(0.0, 1.0);
-        let mut spare_tray: Option<Element<Message>> = None;
-        if (self.editing || spare_shown > 0.0) && !hidden.is_empty() {
-            let spare = hidden.into_iter().map(|cell| {
-                // The icon that it has while it is on
-                let state = self.tile_state(cell);
-                let icon = state.icons[usize::from(!state.is_on)];
-                (icon, cell.label(), Message::Move(cell))
-            });
-            let tray = column![kit.separator(), kit.tray(spare)];
-            let tray = Slide::new(tray, spare_shown, kit.glass_surface());
-            spare_tray = Some(tray.in_menu().into());
-        }
-        groups.extend(self.lines(kit));
+        let (connectivity, toggles): (Vec<_>, Vec<_>) =
+            shown.into_iter().partition(|cell| cell.is_connectivity());
 
-        // The tiles come first, beside the buttons, which stay where they are when a list opens
-        let mut groups = groups.into_iter();
-        let tiles = container(groups.next())
-            .width(Length::Fill)
-            .padding(iced::padding::left(14).right(10));
-        let line = container(space().width(1).height(Length::Fill))
-            .style(move |_: &Theme| container::Style::default().background(kit.line));
-        let mut content = column![row![tiles, line, self.buttons(kit)].height(Length::Shrink)];
-        content = content.push(spare_tray);
-        for group in groups {
-            content = content.push(kit.separator()).push(group);
+        // Connectivity capsules + inline drawers + active VPNs
+        if !connectivity.is_empty() || !self.vpns.is_empty() {
+            let mut block = column![].spacing(m.grid_gap);
+            if !connectivity.is_empty() {
+                let capsules = connectivity.iter().map(|cell| self.capsule(kit, m, *cell));
+                block = block.push(row(capsules).spacing(m.grid_gap));
+                for list in [List::Wifi, List::Bluetooth] {
+                    if let Some(progress) = self.progress(list)
+                        && let Some(drawer) = self.list(kit, list, Some(progress))
+                    {
+                        block = block.push(drawer);
+                    }
+                }
+            }
+            for (vpn, shown) in &self.vpns {
+                let off = Message::Change(Change::VpnOff(vpn.active.clone()));
+                block = block.push(kit.vpn(&vpn.name, off, shown.at(self.now)));
+            }
+            sections.push(block.into());
         }
-        let content = kit.scroll(content);
-        let mut menu = stack![
-            container(content)
-                .padding(iced::padding::vertical(PAD))
-                .width(Length::Fill)
-        ];
-        let options_shown = self.options_shown.at(self.now).clamp(0.0, 1.0);
-        if self.options || options_shown > 0.0 {
-            let rows = [
-                (
-                    Icon::Settings,
-                    crate::fl!("common-quick-edit"),
-                    Message::Edit,
-                ),
-                (
-                    Icon::Screenshot,
-                    crate::fl!("common-quick-take-screenshot"),
-                    SCREENSHOT,
-                ),
-            ];
-            let options = kit.popover(rows, options_shown);
-            let behind = mouse_area(space().width(Length::Fill).height(Length::Fill))
-                .on_press(Message::CloseOptions);
-            // Beside the symbol, which is the third button
-            let place = iced::padding::right(48).top(PAD + 2.0 * BUTTON);
-            menu = menu.push(self.options.then(|| opaque(behind))).push(
-                container(opaque(options))
-                    .padding(place)
-                    .align_x(iced::Right)
-                    .width(Length::Fill),
-            );
+
+        // 3. 4-Up Soft Stadium morph toggles + right-click drawers
+        if !toggles.is_empty() {
+            let mut block = column![].spacing(m.grid_gap);
+            for chunk in toggles.chunks(4) {
+                let items = chunk.iter().map(|cell| self.stadium(kit, m, *cell));
+                block = block.push(row(items).spacing(m.grid_gap));
+            }
+            for list in [List::Microphones, List::KeyboardLight] {
+                if let Some(progress) = self.progress(list)
+                    && let Some(drawer) = self.list(kit, list, Some(progress))
+                {
+                    block = block.push(drawer);
+                }
+            }
+            sections.push(block.into());
         }
-        menu.into()
+
+        // 4. Sliding spare tray during Edit mode
+        let spare_shown = self.spare_shown.at(self.now).clamp(0.0, 1.0);
+        if (self.editing || spare_shown > 0.0) && !hidden.is_empty() {
+            let spare = hidden
+                .into_iter()
+                .map(|cell| (self.spare_icon(cell), cell.label(), Message::Move(cell)));
+            let tray = Slide::new(kit.tray(spare), spare_shown, kit.glass_surface());
+            sections.push(tray.in_menu().into());
+        }
+
+        // 5. Bluecosm dotted sliders & dotted power mode steps
+        if let Some(lines) = self.lines(kit, m) {
+            sections.push(lines);
+        }
+
+        let content = container(column(sections).spacing(m.sec_gap))
+            .padding(m.pad)
+            .width(Length::Fill);
+        kit.scroll(content)
     }
 
-    /// What is beside the tiles: power, lock, the menu symbol and the settings
-    fn buttons(&self, kit: Colors) -> Element<'_, Message> {
-        let events = SymbolEvents {
-            enter: Message::Point(true),
-            exit: Message::Point(false),
-            press: Message::Hold,
-            release: Message::Release,
+    /// Top utility row: Edit on the left, Settings / Lock / Power on the right.
+    fn top_row(&self, kit: Colors, m: Metrics) -> Element<'_, Message> {
+        let edit_color = if self.editing {
+            kit.accent_color()
+        } else if self.symbol.hovered || self.symbol.pressed {
+            kit.text()
+        } else {
+            kit.quiet_color()
         };
-        let state = (self.options, self.editing);
-        let named = |icon, name, press| {
-            kit.named(kit.icon_button(icon, press), name, tooltip::Position::Left)
+        let drawing = self
+            .symbol
+            .draw(self.now, edit_color, kit.dots_color(), !self.editing);
+        let glyph = svg(svg::Handle::from_memory(drawing.into_bytes()))
+            .width(15.0)
+            .height(15.0);
+        let label = if self.editing {
+            crate::fl!("common-done")
+        } else {
+            crate::fl!("common-quick-edit-short")
         };
-        column![
-            named(
-                Icon::Power,
-                crate::fl!("common-shut-down"),
-                Message::Open(&["cosmic-osd", "shutdown"])
-            ),
-            named(
-                Icon::Lock,
-                crate::fl!("common-lock"),
-                Message::Open(&["loginctl", "lock-session"])
-            ),
-            kit.symbol(&self.symbol, self.now, state, events),
-            named(
+        let bg = if self.symbol.pressed {
+            Some(kit.control_color())
+        } else if self.symbol.hovered || self.editing {
+            Some(kit.hover_color())
+        } else {
+            None
+        };
+        let edit_btn = container(
+            row![glyph, kit.words(label, 12.0, edit_color)]
+                .spacing(6)
+                .align_y(Alignment::Center),
+        )
+        .height(m.util_btn)
+        .padding([0, 8])
+        .align_y(Alignment::Center)
+        .style(move |_: &Theme| container::Style {
+            background: bg.map(Background::Color),
+            border: border::rounded(8.0),
+            ..container::Style::default()
+        });
+        let edit = mouse_area(edit_btn)
+            .on_enter(Message::Point(true))
+            .on_exit(Message::Point(false))
+            .on_press(Message::Hold)
+            .on_release(Message::Release)
+            .interaction(iced::mouse::Interaction::Pointer);
+
+        let util = |icon: Icon, name: String, danger: bool, press: Message| {
+            let fg = if danger {
+                kit.danger_color()
+            } else {
+                kit.quiet_color()
+            };
+            let hover_bg = if danger {
+                kit.danger_tint_color()
+            } else {
+                kit.hover_color()
+            };
+            let btn = button(container(kit.sized(icon, fg, 15.0)).center(Length::Fill))
+                .on_press(press)
+                .padding(0)
+                .width(m.util_btn)
+                .height(m.util_btn)
+                .style(move |_: &Theme, status| button::Style {
+                    background: match status {
+                        button::Status::Hovered => Some(Background::Color(hover_bg)),
+                        button::Status::Pressed => Some(Background::Color(if danger {
+                            kit.danger_tint_color()
+                        } else {
+                            kit.line_color()
+                        })),
+                        _ => None,
+                    },
+                    border: border::rounded(m.util_btn / 2.0),
+                    text_color: fg,
+                    ..button::Style::default()
+                });
+            kit.named(btn, name, tooltip::Position::Bottom)
+        };
+
+        let right = row![
+            util(
                 Icon::Settings,
                 crate::fl!("common-settings"),
-                Message::Settings(Vec::new())
+                false,
+                Message::Settings(Vec::new()),
+            ),
+            util(
+                Icon::Lock,
+                crate::fl!("common-lock"),
+                false,
+                Message::Open(&["loginctl", "lock-session"]),
+            ),
+            util(
+                Icon::Power,
+                crate::fl!("common-shut-down"),
+                true,
+                Message::Open(&["cosmic-osd", "shutdown"]),
             ),
         ]
-        .padding([0, 6])
-        .into()
+        .spacing(4)
+        .align_y(Alignment::Center);
+
+        row![edit, space().width(Length::Fill), right]
+            .align_y(Alignment::Center)
+            .into()
     }
 
     /// Volume, brightness and power mode. None if this computer has none of them.
-    fn lines(&self, kit: Colors) -> Option<Element<'_, Message>> {
+    fn lines(&self, kit: Colors, m: Metrics) -> Option<Element<'_, Message>> {
         let mut lines: Vec<Element<Message>> = Vec::new();
         if let Some(volume) = self.sound.volume() {
             let muted = self.sound.muted(Direction::Output) == Some(true);
             let speaker = Icon::of_volume(volume, muted);
             let open = self.progress(List::Outputs);
-            lines.push(kit.line(
+            let is_open = self.open == Some(List::Outputs);
+            lines.push(self.slider_row(
+                kit,
                 speaker,
+                muted,
                 Some(Message::Mute(Direction::Output)),
                 kit.slider(volume, 100, !muted, Message::Volume),
-                Some((volume, Some(Message::Show(List::Outputs)))),
+                if muted { 0 } else { volume },
+                Some((is_open, Message::Show(List::Outputs))),
             ));
             if let Some(progress) = open {
-                let devices = self.sound_devices(kit, Direction::Output, open);
-                lines.push(
-                    container(devices)
-                        .padding(iced::padding::horizontal(14).bottom(6.0 * progress))
-                        .into(),
-                );
+                let devices = self.sound_devices(kit, Direction::Output, Some(progress));
+                lines.push(devices);
             }
         }
         if let Some(brightness) = self.system.brightness {
             let slider = kit.slider(brightness, 100, true, |percent| {
                 Message::Change(Change::Brightness(percent))
             });
-            lines.push(kit.line(Icon::Brightness, None, slider, Some((brightness, None))));
+            lines.push(self.slider_row(
+                kit,
+                Icon::Brightness,
+                false,
+                None,
+                slider,
+                brightness,
+                None,
+            ));
         }
         if let Some(power) = &self.system.power
             && power.modes.len() > 1
@@ -539,10 +639,109 @@ impl Menu {
                 let choose = Message::Change(Change::PowerMode(*mode));
                 kit.step(mode_name(*mode), *mode == power.mode, choose)
             });
-            let steps = row(steps).spacing(4).into();
-            lines.push(kit.line(Icon::PowerMode, None, steps, None));
+            let icon = container(kit.sized(Icon::PowerMode, kit.quiet_color(), 15.0))
+                .center_x(26)
+                .center_y(26);
+            let steps = row(steps).spacing(10).width(Length::Fill);
+            lines.push(
+                container(row![icon, steps].spacing(10).align_y(Alignment::Center))
+                    .padding(iced::padding::top(2))
+                    .into(),
+            );
         }
-        (!lines.is_empty()).then(|| column(lines).into())
+        (!lines.is_empty()).then(|| column(lines).spacing(m.slider_gap).into())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn slider_row<'a>(
+        &self,
+        kit: Colors,
+        icon: Icon,
+        alert: bool,
+        on_icon: Option<Message>,
+        slider: Element<'a, Message>,
+        amount: u32,
+        drawer: Option<(bool, Message)>,
+    ) -> Element<'a, Message> {
+        let icon_color = if alert {
+            kit.danger_color()
+        } else {
+            kit.text()
+        };
+        let start: Element<'a, Message> = match on_icon {
+            Some(message) => {
+                button(container(kit.sized(icon, icon_color, 16.0)).center(Length::Fill))
+                    .on_press(message)
+                    .padding(0)
+                    .width(26)
+                    .height(26)
+                    .style(move |_: &Theme, status| button::Style {
+                        background: match status {
+                            button::Status::Hovered => Some(Background::Color(kit.hover_color())),
+                            button::Status::Pressed => Some(Background::Color(kit.line_color())),
+                            _ => None,
+                        },
+                        border: border::rounded(13.0),
+                        text_color: icon_color,
+                        ..button::Style::default()
+                    })
+                    .into()
+            }
+            None => container(kit.sized(icon, icon_color, 16.0))
+                .center(26)
+                .into(),
+        };
+
+        let end: Element<'a, Message> = match drawer {
+            Some((is_open, open_msg)) => {
+                let tint = if is_open {
+                    kit.accent_color()
+                } else {
+                    kit.quiet_color()
+                };
+                let chevron = if is_open {
+                    Icon::ChevronDown
+                } else {
+                    Icon::ChevronRight
+                };
+                let inner = row![
+                    kit.words(amount.to_string(), 11.5, tint),
+                    kit.sized(chevron, tint, 12.0),
+                ]
+                .spacing(2)
+                .align_y(Alignment::Center);
+                button(
+                    container(inner)
+                        .align_right(Length::Fill)
+                        .align_y(Alignment::Center),
+                )
+                .on_press(open_msg)
+                .padding([0, 4])
+                .width(42)
+                .height(24)
+                .style(move |_: &Theme, status| button::Style {
+                    background: match status {
+                        button::Status::Hovered => Some(Background::Color(kit.hover_color())),
+                        button::Status::Pressed => Some(Background::Color(kit.line_color())),
+                        _ => None,
+                    },
+                    border: border::rounded(6.0),
+                    text_color: tint,
+                    ..button::Style::default()
+                })
+                .into()
+            }
+            None => container(kit.words(amount.to_string(), 11.5, kit.quiet_color()))
+                .align_right(42)
+                .align_y(Alignment::Center)
+                .padding(iced::padding::right(4))
+                .into(),
+        };
+
+        row![start, container(slider).width(Length::Fill), end]
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .into()
     }
 
     /// Whether this computer has the setting
@@ -561,245 +760,220 @@ impl Menu {
         }
     }
 
-    /// What is on the tile of a setting
-    fn tile_state(&self, cell: Cell) -> State {
-        // The icon that shows it is on, and the one for off
-        let state = |on: bool,
-                     [lit, unlit]: [Icon; 2],
-                     status: String,
-                     [off, turn_on]: [String; 2],
-                     switch: Message| State {
-            is_on: on,
-            icons: if on { [lit, unlit] } else { [unlit, lit] },
-            status,
-            result: if on { off } else { turn_on },
-            switch,
-        };
+    fn spare_icon(&self, cell: Cell) -> Icon {
         match cell {
+            Cell::Wifi => Icon::Wifi,
+            Cell::Bluetooth => Icon::Bluetooth,
+            Cell::Keyboard => Icon::KeyboardLight,
+            Cell::Microphone => Icon::Microphone,
+            Cell::Quiet => Icon::DoNotDisturb,
+            Cell::DarkMode => Icon::Dark,
+            Cell::Airplane => Icon::Airplane,
+            Cell::Screenshot => Icon::Screenshot,
+        }
+    }
+
+    /// Single-line split connectivity capsule for Wi-Fi or Bluetooth.
+    fn capsule(&self, kit: Colors, m: Metrics, cell: Cell) -> Element<'_, Message> {
+        let (icon, is_on, label, switch, list) = match cell {
             Cell::Wifi => {
                 let wifi = self.system.wifi.as_ref();
                 let on = wifi.is_some_and(|wifi| wifi.on);
-                let network = wifi.and_then(|wifi| wifi.connected.as_deref());
-                let status = if on {
-                    network.map_or_else(|| crate::fl!("common-not-connected"), str::to_owned)
+                let connected = wifi
+                    .filter(|_| on)
+                    .and_then(|wifi| wifi.connected.as_deref());
+                let label = if self.editing {
+                    cell.label()
                 } else {
-                    crate::fl!("common-off")
+                    connected.map_or_else(|| cell.label(), str::to_owned)
                 };
-                let icon = wifi.map_or(Icon::WifiOff, Wifi::icon);
-                let icons = if on {
-                    [icon, Icon::WifiOff]
+                let icon = if on {
+                    wifi.map_or(Icon::Wifi, Wifi::icon)
                 } else {
-                    [Icon::Wifi, icon]
+                    Icon::WifiOff
                 };
-                let switch = Message::Change(Change::Wifi(!on));
-                state(
+                (
+                    icon,
                     on,
-                    icons,
-                    status,
-                    [
-                        crate::fl!("common-go-offline"),
-                        crate::fl!("common-turn-on"),
-                    ],
-                    switch,
+                    label,
+                    Message::Change(Change::Wifi(!on)),
+                    List::Wifi,
                 )
             }
             Cell::Bluetooth => {
-                let bluetooth = self.system.bluetooth.as_ref();
-                let on = bluetooth.is_some_and(Bluetooth::is_on);
-                let device = bluetooth
+                let bt = self.system.bluetooth.as_ref();
+                let on = bt.is_some_and(Bluetooth::is_on);
+                let device = bt
                     .filter(|_| on)
                     .and_then(|it| it.paired().find(|device| device.connected));
-                let status = match device {
-                    Some(device) => device.name.clone(),
-                    None if on => crate::fl!("common-not-connected"),
-                    None => crate::fl!("common-off"),
+                let label = if self.editing {
+                    cell.label()
+                } else {
+                    device.map_or_else(|| cell.label(), |d| d.name.clone())
                 };
-                let lit = if device.is_some() {
+                let icon = if !on {
+                    Icon::BluetoothOff
+                } else if device.is_some() {
                     Icon::BluetoothConnected
                 } else {
                     Icon::Bluetooth
                 };
-                let icons = [lit, Icon::BluetoothOff];
-                let switch = Message::Change(Change::Bluetooth(!on));
-                state(
+                (
+                    icon,
                     on,
-                    icons,
-                    status,
-                    [crate::fl!("common-turn-off"), crate::fl!("common-turn-on")],
-                    switch,
+                    label,
+                    Message::Change(Change::Bluetooth(!on)),
+                    List::Bluetooth,
+                )
+            }
+            _ => unreachable!("only connectivity cells use Capsule"),
+        };
+
+        Capsule {
+            kit,
+            icon,
+            is_on,
+            label,
+            is_open: !self.editing && self.open == Some(list),
+            height: m.conn_h,
+            switch: if self.editing {
+                Message::Move(cell)
+            } else {
+                switch
+            },
+            open: (!self.editing).then_some(Message::Show(list)),
+            removes: self.editing,
+        }
+        .into()
+    }
+
+    /// Soft Stadium (~1.4:1) morphing quick toggle.
+    fn stadium(&self, kit: Colors, m: Metrics, cell: Cell) -> Element<'_, Message> {
+        let (icon, is_on, use_accent, label, press, secondary) = match cell {
+            Cell::Quiet => {
+                let on = self.do_not_disturb;
+                (
+                    if on { Icon::DoNotDisturb } else { Icon::Bell },
+                    on,
+                    true,
+                    crate::fl!("common-quick-quiet-short"),
+                    Message::DoNotDisturb,
+                    None,
+                )
+            }
+            Cell::DarkMode => (
+                if self.dark {
+                    Icon::Dark
+                } else {
+                    Icon::Brightness
+                },
+                self.dark,
+                false,
+                if self.dark {
+                    crate::fl!("common-quick-dark-short")
+                } else {
+                    crate::fl!("common-quick-light-short")
+                },
+                Message::DarkMode,
+                None,
+            ),
+            Cell::Microphone => {
+                let muted = self.sound.muted(Direction::Input) == Some(true);
+                (
+                    if muted {
+                        Icon::MicrophoneOff
+                    } else {
+                        Icon::Microphone
+                    },
+                    muted,
+                    true,
+                    if muted {
+                        crate::fl!("common-muted")
+                    } else {
+                        crate::fl!("common-quick-mic-short")
+                    },
+                    Message::Mute(Direction::Input),
+                    Some(Message::Show(List::Microphones)),
                 )
             }
             Cell::Keyboard => {
                 let light = self.system.keyboard;
-                let on = light.is_some_and(|light| light.level > 0);
-                let status = light.and_then(|light| {
-                    let mut choices = light.choices().into_iter();
-                    choices.find(|(_, level)| *level == light.nearest())
+                let on = light.is_some_and(|l| l.level > 0);
+                let label = light
+                    .filter(|_| on)
+                    .and_then(|l| {
+                        l.choices()
+                            .into_iter()
+                            .find(|(_, level)| *level == l.nearest())
+                            .map(|(name, _)| kbd_step_label(name))
+                    })
+                    .unwrap_or_else(|| crate::fl!("common-quick-kbd-short"));
+                let next_level = light.map_or(0, |l| {
+                    let choices = l.choices();
+                    let nearest = l.nearest();
+                    choices
+                        .iter()
+                        .position(|(_, level)| *level == nearest)
+                        .map_or(0, |idx| choices[(idx + 1) % choices.len()].1)
                 });
-                let level = light.filter(|_| !on).map_or(0, |light| light.max);
-                let icons = [Icon::KeyboardLight, Icon::KeyboardLightOff];
-                let switch = Message::Change(Change::KeyboardLight(level));
-                let status = status.map_or_else(
-                    || crate::fl!("common-off"),
-                    |(name, _)| kbd_step_label(name),
-                );
-                state(
+                (
+                    if on {
+                        Icon::KeyboardLight
+                    } else {
+                        Icon::KeyboardLightOff
+                    },
                     on,
-                    icons,
-                    status,
-                    [crate::fl!("common-turn-off"), crate::fl!("common-turn-on")],
-                    switch,
+                    false,
+                    label,
+                    Message::Change(Change::KeyboardLight(next_level)),
+                    Some(Message::Show(List::KeyboardLight)),
                 )
-            }
-            Cell::Microphone => {
-                let on = self.sound.muted(Direction::Input) == Some(false);
-                let icons = [Icon::Microphone, Icon::MicrophoneOff];
-                let status = if on {
-                    crate::fl!("common-on")
-                } else {
-                    crate::fl!("common-muted")
-                };
-                let switch = Message::Mute(Direction::Input);
-                state(
-                    on,
-                    icons,
-                    status,
-                    [
-                        crate::fl!("common-quick-mute"),
-                        crate::fl!("common-quick-unmute"),
-                    ],
-                    switch,
-                )
-            }
-            Cell::Quiet => {
-                let on = self.do_not_disturb;
-                let icons = [Icon::DoNotDisturb, Icon::Bell];
-                let status = if on {
-                    crate::fl!("common-quick-banners-wait")
-                } else {
-                    crate::fl!("common-off")
-                };
-                let results = [
-                    crate::fl!("common-quick-banners-allow"),
-                    crate::fl!("common-quick-banners-hold"),
-                ];
-                state(on, icons, status, results, Message::DoNotDisturb)
-            }
-            Cell::DarkMode => {
-                let icons = [Icon::Dark, Icon::Brightness];
-                let status = if self.dark {
-                    crate::fl!("common-on")
-                } else {
-                    crate::fl!("common-off")
-                };
-                let results = [
-                    crate::fl!("common-quick-turn-light"),
-                    crate::fl!("common-quick-turn-dark"),
-                ];
-                state(self.dark, icons, status, results, Message::DarkMode)
             }
             Cell::Airplane => {
                 let on = self.system.airplane() == Some(true);
-                let icons = [Icon::Airplane, Icon::AirplaneOff];
-                let status = if on {
-                    crate::fl!("common-on")
-                } else {
-                    crate::fl!("common-off")
-                };
-                let switch = Message::Change(Change::Airplane(!on));
-                state(
+                (
+                    if on {
+                        Icon::Airplane
+                    } else {
+                        Icon::AirplaneOff
+                    },
                     on,
-                    icons,
-                    status,
-                    [
-                        crate::fl!("common-go-online"),
-                        crate::fl!("common-go-offline"),
-                    ],
-                    switch,
+                    true,
+                    crate::fl!("common-quick-airplane-short"),
+                    Message::Change(Change::Airplane(!on)),
+                    None,
                 )
             }
-            Cell::Screenshot => {
-                let icons = [Icon::Screenshot; 2];
-                state(
-                    false,
-                    icons,
-                    crate::fl!("common-quick-of-screen"),
-                    [String::new(), crate::fl!("common-quick-take-one")],
-                    SCREENSHOT,
-                )
-            }
-        }
-    }
-
-    /// What the list of a setting has, in a few words. None if it has no list.
-    fn list_of(&self, cell: Cell) -> Option<(List, String)> {
-        Some(match cell {
-            Cell::Wifi => {
-                let networks = &self.system.wifi.as_ref()?.networks;
-                let near = networks.iter().filter(|it| it.is_in_range()).count();
-                // They are only asked for once the list is open
-                let holds = if near == 0 {
-                    crate::fl!("common-quick-networks")
-                } else {
-                    crate::fl!("common-quick-networks-count", count = near)
-                };
-                (List::Wifi, holds)
-            }
-            Cell::Bluetooth => {
-                let devices = self.system.bluetooth.as_ref()?.paired().count();
-                (
-                    List::Bluetooth,
-                    crate::fl!("common-quick-devices-count", count = devices),
-                )
-            }
-            Cell::Keyboard => (List::KeyboardLight, crate::fl!("common-quick-brightness")),
-            Cell::Microphone => {
-                let inputs = self.sound.devices(Direction::Input).len();
-                (
-                    List::Microphones,
-                    crate::fl!("common-quick-inputs-count", count = inputs),
-                )
-            }
-            Cell::Quiet | Cell::DarkMode | Cell::Airplane | Cell::Screenshot => return None,
-        })
-    }
-
-    /// The tile of a setting, and its list if that is open
-    fn tile(
-        &self,
-        kit: Colors,
-        cell: Cell,
-    ) -> (Element<'_, Message>, Option<Element<'_, Message>>) {
-        let state = self.tile_state(cell);
-        let list = self.list_of(cell);
-        let open = list.as_ref().and_then(|(list, _)| self.progress(*list));
-        let content = list
-            .as_ref()
-            .zip(open)
-            .and_then(|((list, _), progress)| self.list(kit, *list, Some(progress)));
-        let mut tile = Tile {
-            kit,
-            icons: state.icons,
-            is_on: state.is_on,
-            name: cell.label(),
-            status: state.status,
-            result: state.result,
-            switch: state.switch,
-            list: list
-                .filter(|_| !self.editing)
-                .map(|(list, holds)| tile::List {
-                    holds,
-                    is_open: self.open == Some(list),
-                    show: Message::Show(list),
-                }),
-            removes: self.editing,
+            Cell::Screenshot => (
+                Icon::Screenshot,
+                false,
+                false,
+                crate::fl!("common-quick-screenshot"),
+                SCREENSHOT,
+                None,
+            ),
+            Cell::Wifi | Cell::Bluetooth => unreachable!("connectivity cells use Capsule"),
         };
-        if self.editing {
-            tile.icons[1] = tile.icons[0];
-            tile.result = crate::fl!("common-quick-take-out");
-            tile.switch = Message::Move(cell);
+
+        Stadium {
+            kit,
+            icon,
+            is_on,
+            use_accent,
+            width: m.stadium_w,
+            height: m.stadium_h,
+            icon_size: m.stadium_icon,
+            active_radius: STADIUM_ACTIVE_RADIUS,
+            label: Some(label),
+            press: if self.editing {
+                Message::Move(cell)
+            } else {
+                press
+            },
+            secondary: (!self.editing).then_some(secondary).flatten(),
+            removes: self.editing,
         }
-        (tile.into(), content)
+        .into()
     }
 
     /// One of its lists, for an applet that has only that

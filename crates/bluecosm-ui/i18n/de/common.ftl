@@ -19,7 +19,6 @@ common-auto = Automatisch
 common-disconnect = Trennen
 common-connect = Verbinden
 common-connected = Verbunden
-common-not-connected = Nicht verbunden
 common-didnt-connect = Verbindung fehlgeschlagen
 common-try-again = Erneut versuchen
 common-copied = Kopiert
@@ -40,10 +39,6 @@ common-lock = Sperren
 common-log-out = Abmelden
 common-shut-down = Herunterfahren
 common-not-yet = Nicht jetzt
-common-turn-on = Einschalten
-common-turn-off = Ausschalten
-common-go-online = Online gehen
-common-go-offline = Offline gehen
 
 # Schnelleinstellungen
 common-quick-wifi = WLAN
@@ -56,32 +51,13 @@ common-quick-airplane = Flugmodus
 common-quick-screenshot = Bildschirmfoto
 common-quick-spare-title = Nicht in diesem Menü
 common-quick-vpn-on = { $name }-VPN ist aktiv
-common-quick-edit = Einträge hinzufügen oder entfernen
-common-quick-take-screenshot = Bildschirmfoto aufnehmen
-common-quick-mute = Stummschalten
-common-quick-unmute = Ton einschalten
-common-quick-banners-wait = Banner pausieren
-common-quick-banners-allow = Banner zulassen
-common-quick-banners-hold = Banner zurückhalten
-common-quick-turn-light = Hell schalten
-common-quick-turn-dark = Dunkel schalten
-common-quick-of-screen = Vom Bildschirm
-common-quick-take-one = Aufnehmen
-common-quick-take-out = Herausnehmen
-common-quick-networks = Netzwerke
-common-quick-networks-count = { $count ->
-    [one] 1 Netzwerk
-   *[other] { $count } Netzwerke
-}
-common-quick-devices-count = { $count ->
-    [one] 1 Gerät
-   *[other] { $count } Geräte
-}
-common-quick-inputs-count = { $count ->
-    [one] 1 Eingang
-   *[other] { $count } Eingänge
-}
-common-quick-brightness = Helligkeit
+common-quick-edit-short = Bearbeiten
+common-quick-quiet-short = Ruhe
+common-quick-dark-short = Dunkel
+common-quick-light-short = Hell
+common-quick-mic-short = Mikro
+common-quick-kbd-short = Licht
+common-quick-airplane-short = Flug
 common-quick-kbd-settings = Tastatureinstellungen
 common-quick-sound-settings = Toneinstellungen
 common-quick-wifi-settings = WLAN-Einstellungen
@@ -358,4 +334,3 @@ common-shelf-x11-app = X11-App
 common-shelf-mouse = Maus
 
 # Kachel
-common-tile-fold-away = Einklappen
